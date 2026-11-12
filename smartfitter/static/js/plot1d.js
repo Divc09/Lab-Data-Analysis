@@ -252,7 +252,9 @@ export function figure1D(f, { forExport = false } = {}) {
 
   const deco = userDecorations(st);
   const annotations = [...deco.annotations];
-  if (L.results) { const a = resultsAnnotation(st, fit, f.info); if (a) annotations.push(a); }
+  // While other files are compared, the main file's results box is hidden unless the style says to keep it
+  // (Edit plot → Text & results; saved with "Use as default"). Compared files' results go in the legend.
+  if (L.results && (comparisonFiles(f).length < 2 || st.results?.whenComparing === 'show')) { const a = resultsAnnotation(st, fit, f.info); if (a) annotations.push(a); }
   if (isNormalizedT1(fit)) annotations.push({ xref: 'paper', yref: 'paper', x: 0, y: 1.02, xanchor: 'left', yanchor: 'bottom', showarrow: false,
     text: `${space === 'original' ? 'Original units · fit mapped from normalized space' : 'Normalized 1 − data · each file uses its own normalization'} · A, y0 normalized`, font: { size: Math.max(9, st.base - 3), color: '#5B6474' }, name: 'fit-space' });
   const decayView = isDirectT1(fit) && space === 'normalized';

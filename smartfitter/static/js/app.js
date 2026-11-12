@@ -1,6 +1,7 @@
 // Application shell: top bar, library, routing, keyboard shortcuts, drag & drop, folder watching.
 import { call, onBusy } from './api.js';
-import { S, emit, subscribe, active, openFile, reloadFile, followFinalFile, undo, redo, canUndo, canRedo, sessionDoc, applySession, detLabel, addOverlay, removeOverlay, addCompareItem, compareFile, isDirty, markClean } from './state.js';
+import { S, emit, subscribe, active, openFile, reloadFile, followFinalFile, undo, redo, canUndo, canRedo, sessionDoc, applySession, detLabel, addOverlay, removeOverlay, addCompareItem, compareFile, isDirty, markClean, commit, byAcquisition } from './state.js';
+import { filePresentation, makePrimary } from './seriescontrol.js';
 import { h, mount, icon, toast, modal, contextMenu, fmt, fmtTime, fmtDate, basename, dirname, tag, debounce } from './util.js';
 import { renderAnalyze, renderInspector, runFit, runFitScoped, saveResults, copyFigure, resetView, ALT_TABS, kindOf, currentFigure } from './analyze.js';
 import { renderCompare, hasCompareTrend, hasCompareOverlay, saveCompareTrend, copyCompareOverlay } from './compare.js';
@@ -230,6 +231,8 @@ function fileRow(p, meta, { checkpointOf = null, child = false } = {}) {
   const isPrimary = S.primary === p && S.view === 'analyze';
   const prim = active();
   const canOverlay = prim && prim.path !== p && kindOf(prim) === '1d' && info.dim && info.dim !== 'scan2d' && info.type !== 'TimeTrace';
+  const compared = !!prim && kindOf(prim) === '1d' && S.overlays.some((q) => q !== prim.path && S.files[q]);
+  const inComparison = compared && S.overlays.includes(p) && !!S.files[p] && p !== prim.path;
   const newer = S.library.newSince[p];
   const sub = [];
   if (meta?.mtime) sub.push(fmtTime(meta.mtime));
@@ -240,7 +243,10 @@ function fileRow(p, meta, { checkpointOf = null, child = false } = {}) {
   if (info.error) sub.push('unreadable');
   const chips = statusChips(p, info, f, checkpointOf);
   return h('div', {
-    class: `frow ${isPrimary ? 'sel primary' : ''} ${libSelected.has(p) ? 'multi-sel' : ''} ${newer ? 'newfile' : ''} ${checkpointOf || child ? 'cp-child' : ''}`, title: info.error ? `${p}\n${info.error}` : `${p}\nClick to open · Ctrl/Shift-click to select for comparison`, 'data-path': p, tabindex: 0,
+    class: `frow ${isPrimary ? 'sel primary' : ''} ${inComparison ? 'compared' : ''} ${libSelected.has(p) ? 'multi-sel' : ''} ${newer ? 'newfile' : ''} ${checkpointOf || child ? 'cp-child' : ''}`,
+    style: inComparison ? `--series:${filePresentation(prim, S.files[p]).color}` : null,
+    title: info.error ? `${p}\n${info.error}` : isPrimary ? `${p}\n${compared ? 'Main file of this comparison' : 'Open now'} · Ctrl/Shift-click to select several` : inComparison ? `${p}\nClick to make this the main file (the comparison stays) · right-click for more`
+      : `${p}\nClick to open${compared ? ' on its own (this comparison is kept for when you come back)' : ''} · Ctrl/Shift-click to select several, then Compare selected`, 'data-path': p, tabindex: 0,
     onfocus: () => { libFocus = p; },
     // Drag onto the plot (compare), the Compare set or the Figure composer; a multi-selection drags together.
     draggable: 'true',
@@ -255,25 +261,42 @@ function fileRow(p, meta, { checkpointOf = null, child = false } = {}) {
       if (e.target.closest('label,button,input')) return;
       libFocus = p;
       if (e.ctrlKey || e.metaKey || e.shiftKey) { selectLibraryFile(p, e); return; }
-      libSelected.clear(); libAnchor = p; openPath(p);
+      libSelected.clear(); libAnchor = p;
+      if (inComparison) { makePrimary(prim, S.files[p]); return; }
+      openPath(p);
     },
     oncontextmenu: (e) => { e.preventDefault(); fileMenu(e, p); },
   },
   tag(info.tag),
   h('div', { style: 'min-width:0;flex:1' }, h('div', { class: 'fname ellip' }, basename(p).replace(/\.mat$/i, '')),
-    h('div', { class: 'sub ellip' }, [isPrimary ? 'Primary' : f ? 'Open' : '', S.overlays.includes(p) ? 'Compared' : '', newer ? 'New' : '', ...sub].filter(Boolean).join(' · ')),
+    h('div', { class: 'sub ellip' }, [isPrimary ? (compared ? '' : 'Primary') : f && !inComparison ? 'Open' : '', newer ? 'New' : '', ...sub].filter(Boolean).join(' · ')),
     chips.length ? h('div', { class: 'chips-s' }, chips) : null),
-  canOverlay ? h('label', { class: 'lib-compare', title: 'Compare on the current Analyze plot without replacing its primary file', onclick: (e) => e.stopPropagation() },
-    h('input', { type: 'checkbox', checked: S.overlays.includes(p), 'aria-label': `Overlay ${basename(p)}`,
-      onchange: async (e) => {
-        try { if (e.target.checked) await addOverlay(p); else removeOverlay(p); }
-        catch (err) { e.target.checked = false; toast(`Cannot compare: ${err.message}`, 'err'); }
-      } }), 'Compare') : null);
+  canOverlay || (compared && isPrimary) ? compareToggle(p, prim, isPrimary) : null);
+}
+
+// Library compare toggle: a full-height pill (was a small checkbox). "+ Compare" adds the file to the plot,
+// "✓ Compared" (in the file's series colour) removes it. The main file of a comparison shows "Main".
+function compareToggle(p, prim, isPrimary) {
+  if (isPrimary) return h('span', { class: 'lib-compare is-main', title: 'Main file of this comparison: it drives the Fit and Process tabs' }, 'Main');
+  const on = S.overlays.includes(p) && !!S.files[p];
+  const color = on ? filePresentation(prim, S.files[p]).color : null;
+  return h('button', { class: `lib-compare ${on ? 'on' : ''}`, style: color ? `--series:${color}` : null, 'aria-pressed': String(on), 'aria-label': `${on ? 'Remove' : 'Compare'} ${basename(p)}`,
+    title: on ? 'Remove from the comparison' : `Overlay on the ${basename(prim.path).replace(/\.mat$/i, '')} plot (keeps it as the main file)`,
+    onclick: async (e) => {
+      e.stopPropagation(); e.currentTarget.disabled = true;
+      try { commit(on ? 'remove comparison' : 'add comparison'); if (on) removeOverlay(p); else { await addOverlay(p); requestPeeks([p]); } }
+      catch (err) { toast(`Cannot compare: ${err.message}`, 'err'); emit(); }
+    } }, on ? '✓ Compared' : '+ Compare');
 }
 
 function fileMenu(e, p) {
+  const prim = active(), info = S.files[p]?.info || S.library.peeks[p] || {};
+  const canCompare = prim && prim.path !== p && kindOf(prim) === '1d' && info.dim !== 'scan2d' && info.type !== 'TimeTrace';
+  const on = S.overlays.includes(p) && !!S.files[p];
   contextMenu(e.clientX, e.clientY, [
-    { label: 'Open', run: () => openPath(p) },
+    { label: on && canCompare ? 'Open on its own' : 'Open', run: () => openPath(p) },
+    canCompare && on ? { label: 'Make main file (keep comparison)', run: () => makePrimary(prim, S.files[p]) } : null,
+    canCompare ? { label: on ? 'Remove from comparison' : 'Compare on current plot', run: async () => { commit(on ? 'remove comparison' : 'add comparison'); try { if (on) removeOverlay(p); else await addOverlay(p); } catch (err) { toast(`Cannot compare: ${err.message}`, 'err'); } } } : null,
     { label: 'Add to Compare set', run: async () => { const f=await openFile(p,{primary:false}); addCompareItem(f); toast('Added to Compare.'); emit(); } },
     active() && active().path !== p ? { label: 'Subtract from current file (baseline)', run: async () => { await openFile(p, { primary: false }); const f = active(); const { setProc } = await import('./analyze.js'); setProc(f, { baseline: { path: p, detector: f.detector } }, 'baseline file'); } } : null,
     { label: 'Show in folder', run: () => call('reveal', { path: p }) },
@@ -448,9 +471,14 @@ Click to open · drag onto the Compare set, Figure panels or the plot`, style: S
     // Selection bar only when something is selected (Ctrl/Shift-click hint lives in the row tooltips).
     libSelected.size ? h('div', { class: 'lib-selection row wrap' },
       h('span', { class: 'note', style: 'flex:1' }, `${libSelected.size} selected`),
-      libSelected.size ? h('button', { class: 'btn sm', disabled: !active() || kindOf(active()) !== '1d', onclick: async () => {
-        for (const p of libSelected) { try { await addOverlay(p); } catch (e) { toast(`Cannot compare: ${e.message}`, 'err'); } }
-      } }, 'Compare selected') : null,
+      // With no 1D plot open (or nothing else to compare against), the oldest selected file becomes the main file.
+      libSelected.size ? h('button', { class: 'btn sm primary', title: 'Overlay the selected files on one plot (oldest first)', onclick: async () => {
+        const picked = byAcquisition([...libSelected]);
+        if (!active() || kindOf(active()) !== '1d') { await openPath(picked.shift()); if (!active() || kindOf(active()) !== '1d') return; }
+        commit('compare selected');
+        for (const p of picked) { if (p === active().path) continue; try { await addOverlay(p); } catch (e) { toast(`Cannot compare: ${e.message}`, 'err'); } }
+        libSelected.clear(); renderLibrary();
+      } }, `Compare selected (${libSelected.size})`) : null,
       h('button', { class: 'ibtn', title: 'Clear selected files', onclick: () => { libSelected.clear(); renderLibrary(); } }, '✕')) : null,
     els.libList,
     h('div', { style: 'border-top:1px solid var(--line);padding:8px 12px;display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;font-size:12px;color:var(--text2)' },

@@ -27,6 +27,8 @@ export const DEFAULT_LAYERS = {
   data: true, fit: true, band: false, res: false, smooth: false, iter: false, iterFits: false, meanSd: false, envelope: false,
   conf: false, sigref: false, fft: false, legend: true, results: false, peaks: true,
 };
+// Layer switches saved by Edit plot → "Use as default for new files" (presentation choices, not analysis layers).
+export const DEFAULT_LAYER_KEYS = ['results', 'legend', 'res', 'band', 'peaks'];
 
 export function defaultFitSpec(info) {
   return {
@@ -50,11 +52,13 @@ function newFileState(path, info, settings) {
     data: {}, fit: {}, fitHistory: [], iterationFits: {}, iterationSensitivity: {}, iterationView: {}, combinedRecipe: info.combined_recipe || null,
     display: { invert: false, xscale: 1, xoffset: 0, t1: 'original', overlayFits: true }, sample: {}, reportKeys: null,
     fitSpec: defaultFitSpec(info),
-    layers: { ...DEFAULT_LAYERS, ...(info.type === 'TimeTrace' ? { res: false, legend: true } : {}) },
+    layers: { ...DEFAULT_LAYERS, ...(info.type === 'TimeTrace' ? { res: false, legend: true }
+      : Object.fromEntries(DEFAULT_LAYER_KEYS.filter((k) => typeof st.plot_layers?.[k] === 'boolean').map((k) => [k, st.plot_layers[k]]))) },
     styleMode: 'both', errorMode: 'band',
     compareDetectors: false,
     pins: [], tab: info.dim === 'scan2d' ? 'spots' : (info.type === 'TimeTrace' ? 'stats' : 'fit'),
-    style: clone(st.plot_style || {}) || {},
+    // Older saved defaults carried per-plot content (compared-file series, order, title); new files take only the look.
+    style: (({ series, comparison, fileOrder, seriesOrder, title, shapes, legendFix, ...look }) => look)(clone(st.plot_style || {}) || {}),
     xrange: null, yrange: null,
     map: { cmap: st.colormap || 'viridis', reverse: false, log: false, limits: 'robust', plo: 1, phi: 99.5, manual: {}, scale: 'independent',
       geometry: st.pixel_geometry || 'physical', swap: st.swap_2d_axes !== false, layout: info.detectors.length > 1 ? 'side' : 'single',
@@ -66,7 +70,39 @@ function newFileState(path, info, settings) {
   };
 }
 
-export async function openFile(path, { primary = true } = {}) {
+// Acquisition time (ms) for chronological ordering: the timestamp in the file name (acquisition start) when present,
+// otherwise the save time. Short "MMDD_HHMM" names take the year from the save time. NaN when neither is known.
+export function acquisitionTime(info = {}, path = '') {
+  const modified = Number.isFinite(info.mtime) ? info.mtime * 1000 : NaN;
+  const name = info.name || String(path).split(/[\\/]/).pop() || '';
+  const full = name.match(/(?:^|[^\d])(20\d{2})(\d{2})(\d{2})[_-]?(\d{2})(\d{2})(\d{2})(?!\d)/);
+  const short = name.match(/^(\d{2})(\d{2})_(\d{2})(\d{2})(?!\d)/);
+  if (full || short) {
+    const [year, month, day, hour, minute, second] = full ? full.slice(1).map(Number)
+      : [new Date(Number.isFinite(modified) ? modified : Date.now()).getFullYear(), ...short.slice(1).map(Number), 0];
+    const date = new Date(year, month - 1, day, hour, minute, second);
+    if (date.getFullYear() === year && date.getMonth() === month - 1 && date.getDate() === day
+      && date.getHours() === hour && date.getMinutes() === minute && date.getSeconds() === second) return date.getTime();
+  }
+  return modified;
+}
+// Oldest first; unknown times last, then natural file-name order.
+export function byAcquisition(items, infoOf = (p) => S.files[p]?.info || S.library.peeks[p] || {}, pathOf = (x) => x) {
+  const key = new Map(items.map((x) => [x, acquisitionTime(infoOf(pathOf(x)), pathOf(x))]));
+  const name = (x) => String(pathOf(x)).split(/[\\/]/).pop();
+  return [...items].sort((a, b) => {
+    const ta = key.get(a), tb = key.get(b), ka = Number.isFinite(ta), kb = Number.isFinite(tb);
+    if (ka !== kb) return ka ? -1 : 1;
+    if (ka && ta !== tb) return ta - tb;
+    return name(a).localeCompare(name(b), undefined, { numeric: true });
+  });
+}
+
+export async function openFile(path, { primary = true, keepComparison = false } = {}) {
+  // Each primary file keeps its own comparison set: switching to another file parks the current set on the old
+  // primary and brings back the new file's own set (empty for a file that was never compared).
+  const prev = primary && !keepComparison && S.primary && S.primary !== path ? S.files[S.primary] : null;
+  if (prev) { prev.compareSet = S.overlays.filter((p) => p !== prev.path); S.overlays = (S.files[path]?.compareSet || []).filter((p) => p !== path && S.files[p]); }
   let f = S.files[path];
   if (!f) {
     // Header only; loadData then fetches the plot data once per detector.
@@ -268,7 +304,7 @@ export function addCompareItem(
   const descriptor = analysisDescriptor(f.path, detector, mode, clone(proc || {})),
     id = analysisId(descriptor);
   S.compare.items[id] = { path: f.path, detector, mode, proc: clone(proc || {}), spec: clone(spec || {}), linked, data };
-  if (!S.compare.set.includes(id)) S.compare.set.push(id);
+  if (!S.compare.set.includes(id)) S.compare.set = byAcquisition([...S.compare.set, id], (p) => S.files[p]?.info || {}, (x) => S.compare.items[x]?.path || x);
   if (result) {
     if (!result.analysis) result.unverified = true;
     S.compare.results[id] = recordResult({ ...f, mode, proc, fitSpec: spec }, result, { det: detector, settings: spec });
@@ -306,7 +342,7 @@ export function refreshCompareItems() {
 
 // ---- undo / redo: snapshots of the analysis-relevant parts of the active file ----
 const undoStack = [], redoStack = [];
-const SNAP_KEYS = ['mode', 'detector', 'proc', 'fitSpec', 'fit', 'fitByMode', 'fitStale', 'layers', 'layersTouched', 'styleMode', 'errorMode', 'style', 'map', 'spots', 'spotRemoved', 'tt', 'compareDetectors', 'pins', 'measure', 'display', 'xrange', 'yrange', 'sample', 'reportKeys', 'iterationFits', 'iterationSensitivity', 'iterationView', 'iterationFitsStale'];
+const SNAP_KEYS = ['mode', 'detector', 'proc', 'fitSpec', 'fit', 'fitByMode', 'fitStale', 'layers', 'layersTouched', 'styleMode', 'errorMode', 'style', 'map', 'spots', 'spotRemoved', 'tt', 'compareDetectors', 'pins', 'measure', 'display', 'xrange', 'yrange', 'sample', 'reportKeys', 'iterationFits', 'iterationSensitivity', 'iterationView', 'iterationFitsStale', 'compareSet'];
 const fileSnap = (f) => clone(Object.fromEntries(SNAP_KEYS.map((k) => [k, f[k]])));
 const snap = (f) => ({ path: f.path, state: fileSnap(f), states: Object.fromEntries(Object.values(S.files).map((o) => [o.path, fileSnap(o)])), overlays: [...S.overlays], overlaySlots: { ...S.overlaySlots } });
 
@@ -387,6 +423,7 @@ export function sessionDoc() {
     iterationSensitivity: f.iterationSensitivity,
     iterationView: f.iterationView,
     iterationFitsStale: f.iterationFitsStale,
+    compareSet: f.compareSet,
     combinedRecipe: f.combinedRecipe,
     boot: persistentValue(f.boot),
     peakPick: persistentValue(f.peakPick),

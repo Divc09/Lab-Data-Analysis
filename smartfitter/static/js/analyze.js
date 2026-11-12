@@ -314,11 +314,15 @@ function toolbar(f) {
       fit ? layerChip(f, 'res', 'Residuals') : null, layerChip(f, 'smooth', 'Smoothed', '#222'),
       its?.count > 1 ? h('button', { class: `chip ${f.layers.iter ? 'on' : ''}`, title: sharedLayerTitle(f, 'Show individual iterations (choose which in Process)'),
         onclick: (e) => { sharedLayerClick(f, e); f.layers.iter = !f.layers.iter; emit(); } }, 'Iterations ', h('span', { class: 'mono dim' }, its.selected.length)) : null,
-      layerChip(f, 'legend', 'Legend'), fit ? layerChip(f, 'results', 'Results box') : null,
+      layerChip(f, 'legend', 'Legend'),
+      fit ? (() => { const hidden = f.layers.results && comparisonFiles(f).length > 1 && baseStyle(f.style).results?.whenComparing !== 'show';
+        return layerChip(f, 'results', hidden ? 'Results box · off while comparing' : 'Results box', null,
+          { title: hidden ? 'The main file’s results box is hidden while other files are compared. To keep it: Edit plot → Text & results → While comparing files.' : '' }); })() : null,
       moreLayers(f, fit));
   }
   const tools = h('div', { class: 'row wrap', style: 'gap:2px' },
-    !tt ? h('button', { class: 'btn', title: 'Overlay other files on this plot (independent data/fit/style per file)', onclick: () => openOverlayPicker(f) }, `Compare…${S.overlays.length ? ` (${S.overlays.length})` : ''}`) : null,
+    !tt ? (() => { const n = kindOf(f) === '1d' ? comparisonFiles(f).length - 1 : 0;
+      return h('button', { class: `btn ${n ? 'primary' : ''}`, title: 'Overlay other files on this plot (independent data/fit/style per file). Also: “+ Compare” on any Library row, or drag files onto the plot.', onclick: () => openOverlayPicker(f) }, n ? `Comparing ${n + 1} files…` : 'Compare files…'); })() : null,
     !tt ? h('button', { class: 'btn', title: 'Choose iterations, fit each iteration, or pool runs', onclick: (e) => {
       const r = e.currentTarget.getBoundingClientRect();
       contextMenu(r.left, r.bottom + 4, [
@@ -897,8 +901,8 @@ function t1DisplayControl(f) {
 }
 
 function overlaysCard(f) {
-  const paths = S.overlays.filter((p) => p !== f.path);
-  const rows = [f.path, ...paths].filter((p) => S.files[p]).map((p) => {
+  const paths = comparisonFiles(f).map((o) => o.path).filter((p) => p !== f.path);
+  const rows = comparisonFiles(f).map((o) => o.path).map((p) => {
     const o = S.files[p], det = o.info.detectors.includes(f.detector) ? f.detector : o.detector;
     const r = currentResult(o,det), t1 = r?.params.find((q) => q.name === 'T1');
     return { o, det, r, t1 };

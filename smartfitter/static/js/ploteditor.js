@@ -1,6 +1,6 @@
 // Plot editor: in-place series popover, full editor drawer, and syncing of on-plot edits.
 import { call } from './api.js';
-import { S, emit, commit, currentResult } from './state.js';
+import { S, emit, commit, currentResult, DEFAULT_LAYER_KEYS } from './state.js';
 import { h, mount, icon, seg, select, input, check, field, fmt, num, toast, clone } from './util.js';
 import { PALETTE_OPTIONS, paletteColors, PRESETS, baseStyle, seriesStyle, resultLines } from './plotstyle.js';
 import { currentFigure, plotDiv, kindOf } from './analyze.js';
@@ -229,8 +229,15 @@ export function editorPanel(f) {
     h('div', { class: 'etabs', role: 'tablist' }, tabs.map(([k, l]) => h('button', { class: tab === k ? 'on' : '', onclick: () => { S.editor.tab = k; emit('insp'); } }, l))),
     body,
     h('div', { class: 'row wrap', style: 'padding:10px 12px;border-top:1px solid var(--line)' },
-      h('button', { class: 'btn sm', onclick: async () => { S.settings = await call('settings_set', { patch: { plot_style: { ...clone(f.style), shapes: [], inset: undefined, xbreak: undefined, title: '', x: {}, y: {}, y2: {} } } }); toast('Saved as your default style for new files.', 'ok'); } }, 'Use as default for new files'),
-      h('button', { class: 'btn sm', title: 'Replace this plot\'s look with your saved default (undo with Ctrl+Z)', onclick: () => { commit('reset style'); f.style = clone(S.settings.plot_style || {}); emit(); } }, 'Reset to my default'),
+      h('button', { class: 'btn sm', title: 'Saves the look (fonts, palette, legend/results layout, axis formatting), whether the results box and legend are shown, and whether the results box stays while comparing. Not titles, limits, annotations or compared files.',
+        onclick: async () => { S.settings = await call('settings_set', { patch: { plot_style: portableStyle(f.style), plot_layers: Object.fromEntries(DEFAULT_LAYER_KEYS.map((k) => [k, !!f.layers[k]])) } }); toast('Saved as your default for new files.', 'ok'); } }, 'Use as default for new files'),
+      h('button', { class: 'btn sm', title: 'Replace this plot\'s look with your saved default; titles, limits, annotations and compared-file settings stay (undo with Ctrl+Z)', onclick: () => {
+        commit('reset style');
+        const keep = Object.fromEntries(['title', 'series', 'shapes', 'comparison', 'fileOrder', 'seriesOrder', 'inset', 'xbreak'].filter((k) => f.style[k] !== undefined).map((k) => [k, f.style[k]]));
+        const axes = Object.fromEntries(['x', 'y', 'y2'].map((ax) => [ax, { ...(S.settings.plot_style?.[ax] || {}), ...Object.fromEntries(['min', 'max', 'title', 'ticks', 'tick0', 'dtick'].filter((k) => f.style[ax]?.[k] !== undefined).map((k) => [k, f.style[ax][k]])) }]));
+        f.style = { ...clone(S.settings.plot_style || {}), ...keep, ...axes };
+        for (const [k, v] of Object.entries(S.settings.plot_layers || {})) if (kindOf(f) !== 'tt') f.layers[k] = v;
+        emit(); } }, 'Reset to my default'),
       h('button', { class: 'btn sm', title: `Apply this look to every other open ${f.info.type} file`, onclick: () => applyToType(f) }, `Apply to open ${f.info.type} files`)));
 }
 
@@ -436,7 +443,11 @@ function textTab(f) {
   const fallback = new Map(all.map((l, i) => [l.key, i]));
   const rank = (l) => order.includes(l.key) ? order.indexOf(l.key) : order.length + fallback.get(l.key);
   all.sort((a, b) => rank(a) - rank(b));
+  const comparing = kindOf(f) === '1d' && comparisonFiles(f).length > 1;
   out.append(check('Show results box on the plot', f.layers.results, (v) => { commit('results visibility'); f.layers.results = v; emit(); }),
+    kindOf(f) === '1d' ? field('While comparing files', select([['hide', 'Hide the results box'], ['show', 'Keep the main file’s results box']], cfg.whenComparing || 'hide',
+      (v) => setCfg({ whenComparing: v }), { title: 'Saved with “Use as default for new files”. Compared files can list their results in the legend instead (Legend tab).' })) : null,
+    comparing && f.layers.results && (cfg.whenComparing || 'hide') === 'hide' ? h('div', { class: 'note' }, 'Hidden now because other files are compared.') : null,
     h('div', { class: 'g2' }, field('Box position', select([['ul', 'Upper left'], ['ur', 'Upper right'], ['ll', 'Lower left'], ['lr', 'Lower right']], cfg.pos, (v) => { commit('results position'); f.style.results = { ...(f.style.results || {}), pos: v, x: null, y: null }; emit(); })),
       field('Number format', select([['pm', 'Value ± error'], ['sig4', '4 significant']], cfg.format, (v) => { commit('format'); f.style.results = { ...(f.style.results || {}), format: v }; emit(); }))));
   if (all.length) out.append(h('div', { class: 'card', style: 'padding:4px 10px' }, all.map((l, i) => {

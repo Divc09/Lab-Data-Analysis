@@ -119,7 +119,14 @@ details[open] > summary::before { content: '▾ '; }
 .lib-folders-list[style*="height"] { max-height: 70vh; }
 .lib-folders .subfolder { border: 0; background: transparent; width: 100%; text-align: left; }
 .lib-selection { padding: 6px 12px; flex: none; min-height: 30px; }
-.lib-compare { display: flex; align-items: center; gap: 2px; flex: none; font-size: 10.5px; color: var(--text2); cursor: pointer; }
+.lib-compare { flex: none; align-self: stretch; display: flex; align-items: center; min-width: 78px; justify-content: center; padding: 0 9px; margin: -2px 0;
+  border: 1px solid var(--line2); border-radius: 6px; background: transparent; color: var(--text2); font: inherit; font-size: 11.5px; cursor: pointer; white-space: nowrap; }
+.lib-compare:hover { border-color: var(--accentLine); color: var(--text); background: var(--hover); }
+.lib-compare.on { border-color: var(--series, var(--accent)); color: var(--text); background: color-mix(in srgb, var(--series, var(--accent)) 22%, transparent); }
+.lib-compare.on:hover { background: color-mix(in srgb, var(--series, var(--accent)) 10%, transparent); }
+.lib-compare.is-main { cursor: default; border-color: transparent; color: #A9C7EA; min-width: 0; }
+.frow:not(:hover):not(:focus-within) .lib-compare:not(.on):not(.is-main) { opacity: .55; }
+.frow.compared { box-shadow: inset 3px 0 var(--series, var(--accent)); background: color-mix(in srgb, var(--series, var(--accent)) 9%, transparent); }
 .frow.multi-sel { box-shadow: inset 3px 0 var(--accent); background: var(--sel); }
 .frow:focus-visible, .breadcrumbs button:focus-visible, .subfolder:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
 .compare-picker { padding: 16px; display: flex; flex-direction: column; gap: 12px; min-height: 0; }
