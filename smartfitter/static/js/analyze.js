@@ -322,7 +322,8 @@ function toolbar(f) {
   }
   const tools = h('div', { class: 'row wrap', style: 'gap:2px' },
     !tt ? (() => { const n = kindOf(f) === '1d' ? comparisonFiles(f).length - 1 : 0;
-      return h('button', { class: `btn ${n ? 'primary' : ''}`, title: 'Overlay other files on this plot (independent data/fit/style per file). Also: “+ Compare” on any Library row, or drag files onto the plot.', onclick: () => openOverlayPicker(f) }, n ? `Comparing ${n + 1} files…` : 'Compare files…'); })() : null,
+      return h('frag', {}, h('button', { class: `btn ${n ? 'primary' : ''}`, title: 'Overlay other files on this plot (independent data/fit/style per file). Also: “+ Compare” on any Library row, or drag files onto the plot.', onclick: () => openOverlayPicker(f) }, n ? `Comparing ${n + 1} files…` : 'Compare files…'),
+        n ? h('button', { class: 'btn', title: 'Remove every compared file and keep only the main file (one Ctrl+Z brings them all back). Files stay open.', 'aria-label': 'Clear comparison', onclick: () => { commit('clear comparison'); S.overlays = []; emit(); toast(`Removed ${n} compared file${n > 1 ? 's' : ''}. Ctrl+Z to bring them back.`); } }, '✕ Main only') : null); })() : null,
     !tt ? h('button', { class: 'btn', title: 'Choose iterations, fit each iteration, or pool runs', onclick: (e) => {
       const r = e.currentTarget.getBoundingClientRect();
       contextMenu(r.left, r.bottom + 4, [

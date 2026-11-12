@@ -235,6 +235,7 @@ export function seriesPanel(f) {
     h('summary', {}, files.length > 1 ? `Series (${files.length}) · data / fit / style / legend` : 'Series · style & legend for this file · add comparisons'),
     h('div', { class: 'row wrap', style: 'padding:6px 0' },
       h('button', { class: 'btn sm', onclick: () => openOverlayPicker(f) }, 'Add comparison…'),
+      files.length > 1 ? h('button', { class: 'btn sm', title: 'Remove every compared file and keep only the main file (one Ctrl+Z restores them)', onclick: () => { commit('clear comparison'); S.overlays = []; emit(); } }, 'Main only') : null,
       select([['', f.style.fileOrder ? 'Order: manual' : 'Order: oldest first'], ['oldest', 'Oldest first (automatic)'], ['newest', 'Newest first']], '', (v) => {
         if (v) sortSeriesByTime(f, v === 'newest');
       }, { 'aria-label': 'Sort series by time', style: 'width:auto', disabled: files.length < 2 }),
