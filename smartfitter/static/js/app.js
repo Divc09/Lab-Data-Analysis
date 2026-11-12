@@ -1,6 +1,6 @@
 // Application shell: top bar, library, routing, keyboard shortcuts, drag & drop, folder watching.
 import { call, onBusy } from './api.js';
-import { S, emit, subscribe, active, openFile, reloadFile, followFinalFile, undo, redo, canUndo, canRedo, sessionDoc, applySession, detLabel, addOverlay, removeOverlay, addCompareItem, compareFile, isDirty, markClean, commit, byAcquisition } from './state.js';
+import { S, emit, subscribe, active, openFile, reloadFile, followFinalFile, undo, redo, canUndo, canRedo, sessionDoc, applySession, detLabel, addOverlay, removeOverlay, addCompareItem, compareFile, isDirty, markClean, commit, byAcquisition, useCustomCompare } from './state.js';
 import { filePresentation, makePrimary } from './seriescontrol.js';
 import { h, mount, icon, toast, modal, contextMenu, fmt, fmtTime, fmtDate, basename, dirname, tag, debounce } from './util.js';
 import { renderAnalyze, renderInspector, runFit, runFitScoped, saveResults, copyFigure, resetView, ALT_TABS, kindOf, currentFigure } from './analyze.js';
@@ -297,7 +297,7 @@ function fileMenu(e, p) {
     { label: on && canCompare ? 'Open on its own' : 'Open', run: () => openPath(p) },
     canCompare && on ? { label: 'Make main file (keep comparison)', run: () => makePrimary(prim, S.files[p]) } : null,
     canCompare ? { label: on ? 'Remove from comparison' : 'Compare on current plot', run: async () => { commit(on ? 'remove comparison' : 'add comparison'); try { if (on) removeOverlay(p); else await addOverlay(p); } catch (err) { toast(`Cannot compare: ${err.message}`, 'err'); } } } : null,
-    { label: 'Add to Compare set', run: async () => { const f=await openFile(p,{primary:false}); addCompareItem(f); toast('Added to Compare.'); emit(); } },
+    { label: S.compare.source === 'custom' ? 'Add to custom Compare set' : 'Add to a custom Compare set (separate from Analyze)', run: async () => { const f=await openFile(p,{primary:false}); useCustomCompare(); addCompareItem(f); toast('Added to the custom Compare set.'); emit(); } },
     active() && active().path !== p ? { label: 'Subtract from current file (baseline)', run: async () => { await openFile(p, { primary: false }); const f = active(); const { setProc } = await import('./analyze.js'); setProc(f, { baseline: { path: p, detector: f.detector } }, 'baseline file'); } } : null,
     { label: 'Show in folder', run: () => call('reveal', { path: p }) },
     { label: 'Copy path', run: () => navigator.clipboard.writeText(p).then(() => toast('Path copied')) },
@@ -878,7 +878,7 @@ document.body.append(dropOverlay);
 // Drops are routed by what is under the cursor ([data-drop] zones): the Analyze plot compares, the Compare set adds,
 // the Figure panel list adds panels; anywhere else opens. Library rows drag their path(s) as SF_PATHS.
 export const SF_PATHS = 'application/x-sf-paths';
-const DROP_LABEL = { compare: 'Drop to compare on this plot', compareset: 'Drop to add to the Compare set', figure: 'Drop to add figure panels' };
+const DROP_LABEL = { compare: 'Drop to compare on this plot', compareset: 'Drop to add to the comparison', figure: 'Drop to add figure panels' };
 let dropHot = null;
 const dropZone = (e) => document.elementFromPoint(e.clientX, e.clientY)?.closest?.('[data-drop]') || null;
 function markDrop(zone) {
@@ -935,7 +935,9 @@ window.addEventListener('drop', async (e) => {
       for (const p of files) await addOverlay(p);
       toast(`Comparing ${files.length} file${files.length === 1 ? '' : 's'} on this plot.`, 'ok');
     } else if (zone === 'compareset') {
-      for (const p of files) { const f=await openFile(p,{primary:false}); addCompareItem(f); }
+      // Compare page following Analyze: dropped files join the Analyze comparison; a custom set gets them directly.
+      if (S.compare.source !== 'custom' && active() && kindOf(active()) === '1d') { commit('add comparisons'); for (const p of files) { try { await addOverlay(p); } catch (err) { toast(`Cannot compare: ${err.message}`, 'err'); } } }
+      else { for (const p of files) { const f=await openFile(p,{primary:false}); addCompareItem(f); } }
     } else if (zone === 'figure') {
       const prev = S.primary, { addCurrentPlot } = await import('./figure.js');
       try { for (const p of files) { await openFile(p, { primary: false }); S.primary = p; await addCurrentPlot({ quiet: true, overlays: [] }); } }

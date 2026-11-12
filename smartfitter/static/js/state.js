@@ -311,6 +311,12 @@ export function addCompareItem(
   }
   return id;
 }
+// Explicit additions to the Compare page (batch imports, "Add to custom set") use a custom set, started empty
+// when the page was following Analyze.
+export function useCustomCompare() {
+  const c = S.compare;
+  if (c.source !== 'custom') { c.source = 'custom'; c.set = []; c.items = {}; c.results = {}; c.hidden = []; c.global = null; }
+}
 export function refreshCompareItems() {
   const c = S.compare;
   c.items ||= {};
@@ -510,6 +516,8 @@ export async function applySession(doc) {
   if (active()) await syncOverlays(active());
   const savedCompare = doc.compare || {};
   S.compare = { set: [], norm: 'max', layout: 'overlaid', param: '', against: 'time', results: {}, trendSel: null, ...clone(savedCompare) };
+  // Sessions from before Compare followed Analyze: a saved hand-built set stays a custom set.
+  if (!savedCompare.source && savedCompare.set?.length) S.compare.source = 'custom';
   for (const key of ['set', 'hidden', 'sel', 'trendSel'])
     if (Array.isArray(S.compare[key])) S.compare[key] = S.compare[key].map((p) => moved[p] || p);
   const changed = new Set(doc.changed || []);

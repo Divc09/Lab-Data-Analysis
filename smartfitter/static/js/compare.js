@@ -1,7 +1,9 @@
 import { finiteExtent, maxAbs } from './numeric.js';
 // Compare workspace: overlay several files and track fitted values across them.
 import { call } from './api.js';
-import { S, emit, openFile, detLabel, compareFile, addCompareItem, refreshCompareItems, resultFreshness, recordResult, envelopeFor, reloadCompareItem } from './state.js';
+import { S, emit, openFile, detLabel, compareFile, addCompareItem, refreshCompareItems, resultFreshness, recordResult, envelopeFor, reloadCompareItem, active, commit, removeOverlay, currentResult, acquisitionTime } from './state.js';
+import { comparisonFiles, seriesDetector, filePresentation, fitAllSeries } from './seriescontrol.js';
+import { openOverlayPicker } from './overlaypicker.js';
 import { h, mount, seg, select, input, field, fmt, fmtPm, toast, modal, basename, tag, num, linreg, fmtTime, clone } from './util.js';
 import { PALETTES, baseStyle, friendlyAxis, MODE_LABEL } from './plotstyle.js';
 import { copyText, renderImage, copyImage } from './export.js';
@@ -52,7 +54,24 @@ const compareSpec = (f) =>
         range_min: C().spec?.range_min ?? null,
         range_max: C().spec?.range_max ?? null,
       };
+// Compare has two sources. "analyze" (default): exactly the files on the Analyze plot (main + compared), with their
+// Analyze detector, processing, order, colours and fits. "custom": a hand-built set (batch imports, processing variants).
+const following = () => C().source !== 'custom';
+const is1D = (f) => f && f.info.dim !== 'scan2d' && f.info.type !== 'TimeTrace';
+function syncFromAnalyze() {
+  const c = C(), f = active();
+  if (!f || f.info.dim === 'scan2d') { c.set = []; return; }
+  const files = is1D(f) ? comparisonFiles(f) : [f];
+  const ids = files.map((o) => addCompareItem(o, { detector: o === f ? f.detector : seriesDetector(f, o) }));
+  c.set = ids;
+  for (const k of Object.keys(c.items || {})) if (!ids.includes(k)) { delete c.items[k]; delete c.results[k]; }
+}
+const colorOf = (id, i) => {
+  const f = active(), o = S.files[itemPath(id)];
+  return following() && f && o && is1D(f) ? filePresentation(f, o).color : colorFor(i);
+};
 const freshResult = (id) => {
+  if (following()) { const f = compareFile(id), o = f && S.files[f.path]; return o ? currentResult(o, f.detector) : null; }
   const f = compareFile(id),
     r = C().results[id];
   return f && resultFreshness(f, r, f.detector, { ...compareSpec(f), robust: !!r?.analysis?.settings?.robust }).fresh ? r : null;
@@ -139,7 +158,11 @@ export function fileTime(path) {
     if (t.getMonth() === mo - 1 && t.getDate() === d && hh < 24 && mi < 60 && ss < 60) return { ms: t.getTime(), source: 'name' };
   }
   const info = S.library.peeks[itemPath(path)] || compareFile(path)?.info || {};
-  return Number.isFinite(info.mtime) && info.mtime > 0 ? { ms: info.mtime * 1000, source: 'mtime' } : { ms: NaN, source: 'missing' };
+  // Short acquisition names (MMDD_HHMM...) use the same rule as the rest of the app (year from the save time).
+  const saved = Number.isFinite(info.mtime) && info.mtime > 0 ? info.mtime * 1000 : NaN;
+  const t = acquisitionTime({ mtime: info.mtime, name: basename(itemPath(path)) }, itemPath(path));
+  if (Number.isFinite(t) && t !== saved) return { ms: t, source: 'name' };
+  return Number.isFinite(saved) ? { ms: saved, source: 'mtime' } : { ms: NaN, source: 'missing' };
 }
 
 function timeAxisTitle(paths) {
@@ -149,7 +172,20 @@ function timeAxisTitle(paths) {
   return 'Time (file name where present, else save time; local)';
 }
 
+// Switch source. Detaching keeps the current files and their fits as a custom set (fits re-checked against each
+// file's own Fit settings); following again replaces the set with Analyze's comparison.
+function setSource(source) {
+  const c = C();
+  if (source === 'custom' && following()) {
+    const kept = c.set.map((id) => [id, freshResult(id)]);
+    c.source = 'custom'; c.spec = { model: 'useOwn' };
+    for (const [id, r] of kept) if (r) c.results[id] = r;
+  } else if (source === 'analyze') { c.source = 'analyze'; c.global = null; }
+  emit();
+}
+
 export function renderCompare(root) {
+  if (following()) syncFromAnalyze();
   refreshCompareItems();
   const c = C();
   c.hidden = c.hidden || [];
@@ -177,9 +213,15 @@ export function renderCompare(root) {
   const keys = [...new Set(fitted.flatMap((p) => Object.keys(trendValues(p))))];
   // prefer fitted parameters (they carry errors) over derived metrics such as T1_ns
   if (!c.param || !keys.includes(c.param)) c.param = keys.find((k) => /^(T1|T2|T2_star|tau|x0|center_1|tau_s)$/.test(k)) || keys.find((k) => /center_1|pi_time_ns$|T2_ns|T1_ns|T2_star_ns|center_freq|tau_s/.test(k)) || keys[0] || '';
+  const follow = following(), mainFile = active(), canAdd = follow ? is1D(mainFile) : true;
   const left = h('aside', { class: 'library', style: 'padding:12px;gap:10px', 'data-drop': 'compareset' },
-    h('div', { class: 'row' }, h('span', { class: 'lbl' }, `Compare set · ${set.length} analyses`), h('span', { class: 'sp' }), h('button', { class: 'btn sm', onclick: addFromLibrary }, 'Add files')),
-    h('div', { class: 'note' }, 'Each row has its own detector and processing. Historical fits are excluded from curves and trends until refitted.'),
+    seg([['analyze', 'Files in Analyze', 'Show exactly what you are comparing on the Analyze plot'], ['custom', 'Custom set', 'A separate hand-built list (batch imports, extra detectors, captured processing variants)']], follow ? 'analyze' : 'custom', setSource),
+    h('div', { class: 'row' }, h('span', { class: 'lbl' }, follow ? `${set.length} file${set.length === 1 ? '' : 's'} from Analyze` : `Custom set · ${set.length} analyses`), h('span', { class: 'sp' }),
+      canAdd ? h('button', { class: 'btn sm', title: follow ? 'Add files to the Analyze comparison' : 'Add files to this custom set', onclick: () => (follow ? openOverlayPicker(mainFile) : addFromLibrary()) }, 'Add files…') : null,
+      follow && set.length > 1 ? h('button', { class: 'btn sm', title: 'Remove all compared files; keep only the main file (Ctrl+Z restores)', onclick: () => { commit('clear comparison'); S.overlays = []; emit(); } }, 'Main only') : null),
+    h('div', { class: 'note' }, follow
+      ? 'Same files, order, colours, detector, processing and fits as the Analyze plot. Add or remove files here or in Analyze; the unchecked box only hides a file on this page.'
+      : 'Each row has its own detector and processing, independent of Analyze. Historical fits are excluded from curves and trends until refitted.'),
     h('div', { style: 'flex:1;overflow:auto;display:flex;flex-direction:column;gap:2px' }, set.map((p, i) => {
       const f = compareFile(p), r = freshResult(p);
       const tv = trendValues(p)[c.param];
@@ -187,14 +229,19 @@ export function renderCompare(root) {
       const shTxt = sh === null ? '' : ` · shift ${sh < 0 ? '−' : '+'}${fmt(Math.abs(sh), 6)}`;
       return h('div', { class: 'compare-analysis-row' },h('label', { class: 'row compare-analysis-title' },
         h('input', { type: 'checkbox', checked: !c.hidden.includes(p), onchange: (e) => { c.hidden = e.target.checked ? c.hidden.filter((q) => q !== p) : [...c.hidden, p]; emit(); } }),
-        h('span', { style: `width:12px;height:12px;border-radius:3px;flex:none;background:${c.hidden.includes(p) ? '#3A4250' : colorFor(i)}` }),
+        h('span', { style: `width:12px;height:12px;border-radius:3px;flex:none;background:${c.hidden.includes(p) ? '#3A4250' : colorOf(p, i)}` }),
         h('div', { style: 'min-width:0;flex:1' }, h('div', { class: 'fname ellip', title: itemPath(p) }, itemLabel(p)),
           h('div', { class: 'sub ellip' }, r ? `${c.param}: ${tv ? displayValue(tv.v, tv.e, trendNativeUnit([p], c.param)).withUnit : '–'} · R² ${fmt(r.r2, 3)}${r.status !== 'PASS' ? ' · ' + r.status : ''}${shTxt}` : `${c.results[p] ? 'STALE — refit · ' : ''}${detLabel(f,f.detector)} · ${MODE_LABEL[f.mode]}${shTxt}`))),
-        h('div',{class:'row wrap compare-analysis-actions'},h('button', { class: 'btn sm', disabled: f.info.detectors.length < 2, title: 'Add the other detector independently', onclick: (e) => { e.preventDefault(); const other=f.info.detectors.find(d=>d!==f.detector); if(other)addCompareItem(S.files[f.path],{detector:other}); emit(); } }, '+ detector'),
+        follow ? h('div', { class: 'row wrap compare-analysis-actions' },
+          f.path === mainFile?.path ? h('span', { class: 'note', title: 'Main file on the Analyze plot' }, 'Main')
+            : h('button', { class: 'ibtn', title: 'Remove from the comparison (also from the Analyze plot)', onclick: (e) => { e.preventDefault(); commit('remove comparison'); removeOverlay(f.path); } }, '×'))
+        : h('div',{class:'row wrap compare-analysis-actions'},h('button', { class: 'btn sm', disabled: f.info.detectors.length < 2, title: 'Add the other detector independently', onclick: (e) => { e.preventDefault(); const other=f.info.detectors.find(d=>d!==f.detector); if(other)addCompareItem(S.files[f.path],{detector:other}); emit(); } }, '+ detector'),
         h('button', { class: 'btn sm', title: 'Keep this processing variant independently of Analyze', onclick: async(e)=>{e.preventDefault(); const item=c.items[p];item.linked=false;item.proc=clone(f.proc);item.spec=clone(f.fitSpec);item.mode=f.mode; item.data={}; const result=await call('load',{path:f.path,detector:f.detector,mode:f.mode,proc:f.proc}); item.data[f.detector]=result; emit();} }, c.items[p]?.linked === false ? 'Captured' : 'Capture'),
         h('button', { class: 'ibtn', title: 'Remove', onclick: (e) => { e.preventDefault(); c.set = c.set.filter((q) => q !== p); emit(); } }, '×')));
     })),
-    set.length ? null : (() => {
+    set.length ? null : follow ? h('div', { class: 'note' }, mainFile?.info.dim === 'scan2d'
+      ? 'The Analyze file is a map; maps compare in Analyze → Compare tab (RGB overlay).'
+      : 'Open a file in Analyze, then add files with “+ Compare” in the Library. They appear here automatically.') : (() => {
       // One click from what is already open in Analyze (1D files only; maps compare in Analyze's RGB overlay).
       const open = Object.keys(S.files).filter((p) => compareFile(p)?.info?.dim !== 'scan2d');
       return h('div', { style: 'display:flex;flex-direction:column;gap:8px' },
@@ -236,7 +283,11 @@ export function renderCompare(root) {
   const perUnit = c.against === 'time' ? 60000 : 1;
   const right = h('aside', { class: 'inspector' }, h('div', { class: 'insp-body' },
     h('span', { class: 'lbl' }, 'Fitting the set'),
-    h('div', { class: 'card pad', style: 'display:flex;flex-direction:column;gap:8px' },
+    follow ? h('div', { class: 'card pad', style: 'display:flex;flex-direction:column;gap:8px' },
+      h('div', { class: 'note' }, 'Fits are the same as in Analyze. Each file uses the main file’s Fit tab settings unless set to its own in the Series panel.'),
+      h('button', { class: 'btn primary block', disabled: !set.length || mainFile?.compareFitting, onclick: () => fitAllSeries(mainFile) }, mainFile?.compareFitting ? 'Fitting…' : `Fit / refit ${set.length} file${set.length === 1 ? '' : 's'}`),
+      h('button', { class: 'btn sm', onclick: () => { S.view = 'analyze'; emit(); } }, 'Change fit settings in Analyze'))
+    : h('div', { class: 'card pad', style: 'display:flex;flex-direction:column;gap:8px' },
       field('Model', select([['Auto', 'Auto (each file\'s type)'], ['GaussianPeaks', 'Gaussian peaks'], ['useOwn', 'Each file\'s own Fit settings']], c.spec.model, (v) => { c.spec.model = v; emit(); })),
       c.spec.model === 'GaussianPeaks' ? field('Peaks', select([1, 2, 3, 4], c.spec.peaks, (v) => { c.spec.peaks = Number(v); emit(); })) : null,
       h('div', { class: 'g2' }, field('Range from', input(c.spec.range_min ?? '', (v) => { c.spec.range_min = num(v); }, { numeric: true, placeholder: 'all' })), field('to', input(c.spec.range_max ?? '', (v) => { c.spec.range_max = num(v); }, { numeric: true, placeholder: 'all' }))),
@@ -375,7 +426,7 @@ function drawOverlay(set) {
     const k = vis.indexOf(p);
     if (c.layout === 'waterfall') y = y.map((v) => v + k * (c.norm === 'none' ? 0 : 1.1));
     const ax = c.layout === 'grid' && k ? String(k + 1) : '';
-    data.push({ type: 'scatter', mode: 'lines+markers', x, y, name: overlayLabel(p), line: { color: colorFor(i), width: 1.4 }, marker: { size: 4, color: colorFor(i) }, xaxis: `x${ax}`, yaxis: `y${ax}` });
+    data.push({ type: 'scatter', mode: 'lines+markers', x, y, name: overlayLabel(p), line: { color: colorOf(p, i), width: 1.4 }, marker: { size: 4, color: colorOf(p, i) }, xaxis: `x${ax}`, yaxis: `y${ax}` });
     const r = freshResult(p);
     const inverse = t1Normalization(r);
     if (isNormalizedT1(r) && !inverse) unmapped.push(itemLabel(p));
@@ -385,13 +436,13 @@ function drawOverlay(set) {
       if(c.norm==='none')fy=fy.map(v=>v*yscale);
       fy = fy.map((v) => (v - np_.off) / np_.scale);
       if (c.layout === 'waterfall') fy = fy.map((v) => v + k * (c.norm === 'none' ? 0 : 1.1));
-      data.push({ type: 'scatter', mode: 'lines', x: X(f, r.dense?.x || r.x, sh), y: fy, name: 'fit', showlegend: false, line: { color: colorFor(i), width: 2, dash: 'dot' }, xaxis: `x${ax}`, yaxis: `y${ax}` });
+      data.push({ type: 'scatter', mode: 'lines', x: X(f, r.dense?.x || r.x, sh), y: fy, name: 'fit', showlegend: false, line: { color: colorOf(p, i), width: 2, dash: 'dot' }, xaxis: `x${ax}`, yaxis: `y${ax}` });
     }
     const gd = c.global?.res.datasets.find((q) => q.path === f.path && q.detector === f.detector);
     if (gd?.curve) {
       let gy = gd.curve.y.map((v) => (v === null ? NaN : (v*(c.norm==='none' ? (unitScale(c.global.res.calculation_units?.y || firstYu,firstYu) ?? NaN) : 1) - np_.off) / np_.scale));
       if (c.layout === 'waterfall') gy = gy.map((v) => v + k * (c.norm === 'none' ? 0 : 1.1));
-      data.push({ type: 'scatter', mode: 'lines', x: X(f, gd.curve.x.map(v=>v*(unitScale(c.global.res.calculation_units?.x || f.info.x_unit,f.info.x_unit) ?? NaN)), sh), y: gy, name: 'global fit', showlegend: false, line: { color: colorFor(i), width: 2, dash: 'dash' }, xaxis: `x${ax}`, yaxis: `y${ax}` });
+      data.push({ type: 'scatter', mode: 'lines', x: X(f, gd.curve.x.map(v=>v*(unitScale(c.global.res.calculation_units?.x || f.info.x_unit,f.info.x_unit) ?? NaN)), sh), y: gy, name: 'global fit', showlegend: false, line: { color: colorOf(p, i), width: 2, dash: 'dash' }, xaxis: `x${ax}`, yaxis: `y${ax}` });
     }
     if (c.layout === 'grid') {
       const col = k % cols, row = Math.floor(k / cols);
@@ -409,7 +460,7 @@ function drawOverlay(set) {
   Plotly.react(overlayEl, data, layout, { responsive: true, displayModeBar: false, scrollZoom: true, edits: { axisTitleText: true, legendPosition: true } });
 }
 
-function passed(p) { return C().results[p]?.status === 'PASS'; }
+function passed(p) { return (following() ? freshResult(p) : C().results[p])?.status === 'PASS'; }
 
 function drawTrend(pts, reg) {
   const c = C();
@@ -417,7 +468,7 @@ function drawTrend(pts, reg) {
   const xs = pts.map((q) => (isTime ? new Date(q.x) : q.x));
   const sel = c.sel || pts.map((q) => q.p);
   const data = [{ type: 'scatter', mode: 'markers', x: xs, y: pts.map((q) => q.v), error_y: { type: 'data', array: pts.map((q) => q.e || 0), visible: true, color: '#1D2330', thickness: 1.2, width: 4 },
-    marker: { size: 10, color: pts.map((q) => (sel.includes(q.p) ? '#7A4FD6' : '#FFFFFF')), line: { color: pts.map((q) => (passed(q.p) ? '#1D2330' : '#C0392B')), width: pts.map((q) => (passed(q.p) ? 1 : 2)) } }, text: pts.map((q) => `${itemLabel(q.p)} · ${C().results[q.p]?.status ?? 'no status'}`), hovertemplate: '%{text}<br>%{y:.6g}<extra></extra>', customdata: pts.map((q) => q.p), name: c.param }];
+    marker: { size: 10, color: pts.map((q) => (sel.includes(q.p) ? '#7A4FD6' : '#FFFFFF')), line: { color: pts.map((q) => (passed(q.p) ? '#1D2330' : '#C0392B')), width: pts.map((q) => (passed(q.p) ? 1 : 2)) } }, text: pts.map((q) => `${itemLabel(q.p)} · ${(following() ? freshResult(q.p) : C().results[q.p])?.status ?? 'no status'}`), hovertemplate: '%{text}<br>%{y:.6g}<extra></extra>', customdata: pts.map((q) => q.p), name: c.param }];
   if (reg) {
     const sx = pts.filter((q) => sel.includes(q.p)).map((q) => q.x);
     const [lo, hi] = finiteExtent(sx);

@@ -1,6 +1,6 @@
 // Batch workspace: wraps nvfit.pro_batch with live progress and a filterable results table.
 import { call } from './api.js';
-import { S, emit, openFile, loadData, addCompareItem } from './state.js';
+import { S, emit, openFile, loadData, addCompareItem, useCustomCompare } from './state.js';
 import { h, mount, seg, select, input, field, check, toast, fmt, num, basename, clone } from './util.js';
 import { copyText } from './export.js';
 import { BATCH_STATUSES, comparableBatchRow, needsBatchRetry, batchTableText } from './batchstatus.js';
@@ -102,6 +102,7 @@ export function renderBatch(root) {
   // Import the stored curves/settings, preserving each detector and every dirty Analyze control.
   async function sendToCompare() {
     const ok=rows.filter(comparableBatchRow);let imported=0,failed=0;
+    useCustomCompare();
     for(const row of ok) {
       try {
         if(!row.manifest_path || !row.row_id)throw new Error('Legacy summary lacks a reproducible run record; start a new batch.');
