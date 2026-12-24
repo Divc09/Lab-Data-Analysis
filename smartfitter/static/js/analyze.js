@@ -10,7 +10,7 @@ import { figure1D, figureTT, xTitle, yTitle, fftAvailability } from './plot1d.js
 import { figureMaps, linecuts, CMAP_GRADIENT, visibleSpots, peakCell, displayMap, mapPanels, nearest, fitColorbars, lineLength, mapRelayoutView, rememberMapRanges, mapValueLabel } from './plot2d.js';
 // Readout suffix for map values: contrast of the selected observable is dimensionless; raw sources keep their unit.
 const mapUnitSuffix = (f) => ((f.map?.source || 'value') === 'value' && f.mode === 'contrast' ? '' : f.info.unit ? ` ${f.info.unit}` : '');
-import { plotConfig, resultLines, baseStyle, MODE_LABEL, friendlyAxis } from './plotstyle.js';
+import { plotConfig, resultLines, baseStyle, MODE_LABEL, friendlyAxis, rangeText, lopsided } from './plotstyle.js';
 import { renderImage, copyImage, copyText } from './export.js';
 import { autoPlace } from './placement.js';
 import { openSeriesEditor, editorPanel, applyPlotlyEdit, inlinePlotEditor, styleTools as styleToolsBox } from './ploteditor.js';
@@ -905,7 +905,8 @@ function resultHeader(f) {
   const status = f.fitStale ? 'STALE' : fit.status;
   // The same headline values as the results box and tiles (π for Rabi, T1, T2*, line centre and width).
   const key = resultLines(fit, f.info).filter((l) => !l.defaultOff && l.key !== 'r2').slice(0, 2)
-    .map((l) => `${l.label} ${displayValue(l.value, l.err, l.unit === '-' ? '' : l.unit, filePresentation(f, f)).withUnit}`);
+    .map((l) => (lopsided(l.ranges?.[0], l.value) ? `${l.label} ${rangeText(l.ranges[0], l.unit, filePresentation(f, f).units, l.value)} (68 %)`
+      : `${l.label} ${displayValue(l.value, l.err, l.unit === '-' ? '' : l.unit, filePresentation(f, f)).withUnit}`));
   return h('div', { class: 'result-head', role: 'status', 'aria-label': 'Shown result' },
     h('div', { class: 'row', style: 'gap:6px' }, h('b', { class: 'ellip', style: 'flex:1', title: f.path }, f.info.name), h('span', { class: `pill ${status}`, title: f.fitStale ? 'Processing or fit settings changed since this fit; refit to update it' : fit.reason || '' }, status)),
     h('div', { class: 'dim ellip', title: identity }, `${identity} · ${fit.model}`),
@@ -1104,7 +1105,8 @@ function resultCard(f, fit) {
     const unit = d.unit === 'dimensionless contrast' ? '' : prettyUnit(d.unit);
     return h('div', { class: 'metric', title: unit !== prettyUnit(d.unit) ? `${l.label}: ${d.unit}` : '' }, h('div', { class: 'lbl' }, l.label, l.note && !l.defaultOff ? h('span', { class: 'dim' }, ` ${l.note}`) : null),
       h('div', { class: 'val' }, parts[0], unit ? h('small', {}, ' ' + unit) : null),
-      d.error && parts[1] ? h('div', { class: 'sub' }, `± ${parts[1]} ${unit}`) : (l.key === 'pi_time_ns' && fit.metrics.programmed_pi_time_ns ? h('div', { class: 'sub' }, `programmed ${fmt(fit.metrics.programmed_pi_time_ns, 4)} ns`) : l.key === 'pi_over_2_time_ns' && fit.metrics.programmed_pi_over_2_time_ns ? h('div', { class: 'sub' }, `programmed ${fmt(fit.metrics.programmed_pi_over_2_time_ns, 4)} ns`) : null));
+      lopsided(l.ranges?.[0], l.value) ? h('div', { class: 'sub', title: `${d.error && parts[1] ? `± ${parts[1]} ${unit} if the uncertainty were symmetric. It is not, so quote` : 'Quote'} this range instead.` }, `68 %: ${rangeText(l.ranges[0], l.unit, filePresentation(f, f).units, l.value)}`)
+        : d.error && parts[1] ? h('div', { class: 'sub' }, `± ${parts[1]} ${unit}`) : (l.key === 'pi_time_ns' && fit.metrics.programmed_pi_time_ns ? h('div', { class: 'sub' }, `programmed ${fmt(fit.metrics.programmed_pi_time_ns, 4)} ns`) : l.key === 'pi_over_2_time_ns' && fit.metrics.programmed_pi_over_2_time_ns ? h('div', { class: 'sub' }, `programmed ${fmt(fit.metrics.programmed_pi_over_2_time_ns, 4)} ns`) : null));
   });
   const card = h('div', { class: 'card pad', style: 'display:flex;flex-direction:column;gap:10px' },
     h('div', { class: 'row' }, h('span', { style: 'font-weight:600' }, `Result${f.info.detectors.length > 1 ? ' · ' + detLabel(f, f.detector) : ''}`), h('span', { class: 'sp' }), h('span', { class: `pill ${fit.status}`, title: fit.reason }, fit.status)),
@@ -1123,11 +1125,26 @@ function resultCard(f, fit) {
     peakReviewCard(fit, f),
     rabiCalibrationCard(fit),
     modelSelectionCard(fit),
+    rangesCard(f, fit, lines),
     h('details', {}, h('summary', {}, 'All derived values'), h('div', { class: 'kv', style: 'margin-top:6px' }, Object.entries(fit.metrics || {}).flatMap(([k, v]) => [h('span', { class: 'k' }, k), h('span', { class: 'v' }, typeof v === 'number' ? fmt(v, 6) : String(v))])),
       h('pre', { class: 'note', style: 'white-space:pre-wrap;font-family:var(--mono);font-size:11px' }, fit.message)),
     h('div', { class: 'row' }, h('button', { class: 'btn', style: 'flex:1;justify-content:center', onclick: () => copyText(slidesTable(f, fit), 'Results copied as a table for slides') }, 'Copy for slides'),
       h('button', { class: 'btn', style: 'flex:1;justify-content:center', onclick: () => copyText(notebookText(f, fit), 'Results copied for your notebook') }, 'Copy to notebook')));
   return card;
+}
+
+const outside = (r, v) => (r.low != null && v < r.low) || (r.high != null && v > r.high);
+// 68 % and 95 % ranges of the decay times.
+function rangesCard(f, fit, lines) {
+  const rows = lines.filter((l) => l.ranges), units = filePresentation(f, f).units;
+  const failed = Object.entries(fit.intervals || {}).filter(([, r]) => r.error);
+  if (!rows.length && !failed.length) return null;
+  return h('details', {}, h('summary', {}, 'Confidence ranges'),
+    rows.length ? h('table', { class: 'tbl', style: 'margin-top:6px' }, h('tr', {}, ['', '68 %', '95 %'].map((t) => h('th', {}, t))),
+      rows.map((l) => h('tr', {}, h('td', { class: 'txt' }, l.label), l.ranges.map((r) => h('td', {}, rangeText(r, l.unit, units, l.value)))))) : null,
+    failed.map(([name, r]) => h('div', { class: 'note', style: 'color:var(--warn)' }, `${name}: ${r.error}`)),
+    rows.filter((l) => outside(l.ranges[0], l.value)).map((l) => h('div', { class: 'note', style: 'color:var(--warn)' }, `The fitted ${l.label} lies outside its own range: another parameter stopped at the fit's search limit and held it there. Trust the range, not the value.`)),
+    h('div', { class: 'note' }, 'Each value is moved away from the best one while the other parameters are refitted, until the fit is worse than noise allows (profile likelihood). A side without a limit means these data cannot rule out any larger (or smaller) value. Like the ± errors, this assumes the model is right and the noise independent from point to point.'));
 }
 
 // The residual verdict with a way to look: show the residual panel, and pin the outliers so they can be judged
@@ -1159,7 +1176,7 @@ function slidesTable(f, fit) {
 }
 function notebookText(f, fit) {
   const lines = [`${f.info.name}${f.info.detectors.length > 1 ? ` (${detLabel(f, f.detector)})` : ''}`, `${fit.model}, ${MODE_LABEL[f.mode]}, R² = ${fmt(fit.r2, 4)} (${fit.status})`, fitTargetLabel(fit), fit.provenance?.uncertainty_note || ''];
-  resultLines(fit, f.info).filter((l) => l.key !== 'r2').forEach((l) => lines.push(`  ${l.note && !l.defaultOff ? `${l.label} (${l.note})` : l.label} = ${displayValue(l.value, l.err, l.unit, filePresentation(f, f)).withUnit}`));
+  resultLines(fit, f.info).filter((l) => l.key !== 'r2').forEach((l) => lines.push(`  ${l.note && !l.defaultOff ? `${l.label} (${l.note})` : l.label} = ${displayValue(l.value, l.err, l.unit, filePresentation(f, f)).withUnit}${lopsided(l.ranges?.[0], l.value) ? ` (68 % range: ${rangeText(l.ranges[0], l.unit, filePresentation(f, f).units, l.value)})` : ''}`));
   if (f.fitSpec.range_min !== null || f.fitSpec.range_max !== null) lines.push(`  fit range ${f.fitSpec.range_min ?? 'start'} to ${f.fitSpec.range_max ?? 'end'} ${f.info.type === 'TimeTrace' ? 's' : f.info.x_unit || 'axis units'} (native)`);
   lines.push(`  ${f.path}`);
   return lines.join('\n');

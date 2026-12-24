@@ -1568,6 +1568,9 @@ def _sort_odmr_lines(result: FitResult) -> FitResult:
         result.covariance = result.covariance[np.ix_(order, order)]
     if result.free_mask is not None:
         result.free_mask = [result.free_mask[i] for i in order]
+    if result.problem is not None:
+        scale = result.problem.scale
+        result.problem = replace(result.problem, order=order, scale=None if scale is None else scale[order])
     return result
 
 
@@ -1601,6 +1604,7 @@ def _rescale_odmr_result(result: FitResult, y_scale: float, extras: dict[str, ob
         uncertainty=result.uncertainty,
         model_func=result.model_func,
         residual_check=result.residual_check,
+        problem=replace(result.problem, scale=factors) if result.problem is not None else None,
     )
 
 

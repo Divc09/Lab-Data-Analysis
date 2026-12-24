@@ -11,6 +11,26 @@ from scipy.optimize import least_squares
 from .diagnostics import aic, bic, bound_hit_flags, durbin_watson, r_squared, residual_check, rmse
 
 
+@dataclass(frozen=True)
+class FitProblem:
+    """What one fit minimized, for tools that explore the same cost around the solution (profile_interval.py).
+
+    A reported parameter i is ``scale[i] * params[order[i]]``; both are None when the fit reports them unchanged.
+    """
+
+    model_func: Callable
+    x: np.ndarray
+    y: np.ndarray
+    weights: np.ndarray
+    lower: np.ndarray
+    upper: np.ndarray
+    params: np.ndarray
+    loss: str
+    f_scale: float
+    scale: np.ndarray | None = None
+    order: np.ndarray | None = None
+
+
 @dataclass
 class FitResult:
     model_name: str
@@ -33,6 +53,7 @@ class FitResult:
     uncertainty: dict[str, object] = field(default_factory=dict)
     model_func: Callable | None = field(default=None, repr=False, compare=False)
     residual_check: dict | None = None  # diagnostics.residual_check of this fit
+    problem: FitProblem | None = field(default=None, repr=False, compare=False)
 
 
 # Built-in models whose phi* enters only as a phase in radians (custom expressions may use phi differently).
@@ -377,6 +398,7 @@ def fit_model_multistart(
         free_mask=free.tolist(),
         model_func=model_func,
         residual_check=checked,
+        problem=FitProblem(model_func, x, y, weights, lower_arr, upper_arr, full(best.x), loss, float(f_scale)),
         uncertainty={
             **cov_info,
             "scale": "relative (estimated from the residuals)",

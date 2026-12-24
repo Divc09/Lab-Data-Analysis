@@ -50,6 +50,7 @@ from nvfit.iterations import (
 from nvfit.map_comparison import axis_edges, axis_key, build_map_overlay, compatible_axes
 from nvfit.models import MODEL_REGISTRY
 from nvfit.preprocess import smooth_trace
+from nvfit.profile_interval import profile_interval
 from nvfit.profiles import PROFILES, classify_status, reported_on_bound, undetermined
 from nvfit.rabi_utils import rabi_envelope_bounds
 from nvfit.ramsey import fit_ramsey_physics_first
@@ -1035,7 +1036,7 @@ def run_fit(ws: Workspace, path: str, detector: str | None, mode: str, proc: dic
     result, candidates = fit_dispatch(tr, x, y, exp_type, cfg, locks, spec)
     elapsed = time.perf_counter() - t0
 
-    return _fit_payload(tr, x, y, exp_type, result, candidates, elapsed, analysis)
+    return _fit_payload(tr, x, y, exp_type, result, candidates, elapsed, analysis, locks)
 
 
 # Decay/lifetime parameters, in the same native units as the fitted x axis.
@@ -1211,7 +1212,23 @@ def _echo_sensitivity(tr, result, x, exp_type) -> dict | None:
     return out
 
 
-def _fit_payload(tr, x, y, exp_type, result, candidates=None, elapsed=0.0, analysis=None):
+def _lifetime_intervals(tr, result, locks=None) -> dict:
+    """Confidence ranges of the decay times (nvfit.profile_interval): the ± error is symmetric, their uncertainty often not."""
+    if ((tr.metadata or {}).get("fit_provenance") or {}).get("fit_target") == "smoothed" or not result.success:
+        return {}
+    chosen = [name for name, (_, _, low, high) in (locks or {}).items() if low is not None or high is not None]
+    out = {}
+    for name in result.param_names:
+        if name in ("T1", "T2", "T2_star", "tau", "tau_s"):
+            try:
+                found = profile_interval(result, name, keep_limits=chosen)
+                out[name] = {"levels": found["levels"], "best": found["best"]}
+            except Exception as exc:
+                out[name] = {"error": str(exc)}
+    return out
+
+
+def _fit_payload(tr, x, y, exp_type, result, candidates=None, elapsed=0.0, analysis=None, locks=None):
     mode = tr.mode
     profile_name = tr.experiment_type if tr.experiment_type in PROFILES else FIT_FAMILY.get(tr.experiment_type, "Rabi")
     profile = PROFILES.get(profile_name) or PROFILES.get("Rabi")
@@ -1325,6 +1342,7 @@ def _fit_payload(tr, x, y, exp_type, result, candidates=None, elapsed=0.0, analy
             "residual_check": result.residual_check,
             "bound_hits": int(sum(result.bound_hits)),
             "params": params,
+            "intervals": _lifetime_intervals(tr, result, locks),
             "metrics": metrics,
             "x": arr(x),
             "y_fit": arr(result.y_fit),

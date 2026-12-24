@@ -1,6 +1,6 @@
 // Plot presentation model shared by every plot: defaults, user overrides, Plotly mapping.
 import { fmt, fmtPm } from './util.js';
-import { displayValue, parameterUnit, prettyUnit } from './unitdisplay.js';
+import { displayUnit, displayValue, parameterUnit, prettyUnit } from './unitdisplay.js';
 
 export const PALETTES = {
   lab: ['#1F5FBF', '#E06A1B', '#0E8A7E', '#B5307A', '#7A4FD6', '#6B7380', '#C9A227', '#111111'],
@@ -210,11 +210,17 @@ export function resultLines(fit, info) {
     const alias = aliases[l.key], p = alias && fit.params.find((p) => p.name === alias[0]);
     if (p && l.err == null) l.err = p.error == null ? null : p.error * alias[1];
   }
+  for (const l of lines) {
+    const p = fit.params.find((q) => q.name === (aliases[l.key]?.[0] || (l.key === 'T1_ns' ? 'T1' : l.key.replace(/^p:/, ''))));
+    const found = p && fit.intervals?.[p.name]?.levels;
+    if (found && p.value) l.ranges = found.map((r) => ({ level: r.level, low: r.low == null ? null : r.low * l.value / p.value, high: r.high == null ? null : r.high * l.value / p.value }));
+  }
   if (fam === 'SpinEcho') {
     const arm = lines.find((l) => l.key === 'T2_ns');
     if (arm) {
       arm.note = 'per arm τ';
-      lines.push({ key: 'T2_total_ns', label: 'T2 (total 2τ)', value: 2 * arm.value, err: arm.err == null ? null : 2 * arm.err, unit: arm.unit, note: '2 × the per-arm T2', defaultOff: true });
+      lines.push({ key: 'T2_total_ns', label: 'T2 (total 2τ)', value: 2 * arm.value, err: arm.err == null ? null : 2 * arm.err, unit: arm.unit, note: '2 × the per-arm T2', defaultOff: true,
+        ranges: arm.ranges?.map((r) => ({ ...r, low: r.low == null ? null : 2 * r.low, high: r.high == null ? null : 2 * r.high })) });
     }
   }
   if (fam === 'ODMR') for (const p of fit.params.filter((p) => /^(x0|w)_\d+$/.test(p.name))) {
@@ -247,6 +253,20 @@ export function resultsAnnotation(st, fit, info, color = '#1D2330') {
     text: txt, showarrow: false, align: cfg.align || 'left', bgcolor: cfg.bg || 'rgba(255,255,255,0.92)', bordercolor: cfg.edge || '#D9DDE4', borderwidth: cfg.frame === false ? 0 : 1, borderpad: cfg.padding ?? 6,
     font: { family: 'IBM Plex Mono, Consolas, monospace', size: cfg.size || Math.round(st.base * 0.8), color: cfg.color || color }, name: 'results',
   };
+}
+
+// The confidence range of a decay time in words, in the unit its value is shown in ("397 to 584 ns", "above 2.8 µs").
+export function rangeText(range, unit, units = 'auto', value = 0) {
+  const d = displayUnit(value, unit, units), v = (x) => `${Number((x * d.scale).toPrecision(3))}`, u = d.unit ? ` ${prettyUnit(d.unit)}` : '';
+  if (range.low == null && range.high == null) return 'no limit either way';
+  return range.high == null ? `above ${v(range.low)}${u}` : range.low == null ? `below ${v(range.high)}${u}` : `${v(range.low)} to ${v(range.high)}${u}`;
+}
+// True when a symmetric ± would mislead: one side open, or clearly longer than the other.
+export function lopsided(range, value) {
+  if (!range) return false;
+  if (range.low == null || range.high == null) return true;
+  const a = value - range.low, b = range.high - value;
+  return Math.max(a, b) > 1.25 * Math.min(a, b);
 }
 
 // User-added shapes/annotations (Plot editor "Add to plot").
