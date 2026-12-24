@@ -2,7 +2,7 @@
 import { modelName } from './modelinfo.js';
 import { S, emit, commit, detLabel, syncOverlay, removeOverlay, currentResult, plotFile, byAcquisition } from './state.js';
 import { h, field, input, select, check, clone, toast, fmt } from './util.js';
-import { SERIES_SCALES, paletteColors, rampColor, baseStyle, resultLines, openRange } from './plotstyle.js';
+import { SERIES_SCALES, paletteColors, cycleColor, rampColor, baseStyle, resultLines, openRange } from './plotstyle.js';
 import { displayValue, unitOptions, unitScale, parameterUnit } from './unitdisplay.js';
 import { openOverlayPicker } from './overlaypicker.js';
 import { copyText } from './export.js';
@@ -25,7 +25,7 @@ export function filePresentation(f, o) {
   const cfg = st.comparison?.[o.path] || {};
   // Ordered scales colour by position in the legend order, so reordering files re-sorts the gradient.
   const order = scale ? comparisonFiles(f).map((x) => x.path) : null;
-  const color = scale ? rampColor(scale, order.indexOf(o.path) / Math.max(1, order.length - 1)) : primary ? pal[0] : colors[slot % colors.length];
+  const color = scale ? rampColor(scale, order.indexOf(o.path) / Math.max(1, order.length - 1)) : primary ? pal[0] : cycleColor(colors, slot);
   // Display layers (SEM, smoothed, iterations) follow the main plot's chips unless this file is set to its own.
   // Sessions saved before this switch existed with a per-file uncertainty keep it as their own setting.
   const display = primary ? 'follow' : cfg.display || (cfg.err !== undefined ? 'own' : 'follow');

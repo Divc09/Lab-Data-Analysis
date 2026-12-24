@@ -6,11 +6,11 @@ import { comparisonFiles, seriesDetector, filePresentation, fitAllSeries } from 
 import { openOverlayPicker } from './overlaypicker.js';
 import { modelName, modelEquation } from './modelinfo.js';
 import { h, mount, seg, select, input, field, fmt, toast, modal, basename, tag, num, trendStats, fmtTime, fmtDate, clone, shortNames, typeName, fitToCard, runKey } from './util.js';
-import { PALETTES, baseStyle, friendlyAxis, MODE_LABEL } from './plotstyle.js';
+import { PALETTES, cycleColor, baseStyle, friendlyAxis, MODE_LABEL } from './plotstyle.js';
 import { copyText, renderImage, copyImage } from './export.js';
 import { varyingSettings, settingValue, settingName, settingTitle } from './trendsettings.js';
 import { doseSettings } from './lightdose.js';
-import { resultLines } from './plotstyle.js';
+import { resultLines, lopsided, unevenError, openRange } from './plotstyle.js';
 import { isNormalizedT1, t1Normalization, toOriginal } from './fitdisplay.js';
 import { displayUnit, unitScale, displayValue, parameterUnit, prettyUnit } from './unitdisplay.js';
 
@@ -102,7 +102,7 @@ const gfLabel = (m) => `${GF_TYPE[m] || 'T1'}: ${modelName(gfModel(m)).toLowerCa
 const visibleSet = () => C().set.filter((p) => compareFile(p) && !C().hidden.includes(p));
 const gfKey = () => visibleSet().join('|');
 
-function colorFor(i) { return PALETTES.lab[i % PALETTES.lab.length]; }
+function colorFor(i) { return cycleColor(PALETTES.lab, i); }
 
 // Offset/scale so that (y - off) / scale is the normalized curve; the same transform is applied to fits.
 function normParams(x, y, how) {
@@ -139,8 +139,13 @@ function trendValues(path) {
   const r = freshResult(path), out = {}, f = compareFile(path), level = f?.info.type === 'TimeTrace' ? null : f?.data[f.detector]?.level;
   if (Number.isFinite(level?.mean)) out[LEVEL] = { v: level.mean, e: level.sem ?? null };
   if (!r) return out;
-  for (const p of r.params) { out[p.name] = { v: p.value, e: p.error }; if (p.name.startsWith('sigma_')) out[`FWHM${p.name.slice(5)}`] = { v: p.value * 2.354820045, e: p.error ? p.error * 2.354820045 : null }; }
+  for (const p of r.params) { out[p.name] = { v: p.value, e: p.error, r: r.intervals?.[p.name]?.levels?.[0] }; if (p.name.startsWith('sigma_')) out[`FWHM${p.name.slice(5)}`] = { v: p.value * 2.354820045, e: p.error ? p.error * 2.354820045 : null }; }
   for (const [k, v] of Object.entries(r.metrics || {})) if (typeof v === 'number' && !k.endsWith('_err')) out[k] = { v, e: r.metrics[`${k}_err`] ?? null };
+  // The 68 % range of a decay time also holds for the metric derived from it (T1_ns, T2_star_ns), in that metric's scale.
+  for (const l of f ? resultLines(r, f.info) : []) {
+    const m = out[l.key], range = l.ranges?.[0], k = m && l.value ? m.v / l.value : null;
+    if (range && k && !m.r) m.r = { low: range.low == null ? null : range.low * k, high: range.high == null ? null : range.high * k };
+  }
   out.r2 = { v: r.r2, e: null };
   return out;
 }
@@ -297,12 +302,13 @@ export function renderCompare(root) {
       const f = compareFile(p), r = freshResult(p);
       const tv = trendValues(p)[c.param];
       const sh = c.align === 'none' ? null : alignShift(p);
+      const named = tv && (openRange({ label: valueName(c.param), value: tv.v, ranges: tv.r && [tv.r], unit: trendNativeUnit([p], c.param) })?.replace(' = ', ': ') || `${valueName(c.param)}: ${displayValue(tv.v, tv.e, trendNativeUnit([p], c.param)).withUnit}`);
       const shTxt = sh === null ? '' : ` · shift ${sh < 0 ? '−' : '+'}${fmt(Math.abs(sh), 6)}`;
       return h('div', { class: `compare-analysis-row ${follow ? 'inline' : ''}` },h('label', { class: 'row compare-analysis-title' },
         h('input', { type: 'checkbox', checked: !c.hidden.includes(p), onchange: (e) => { c.hidden = e.target.checked ? c.hidden.filter((q) => q !== p) : [...c.hidden, p]; emit(); } }),
         h('span', { style: `width:12px;height:12px;border-radius:3px;flex:none;background:${c.hidden.includes(p) ? '#3A4250' : colorOf(p, i)}` }),
         h('div', { style: 'min-width:0;flex:1' }, h('div', { class: 'fname ellip', title: itemPath(p) }, itemLabel(p)),
-          h('div', { class: 'sub ellip' }, r ? `${valueName(c.param)}: ${tv ? displayValue(tv.v, tv.e, trendNativeUnit([p], c.param)).withUnit : '–'} · R² ${fmt(r.r2, 3)}${r.status !== 'PASS' ? ' · ' + r.status : ''}${shTxt}` : `${c.results[p] ? 'Out of date: refit' : 'Not fitted'}${tv ? ` · ${valueName(c.param)} ${displayValue(tv.v, tv.e, trendNativeUnit([p], c.param)).withUnit}` : ''}${shTxt}`))),
+          h('div', { class: 'sub ellip' }, r ? `${named || `${valueName(c.param)}: –`} · R² ${fmt(r.r2, 3)}${r.status !== 'PASS' ? ' · ' + r.status : ''}${shTxt}` : `${c.results[p] ? 'Out of date: refit' : 'Not fitted'}${tv ? ` · ${named}` : ''}${shTxt}`))),
         follow ? h('div', { class: 'compare-analysis-actions' },
           f.path === mainFile?.path ? h('span', { class: 'pill', title: 'Main file on the Analyze plot' }, 'Main')
             : h('button', { class: 'ibtn', title: 'Remove from the comparison (also from the Analyze plot)', onclick: (e) => { e.preventDefault(); commit('remove comparison'); removeOverlay(f.path); } }, '×'))
@@ -347,11 +353,11 @@ export function renderCompare(root) {
   // Trend values in display units (e.g. T1 in µs/ms, not raw ns); plot, table, regression and CSV all use them.
   const trendUnit = trendNativeUnit(fitted,c.param);
   const incompatibleTrend=[];
-  const rawPts = fitted.map(p=>{const q=trendValues(p)[c.param] || {}, scale=unitScale(trendNativeUnit([p],c.param),trendUnit); if(scale===null){incompatibleTrend.push(itemLabel(p));return null;} return {p,x:xValue(p,set.indexOf(p)),v:q.v*scale,e:Number.isFinite(q.e)?q.e*Math.abs(scale):q.e};}).filter(q=>q && Number.isFinite(q.x) && Number.isFinite(q.v));
+  const rawPts = fitted.map(p=>{const q=trendValues(p)[c.param] || {}, scale=unitScale(trendNativeUnit([p],c.param),trendUnit); if(scale===null){incompatibleTrend.push(itemLabel(p));return null;} return {p,x:xValue(p,set.indexOf(p)),v:q.v*scale,e:Number.isFinite(q.e)?q.e*Math.abs(scale):q.e,r:scaleRange(q.r,scale)};}).filter(q=>q && Number.isFinite(q.x) && Number.isFinite(q.v));
 
   const tdu = displayUnit(maxAbs(rawPts.map((q) => q.v)), trendNativeUnit(fitted, c.param));
   c.trendUnit = prettyUnit(tdu.unit);
-  const pts = rawPts.map((q) => ({ ...q, v: q.v * tdu.scale, e: Number.isFinite(q.e) ? q.e * tdu.scale : q.e }));
+  const pts = rawPts.map((q) => ({ ...q, v: q.v * tdu.scale, e: Number.isFinite(q.e) ? q.e * tdu.scale : q.e, r: scaleRange(q.r, tdu.scale) }));
   const sel = countedPoints(pts, c.sel, trendStatus);
   const stats = sel.length >= 2 ? trendStats(sel.map((q) => q.x), sel.map((q) => q.v), sel.map((q) => q.e), c.trendWeighted !== false) : null;
   const reg = stats && stats.slope !== null ? stats : null;
@@ -371,7 +377,7 @@ export function renderCompare(root) {
     globalCard(),
     h('div', { class: 'card pad' }, h('div', { class: 'row' }, h('span', { style: 'font-weight:600' }, 'Trend table'), h('span', { class: 'sp' }), h('button', { class: 'btn sm', disabled: !pts.length, onclick: () => copyText(trendTable(pts), 'Trend table copied') }, 'Copy'), h('button', { class: 'btn sm', disabled: !pts.length, onclick: () => saveCsv(pts) }, 'Save CSV')),
       pts.length ? h('table', { class: 'tbl', style: 'margin-top:6px' }, h('tr', {}, h('th', {}, 'File'), h('th', {}, trendLabel()), h('th', {}, '±')),
-        pts.map((q) => h('tr', { class: `click ${c.sel?.includes(q.p) ? 'sel' : ''}`, onclick: () => toggleSel(q.p, pts) }, h('td', { class: 'txt ellip', style: 'max-width:96px', title: q.p }, c.against === 'time' ? `${multiDay ? `${fmtDate(q.x / 1000)} ` : ''}${fmtTime(q.x / 1000)}` : itemLabel(q.p)), ...(() => { const [v, e] = displayValue(q.v, q.e, '').text.split(' ± '); return [h('td', {}, v), h('td', {}, e ?? '–')]; })())))
+        pts.map((q) => h('tr', { class: `click ${c.sel?.includes(q.p) ? 'sel' : ''}`, onclick: () => toggleSel(q.p, pts) }, h('td', { class: 'txt ellip', style: 'max-width:96px', title: q.p }, c.against === 'time' ? `${multiDay ? `${fmtDate(q.x / 1000)} ` : ''}${fmtTime(q.x / 1000)}` : itemLabel(q.p)), ...errorCells(q))))
         : h('div', { class: 'note' }, 'Add files or fit them to fill the table.')),
     stats ? trendCard(stats, sel, c.sel ? 0 : pts.length - sel.length) : null));
   mount(root, left, main, right);
@@ -489,10 +495,23 @@ export function countedPoints(pts, picked, status) {
 }
 const trendLabel = () => `${C().param ? valueName(C().param) : ''}${C().trendUnit ? ` [${C().trendUnit}]` : ''}`;
 
+const scaleRange = (r, k) => r && { low: r.low == null ? null : r.low * k, high: r.high == null ? null : r.high * k };
+// [down, up] error bars: the 68 % range where it is uneven, else ±; null for a side the data leave open.
+export function trendBars(q) {
+  const inside = q.r && (q.r.low == null || q.r.low < q.v) && (q.r.high == null || q.r.high > q.v);
+  if (!inside || !lopsided(q.r, q.v)) return [q.e || 0, q.e || 0];
+  return [q.r.low == null ? null : q.v - q.r.low, q.r.high == null ? null : q.r.high - q.v];
+}
+function errorCells(q) {
+  const [down, up] = trendBars(q), uneven = down !== up && unevenError({ value: q.v, ranges: [q.r] });
+  const [v, e] = uneven ? [uneven.value, `+${uneven.up}/−${uneven.down}`] : displayValue(q.v, down === up ? q.e : null, '').text.split(' ± ');
+  const open = down === null && up === null ? 'open' : up === null ? `> ${fmt(q.r.low, 3)}` : down === null ? `< ${fmt(q.r.high, 3)}` : null;
+  return [h('td', {}, v), h('td', { title: open ? 'The data limit this value on one side only (68 %)' : '' }, open ?? e ?? '–')];
+}
 function trendTable(pts, sep = '\t') {
   const c = C();
   const esc = (v) => (sep === ',' && /[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : v);
-  return [['File','Analysis ID','Detector','Observable', c.against === 'time' ? 'Time' : c.against === 'meta' && c.metaKey ? settingTitle(c.metaKey) : 'x', trendLabel(), 'error'].join(sep), ...pts.map((q) => [itemLabel(q.p),q.p,compareFile(q.p)?.detector,compareFile(q.p)?.mode, c.against === 'time' ? new Date(q.x).toLocaleString() : q.x, q.v, q.e ?? ''].map(esc).join(sep))].join('\n');
+  return [['File','Analysis ID','Detector','Observable', c.against === 'time' ? 'Time' : c.against === 'meta' && c.metaKey ? settingTitle(c.metaKey) : 'x', trendLabel(), 'error', 'low 68 %', 'high 68 %'].join(sep), ...pts.map((q) => [itemLabel(q.p),q.p,compareFile(q.p)?.detector,compareFile(q.p)?.mode, c.against === 'time' ? new Date(q.x).toLocaleString() : q.x, q.v, q.e ?? '', q.r?.low ?? '', q.r?.high ?? ''].map(esc).join(sep))].join('\n');
 }
 
 async function saveCsv(pts) {
@@ -586,7 +605,7 @@ function drawTrend(pts, reg) {
   const isTime = c.against === 'time';
   const xs = pts.map((q) => (isTime ? new Date(q.x) : q.x));
   const sel = countedPoints(pts, c.sel, statusOf).map((q) => q.p);
-  const data = [{ type: 'scatter', mode: 'markers', x: xs, y: pts.map((q) => q.v), error_y: { type: 'data', array: pts.map((q) => q.e || 0), visible: true, color: '#1D2330', thickness: 1.2, width: 4 },
+  const data = [{ type: 'scatter', mode: 'markers', x: xs, y: pts.map((q) => q.v), error_y: { type: 'data', symmetric: false, array: pts.map((q) => trendBars(q)[1] || 0), arrayminus: pts.map((q) => trendBars(q)[0] || 0), visible: true, color: '#1D2330', thickness: 1.2, width: 4 },
     marker: { size: 10, color: pts.map((q) => (sel.includes(q.p) ? '#7A4FD6' : '#FFFFFF')), line: { color: pts.map((q) => (passed(q.p) ? '#1D2330' : '#C0392B')), width: pts.map((q) => (passed(q.p) ? 1 : 2)) } }, text: pts.map((q) => `${itemLabel(q.p)} · ${(following() ? freshResult(q.p) : C().results[q.p])?.status ?? 'no status'}`), hovertemplate: '%{text}<br>%{y:.6g}<extra></extra>', customdata: pts.map((q) => q.p), name: c.param }];
   if (reg) {
     const sx = pts.filter((q) => sel.includes(q.p)).map((q) => q.x);
@@ -596,6 +615,8 @@ function drawTrend(pts, reg) {
   const layout = { separators: '.', margin: { l: 70, r: 16, t: 10, b: 50 }, font: { family: 'Arial', size: 12 }, showlegend: false,
     xaxis: { title: { text: xTitle(pts) }, zeroline: false, showline: true, mirror: true, ticks: 'outside', showgrid: true, gridcolor: '#ECEEF2', type: isTime ? 'date' : 'linear' },
     yaxis: { title: { text: trendLabel() }, showline: true, mirror: true, ticks: 'outside', showgrid: true, gridcolor: '#ECEEF2', exponentformat: 'none' } };
+  // A side without a limit gets an arrow instead of a bar.
+  layout.annotations = pts.flatMap((q, i) => trendBars(q).map((bar, up) => (bar === null ? { x: xs[i], y: q.v, text: '', showarrow: true, arrowhead: 2, arrowwidth: 1.2, arrowcolor: '#1D2330', ax: 0, ay: up ? 34 : -34, yshift: up ? 36 : -36 } : null)).filter(Boolean));
   // Files that share one time would be stretched over a millisecond: show half an hour either side.
   if (isTime && pts.length) { const [lo, hi] = finiteExtent(pts.map((q) => q.x)); if (hi - lo < 1000) layout.xaxis.range = [new Date(lo - 18e5), new Date(hi + 18e5)]; }
   if (!pts.length) {

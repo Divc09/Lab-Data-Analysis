@@ -32,6 +32,13 @@ export function rampColor(stopList, t) {
   // Hex, not rgb(): colour inputs and hexA() only accept #rrggbb.
   return `#${stops[i].map((v, k) => Math.round(v + (stops[i + 1][k] - v) * w).toString(16).padStart(2, '0')).join('')}`;
 }
+// The i-th series colour. Once the palette is used up its colours come back lighter, then darker (three distinct rounds).
+export function cycleColor(colors, i) {
+  const base = colors[i % colors.length], round = Math.floor(i / colors.length);
+  if (!round) return base;
+  const dark = parseInt(base.slice(1, 3), 16) + parseInt(base.slice(3, 5), 16) + parseInt(base.slice(5, 7), 16) < 120;
+  return round % 2 ? rampColor(`${base},#ffffff`, dark ? 0.62 : 0.42) : rampColor(`${base},${dark ? '#ffffff' : '#000000'}`, dark ? 0.35 : 0.42);
+}
 // Discrete colours for any palette name; a scale is sampled at 8 evenly spaced points.
 export function paletteColors(name) {
   if (PALETTES[name]) return PALETTES[name];
