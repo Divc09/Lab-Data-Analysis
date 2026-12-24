@@ -561,6 +561,7 @@ def _build_result_row(
             "completed_iterations": trace_metadata.get("completed_iterations", ""),
             "target_iterations": trace_metadata.get("target_iterations", ""),
             "checkpoint_count": trace_metadata.get("checkpoint_count", ""),
+            **_run_columns(trace_metadata),
             "warnings": warnings_text,
             "sample_id": file_meta.get("sample_id", ""),
             "condition": file_meta.get("condition", ""),
@@ -636,6 +637,7 @@ def _build_result_row(
             "completed_iterations": trace_metadata.get("completed_iterations", ""),
             "target_iterations": trace_metadata.get("target_iterations", ""),
             "checkpoint_count": trace_metadata.get("checkpoint_count", ""),
+            **_run_columns(trace_metadata),
             "warnings": warnings_text,
             "sample_id": file_meta.get("sample_id", ""),
             "condition": file_meta.get("condition", ""),
@@ -1504,6 +1506,15 @@ def replay_batch(manifest_path, selected_rows=None, resume_unfinished=False, **r
     return run_batch(**options, resume_manifest=manifest, selected_rows=selected_rows, **runtime)
 
 
+# When, where and how long a run was measured, as the acquisition saved it; empty for files that do not record it.
+RUN_COLUMNS = {"started_at": "run_started_at", "run_seconds": "measured_run_seconds", "stopped_early": "run_stopped",
+               "stage_x_um": "stage_x_um", "stage_y_um": "stage_y_um", "stage_z_um": "stage_z_um"}
+
+
+def _run_columns(metadata):
+    return {name: "" if metadata.get(key) is None else metadata[key] for name, key in RUN_COLUMNS.items()}
+
+
 def _write_reports(output_dir, summary_rows, validation_rows):
     # --- Summary CSVs ---
     _SUMMARY_FIELDS = [
@@ -1535,6 +1546,7 @@ def _write_reports(output_dir, summary_rows, validation_rows):
         "completed_iterations",
         "target_iterations",
         "checkpoint_count",
+        *RUN_COLUMNS,
         "warnings",
         "sample_id",
         "condition",
