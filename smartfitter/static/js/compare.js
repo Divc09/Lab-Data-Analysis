@@ -4,6 +4,7 @@ import { call } from './api.js';
 import { S, emit, openFile, detLabel, compareFile, addCompareItem, refreshCompareItems, resultFreshness, recordResult, envelopeFor, reloadCompareItem, active, commit, removeOverlay, addOverlay, currentResult, acquisitionTime } from './state.js';
 import { comparisonFiles, seriesDetector, filePresentation, fitAllSeries } from './seriescontrol.js';
 import { openOverlayPicker } from './overlaypicker.js';
+import { modelName, modelEquation } from './modelinfo.js';
 import { h, mount, seg, select, input, field, fmt, toast, modal, basename, tag, num, trendStats, fmtTime, fmtDate, clone, shortNames, typeName, fitToCard, runKey } from './util.js';
 import { PALETTES, baseStyle, friendlyAxis, MODE_LABEL } from './plotstyle.js';
 import { copyText, renderImage, copyImage } from './export.js';
@@ -94,6 +95,10 @@ const GF_MODELS = {
   GaussianPeaks: ['background', 'amplitude', 'center', 'sigma'], TimeTraceDecay: ['background', 'amplitude', 'tau_s'],
 };
 const GF_DEFAULT_SHARED = { SpinEcho: 'T2', T1Exp: 'T1', T1Stretch: 'T1', T1NormExp: 'T1', T1NormStretch: 'T1', RamseySimple: 'f', RabiCosine: 'f', ODMR: 'x0', GaussianPeaks: 'center', TimeTraceDecay: 'tau_s' };
+// The global fit takes the measured data as they are, so the "1 − data" models are plain decays here.
+const GF_TYPE = { SpinEcho: 'Echo', RamseySimple: 'Ramsey', RabiCosine: 'Rabi', ODMR: 'ODMR', GaussianPeaks: 'Line scan', TimeTraceDecay: 'Time trace' };
+const gfModel = (m) => m.replace('T1Norm', 'T1Decay');
+const gfLabel = (m) => `${GF_TYPE[m] || 'T1'}: ${modelName(gfModel(m)).toLowerCase().replace('lorentzian', 'Lorentzian').replace('gaussian peaks', 'Gaussian peak')}`;
 const visibleSet = () => C().set.filter((p) => compareFile(p) && !C().hidden.includes(p));
 const gfKey = () => visibleSet().join('|');
 
@@ -385,7 +390,8 @@ function globalCard() {
   const keyParams = () => res.param_names.filter((n) => !res.shared_names.includes(n)).slice(0, 3);
   return h('div', { class: 'card pad', style: 'display:flex;flex-direction:column;gap:8px' },
     h('span', { style: 'font-weight:600' }, 'Global fit'),
-    field('Model', select(Object.keys(GF_MODELS), g.model, (v) => { g.model = v; g.userSet = true; g.shared = [GF_DEFAULT_SHARED[v]]; c.global = null; emit(); })),
+    field('Model', select(Object.keys(GF_MODELS).map((m) => [m, gfLabel(m)]), g.model, (v) => { g.model = v; g.userSet = true; g.shared = [GF_DEFAULT_SHARED[v]]; c.global = null; emit(); })),
+    h('div', { class: 'note mono' }, modelEquation(gfModel(g.model)).replace(/^background \+ Σ\((.*)\)$/, 'background + $1').replaceAll('_i', '')),
     h('div', { class: 'lbl' }, 'Shared parameters'),
     h('div', { class: 'row wrap', style: 'gap:10px' }, names.map((n) => h('label', { class: 'row', style: 'gap:4px;cursor:pointer' },
       h('input', { type: 'checkbox', checked: g.shared.includes(n), onchange: (e) => { g.shared = e.target.checked ? [...g.shared, n] : g.shared.filter((q) => q !== n); } }), h('span', { class: 'mono' }, n)))),
@@ -420,7 +426,7 @@ function gfText(res, name, value, error) {
 const pText = (p) => (p < 0.001 ? '< 0.001' : `= ${p.toFixed(p < 0.1 ? 3 : 2)}`);
 
 function globalTable(res) {
-  const rows = [['Model', res.model], ['Shared', res.shared_names.join(', ') || 'none'],['Calculation x unit',res.calculation_units?.x],['Calculation y unit',res.calculation_units?.y], ['reduced chi2', res.reduced_chi2], ['dAIC', res.delta_aic], ['dBIC', res.delta_bic], ['F-test p (sharing)', res.sharing_p ?? ''], ['Weighting', res.weighting], ['At fit limit', (res.at_bound || []).join(', ') || 'none'], ['Verdict', res.verdict], [],
+  const rows = [['Model', gfLabel(res.model), res.model], ['Equation', modelEquation(gfModel(res.model))], ['Shared', res.shared_names.join(', ') || 'none'],['Calculation x unit',res.calculation_units?.x],['Calculation y unit',res.calculation_units?.y], ['reduced chi2', res.reduced_chi2], ['dAIC', res.delta_aic], ['dBIC', res.delta_bic], ['F-test p (sharing)', res.sharing_p ?? ''], ['Weighting', res.weighting], ['At fit limit', (res.at_bound || []).join(', ') || 'none'], ['Verdict', res.verdict], [],
     ...res.shared_names.map((n) => [`shared ${n}`, res.shared[n].value, res.shared[n].error]), [],
     ['Separate fits', ...res.shared_names.flatMap((n) => [n, `${n} error`])],
     ...res.independent.datasets.map((d, i) => [basename(res.datasets[i].path), ...res.shared_names.flatMap((n) => [d.params[n], d.errors[n]])]), [],

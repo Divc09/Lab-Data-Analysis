@@ -286,6 +286,14 @@ export const TAG_COLORS = {
 // Experiment types in words; the code names stay in files and settings.
 const TYPE_NAMES = { CustomSequence: 'Custom sequence', Scan2D: '2D map', LineScan: 'Line scan', TimeTrace: 'Time trace', SpinEcho: 'Spin echo', DynamicDecoupling: 'Dynamical decoupling',
   DEERFrequency: 'DEER frequency', DEERDuration: 'DEER duration', DEERDecay: 'DEER decay', DEERPosition: 'DEER position', Unreadable: 'No readable data' };
+// "5 × 5 µm · 26 × 26 px" of a map, x before y whichever way it was scanned.
+export function mapSize(info) {
+  if (!info?.grid) return '';
+  const axes = (info.axes || []).map((a) => String(a).toLowerCase()), stage = axes.length === 2 && axes.every((a) => /^[xyz]$/.test(a));
+  const span = (i) => { const w = info.extent[i][1] - info.extent[i][0]; return `${Number(w.toPrecision(3))}`; };
+  const order = stage && axes[0] > axes[1] ? [1, 0] : [0, 1]; // the first axis runs along the columns of the grid
+  return `${stage && info.extent ? `${order.map(span).join(' × ')} µm · ` : ''}${order.map((i) => info.grid[1 - i]).join(' × ')} px`;
+}
 export const typeName = (t) => TYPE_NAMES[t] || t;
 export function tag(t) {
   const [bg, fg] = TAG_COLORS[t] || ['#2A2F3A', '#C9D1DD'];

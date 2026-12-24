@@ -4,7 +4,7 @@ import { finiteExtent } from './numeric.js';
 // Maps are shown at native resolution (no interpolation, no regridding) with equal axis scaling.
 import { call } from './api.js';
 import { S, emit, detLabel, recordResult, acquisitionTime } from './state.js';
-import { h, mount, select, field, num, fmt, fmtPm, toast, basename, dirname, tag, startPanel, fitToCard, fmtDate, fmtTime } from './util.js';
+import { h, mount, select, field, num, fmt, fmtPm, toast, basename, dirname, tag, startPanel, fitToCard, fmtDate, fmtTime, mapSize } from './util.js';
 import { copyText } from './export.js';
 
 const UNITS = 'µm';
@@ -428,7 +428,7 @@ export function renderStack(root) {
       return h('label', { class: 'frow', style: 'cursor:default', title: p },
         h('input', { type: 'checkbox', checked: ST.sel.includes(p), onchange: (e) => toggle(p, e.target.checked) }), tag(info.tag),
         h('div', { style: 'min-width:0;flex:1' }, h('div', { class: 'fname ellip' }, basename(p).replace(/\.mat$/i, '')),
-          h('div', { class: 'sub ellip' }, [startOf[p] ? `${fmtDate(startOf[p])} ${fmtTime(startOf[p])}` : '', info.grid ? `${info.grid[1]} × ${info.grid[0]}` : '', isXY(p) ? '' : (info.axes || []).join('–'), detectorCount(info) > 1 ? '2 detectors' : ''].filter(Boolean).join(' · '))));
+          h('div', { class: 'sub ellip' }, [startOf[p] ? `${fmtDate(startOf[p])} ${fmtTime(startOf[p])}` : '', mapSize(info), isXY(p) ? '' : (info.axes || []).join('–'), detectorCount(info) > 1 ? '2 detectors' : ''].filter(Boolean).join(' · '))));
     }) : h('div', { class: 'note' }, S.library.listing ? 'No 2D maps found in the current library folder (file scan may still be running).' : 'Choose a data folder in Analyze first.')),
     h('div', { style: 'display:flex;flex-direction:column;gap:8px' },
       field('Detector', select(Array.from({ length: Math.max(2, nDet) }, (_, i) => [`detector${i + 1}`, `Detector ${i + 1}`]), ST.det, (v) => { ST.det = v; emit(); })),

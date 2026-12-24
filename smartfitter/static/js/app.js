@@ -2,7 +2,7 @@
 import { call, onBusy, busyState } from './api.js';
 import { S, emit, subscribe, active, openFile, reloadFile, followFinalFile, undo, redo, canUndo, canRedo, sessionDoc, applySession, detLabel, addOverlay, removeOverlay, addCompareItem, compareFile, isDirty, markClean, commit, commitFigure, byAcquisition, acquisitionTime, useCustomCompare } from './state.js';
 import { filePresentation, makePrimary } from './seriescontrol.js';
-import { h, mount, icon, toast, modal, contextMenu, fmt, fmtTime, fmtDate, basename, dirname, tag, typeName, debounce, statusLine, reportError, isCheckpoint, runFamily } from './util.js';
+import { h, mount, icon, toast, modal, contextMenu, fmt, fmtTime, fmtDate, basename, dirname, tag, typeName, debounce, statusLine, reportError, isCheckpoint, runFamily, mapSize } from './util.js';
 import { renderAnalyze, renderInspector, runFit, runFitScoped, saveResults, copyFigure, resetView, ALT_TABS, tabLabel, kindOf, currentFigure } from './analyze.js';
 import { renderCompare, hasCompareTrend, hasCompareOverlay, saveCompareTrend, copyCompareOverlay } from './compare.js';
 import { renderFigure, exportFigure } from './figure.js';
@@ -263,7 +263,7 @@ function fileRow(p, meta, { checkpointOf = null, child = false } = {}) {
   const when = !meta?.mtime ? null : Number.isFinite(meta.started) ? `Started ${stamp(meta.started)}, saved ${stamp(meta.mtime)}`
     : `Saved ${stamp(meta.mtime)}${rowTime(meta) !== meta.mtime ? '; the time shown is the one in the file name' : ''}`;
   if (meta?.mtime) sub.push(fmtTime(rowTime(meta)));
-  if (info.grid) sub.push(`${info.grid[1]} × ${info.grid[0]}`);
+  if (info.grid) sub.push(mapSize(info));
   else if (info.points) sub.push(`${info.points} pts`);
   if ((Array.isArray(info.detectors) ? info.detectors.length : info.detectors) > 1) sub.push('2 detectors');
   if (info.iterations && info.iterations !== '/') sub.push(`${info.iterations} it`);
