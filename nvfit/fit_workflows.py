@@ -4,8 +4,10 @@ from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Mapping
 
 import numpy as np
+from scipy.optimize import least_squares
 from scipy.signal import find_peaks, peak_prominences, peak_widths, savgol_filter
 
+from .diagnostics import bic
 from .fit_engine import (
     FitResult,
     UnderdeterminedFitError,
@@ -1289,6 +1291,104 @@ def _odmr_trial_widths(x) -> list[float]:
     return list(np.geomspace(lo, hi, min(6, 1 + int(np.ceil(np.log2(hi / lo))))))
 
 
+# Four NV axes with two transitions each.
+ODMR_MAX_LINES = 8
+# BIC gain an extra line must bring: "very strong" evidence (Kass & Raftery, JASA 90, 773 (1995)). It also covers
+# the free choice of where in the scan to look for the line.
+ODMR_LINE_BIC_GAIN = 10.0
+
+
+def _next_odmr_line(x, residual, sign, widths, blocked, w_sqrt) -> tuple[float, float, float, float] | None:
+    """(share of the squared residual removed, depth, half-width, centre) of the best single extra Lorentzian.
+
+    Centres are the measured x values outside ``blocked``; depth and an offset come from linear least squares.
+    """
+    ww = w_sqrt**2
+    r = residual - np.average(residual, weights=ww)
+    total = float(np.sum(ww * r**2))
+    best = None
+    for width in widths:
+        shapes = width**2 / ((x[None, :] - x[:, None]) ** 2 + width**2)
+        shapes = shapes - np.average(shapes, axis=1, weights=ww)[:, None]
+        overlap, norm = shapes @ (ww * r), np.maximum(np.sum(ww * shapes**2, axis=1), 1e-300)
+        share = np.where((overlap * sign > 0) & ~blocked, overlap**2 / norm / max(total, 1e-300), 0.0)
+        i = int(np.argmax(share))
+        if share[i] > (best[0] if best else 0.0):
+            best = (float(share[i]), float(overlap[i] / norm[i]), float(width), float(x[i]))
+    return best
+
+
+def _odmr_lines_resolved(x, params, sign, scatter) -> bool:
+    """True when each line is a separate extremum of the fitted curve and is wider than one sampling step.
+
+    Between neighbours the curve must fall by twice the rms ``scatter`` of the points about the fit. Real resonances
+    are rarely exact Lorentzians, so BIC alone keeps adding lines that only reshape a neighbour.
+    """
+    def curve(f):
+        return sign * odmr_multi_lorentzian(f, *params)
+
+    step = float(np.median(np.diff(np.sort(x))))
+    tops = []
+    for width, centre in zip(params[2::3], params[3::3]):
+        near = np.linspace(max(centre - width / 2, x.min()), min(centre + width / 2, x.max()), 41)
+        top = int(np.argmax(curve(near)))
+        if 2 * width < 1.5 * step or top in (0, len(near) - 1):
+            return False
+        tops.append(near[top])
+    tops.sort()
+    return all(
+        float(np.min(curve(np.linspace(a, b, 101)))) <= float(np.min(curve(np.array([a, b])))) - 2.0 * scatter
+        for a, b in zip(tops, tops[1:])
+    )
+
+
+def _grow_odmr_lines(x, y, polarity, first, weights=None, count=None) -> np.ndarray:
+    """Add lines to ``first`` (y0 alone, or y0, C, w, x0) one at a time, where the residual most supports another.
+
+    Finds narrow lines next to broad ones, which a peak finder with one minimum spacing cannot. Returns the best set
+    on the way: every line resolved, and BIC lowered by ODMR_LINE_BIC_GAIN per added line on average (among many equal
+    lines the first few do not pay for themselves). A requested ``count`` is reached without those tests.
+    """
+    sign = 1.0 if polarity == "peak" else -1.0
+    scale = max(float(np.ptp(y)), 1e-300)
+    y, n = y / scale, len(x)
+    params = np.array(first, dtype=float)
+    params[:2] /= scale
+    w_sqrt = np.ones(n) if weights is None else np.sqrt(weights)
+    span, step = float(np.ptp(x)), float(np.median(np.diff(np.sort(x))))
+    widths, blocked, misses = _odmr_trial_widths(x), np.zeros(n, dtype=bool), 0
+    best, best_score = params, np.inf
+    while True:
+        k = len(params) // 3
+        score = bic(y, odmr_multi_lorentzian(x, *params), len(params), weights) + ODMR_LINE_BIC_GAIN * k
+        if count or score < best_score:
+            best, best_score, misses = params, score, 0
+        else:
+            misses += 1
+        line = None
+        if k < (count or ODMR_MAX_LINES) and len(params) + 4 < n and misses < 4:
+            line = _next_odmr_line(x, y - odmr_multi_lorentzian(x, *params), sign, widths, blocked, w_sqrt)
+        if line is None:
+            break
+        k += 1
+        lower = [-np.inf] + [0.0 if sign > 0 else -4.0, step / 4, float(x.min())] * k
+        upper = [np.inf] + [4.0 if sign > 0 else 0.0, max(0.18 * span, step), float(x.max())] * k
+        fit = least_squares(
+            lambda p: w_sqrt * (odmr_multi_lorentzian(x, *p) - y),
+            np.clip([*params, *line[1:]], lower, upper),
+            jac=lambda p: w_sqrt[:, None] * odmr_multi_lorentzian_jac(x, *p),
+            bounds=(lower, upper), x_scale="jac", max_nfev=60,
+        )
+        if count or _odmr_lines_resolved(x, fit.x, sign, float(np.std(y - odmr_multi_lorentzian(x, *fit.x)))):
+            params = fit.x
+        else:
+            blocked |= np.abs(x - line[3]) <= line[2]  # try the next-best place
+    best = best.copy()
+    best[0] *= scale
+    best[1::3] *= scale
+    return best
+
+
 def _odmr_starts(x, y, seed0, centres, lower, upper, n_starts, rng) -> list[np.ndarray]:
     """``n_starts`` optimizer starts: the best trial widths first, then random variations around them."""
     trial = _odmr_line_seeds(x, y, centres, _odmr_trial_widths(x), lower, upper)
@@ -1399,7 +1499,9 @@ def _fit_odmr_multi(
     polarity: str,
     center_ranges: list[tuple[float, float]] | None = None,
     weights: np.ndarray | None = None,
+    start: np.ndarray | None = None,
 ) -> FitResult:
+    """Fit ``max_peaks`` lines from the detected ``peak_indices``, or as many as ``start`` (y0, C1, w1, x01, ...) has."""
     rng = np.random.default_rng(31)
     y_scale = max(float(np.percentile(y, 95) - np.percentile(y, 5)), 1e-9)
     y_fit = y / y_scale
@@ -1408,7 +1510,9 @@ def _fit_odmr_multi(
     amp = max(abs(hi - lo), 1e-9)
     span = max(float(np.max(x) - np.min(x)), 1e-9)
     dx = float(np.median(np.diff(x))) if len(x) > 1 else span
-    if center_ranges is None:
+    if start is not None:
+        peaks = np.array([int(np.argmin(np.abs(x - c))) for c in np.sort(start[3::3])])
+    elif center_ranges is None:
         peaks = _strongest_odmr_peaks(y, polarity, peak_indices, max_peaks)
     else:
         peaks = np.asarray(peak_indices[:max_peaks], dtype=int)
@@ -1429,6 +1533,10 @@ def _fit_odmr_multi(
         upper += [4.0 * amp if polarity == "peak" else 0.0, 0.18 * span, center_hi]
     seeds = _odmr_starts(x, y_fit, np.asarray(seed, dtype=float), [float(x[pk]) for pk in peaks],
                          lower, upper, n_starts, rng)
+    if start is not None:
+        lines = np.asarray(start, dtype=float)[1:].reshape(-1, 3)
+        lines = lines[np.argsort(lines[:, 2], kind="stable")] / [y_scale, 1.0, 1.0]
+        seeds = [np.concatenate([[start[0] / y_scale], lines.ravel()]), *seeds][: max(1, n_starts)]
     controls = _odmr_controls(current_parameter_controls("ODMRMulti"), y_scale)
     with parameter_controls(controls, model_name="ODMRMulti"):
         result = fit_model_multistart(
@@ -1517,7 +1625,7 @@ def _top_up_odmr_peaks(x: np.ndarray, y: np.ndarray, polarity: str, peak_indices
 
 
 def _fit_odmr_requested(x, y, n_starts, polarity, peak_indices, ranges, count, locks, single_range, weights) -> FitResult:
-    count = int(min(max(1, count), 4))
+    count = int(min(max(1, count), ODMR_MAX_LINES))
     detected = _reported_odmr_peaks(x, y, polarity, peak_indices)
     if count == 1:
         result = _fit_odmr_single(x, y, n_starts, polarity, locks=locks, center_range=single_range, weights=weights)
@@ -1530,6 +1638,13 @@ def _fit_odmr_requested(x, y, n_starts, polarity, peak_indices, ranges, count, l
         raise ValueError(f"Cannot place {count} separated peaks in this scan; choose fewer peaks or Auto.")
     result = _fit_odmr_multi(x, y, n_starts, seeds, max_peaks=count, polarity=polarity,
                              center_ranges=ranges or None, weights=weights)
+    if not ranges:
+        # The peak finder misses narrow lines beside broad ones, so also start from lines added one at a time.
+        first = _fit_odmr_single(x, y, n_starts, polarity, weights=weights).params
+        lines = _grow_odmr_lines(x, y, polarity, first, weights, count)
+        if len(lines) == 1 + 3 * count:
+            grown = _fit_odmr_multi(x, y, n_starts, seeds, max_peaks=count, polarity=polarity, weights=weights, start=lines)
+            result = min(result, grown, key=selection_score)
     note = f"fitted {count} peaks as requested"
     if len(peak_indices) < count:
         found, added = len(peak_indices), count - len(peak_indices)
@@ -1732,19 +1847,28 @@ def _fit_non_ramsey_impl(
                                                       int(cfg.odmr_peak_count), locks, single_range, w_sem))
                 continue
             single = _fit_odmr_single(x, y, n_starts, polarity, locks=locks, center_range=single_range, weights=w_sem)
-            multi: FitResult | None = None
+            fits: list[FitResult | None] = []
+            if not constrained_ranges:
+                # From the one-line fit, and from a flat baseline in case that line spans several unresolved ones.
+                for first in (single.params, [y0]):
+                    lines = _grow_odmr_lines(x, y, polarity, first, w_sem)
+                    if len(lines) > 4:
+                        fits.append(_optional_candidate(lambda lines=lines: _fit_odmr_multi(
+                            x, y, n_starts, peak_indices, max_peaks=ODMR_MAX_LINES, polarity=polarity, weights=w_sem,
+                            start=lines,
+                        )))
             if len(peak_indices) > 1:
                 # Noise bumps are detected as well, so the number of lines is decided by BIC, strongest first.
                 # Requested frequency ranges fix the number instead.
                 most = min(len(peak_indices), 4)
-                fits = [
+                fits += [
                     _optional_candidate(lambda k=k: _fit_odmr_multi(
                         x, y, n_starts, peak_indices, max_peaks=k, polarity=polarity,
                         center_ranges=constrained_ranges or None, weights=w_sem,
                     ))
                     for k in (range(2, most + 1) if not constrained_ranges else (most,))
                 ]
-                multi = min((f for f in fits if f is not None), key=selection_score, default=None)
+            multi = min((f for f in fits if f is not None), key=selection_score, default=None)
             candidates.append(_select_odmr_candidate(single, multi, _reported_odmr_peaks(x, y, polarity, peak_indices)))
         best = min(candidates, key=selection_score)
         polarity = str(best.extras.get("odmr_polarity", "dip"))

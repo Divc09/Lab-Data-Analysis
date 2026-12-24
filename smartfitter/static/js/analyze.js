@@ -1008,8 +1008,9 @@ function fitTab(f) {
         h('div', { class: 'note' }, 'Auto tries simple and N14, each with and without a slow baseline drift, plus extended, and keeps the lowest BIC (+10 for every parameter stuck at a limit). Pick N15 yourself for nitrogen-15 NVs (3.03 MHz doublet).'));
     } else if (fam === 'ODMR') {
       out.append(h('div', { class: 'g2' }, field('Polarity', select(['Auto', 'Peak', 'Dip'], s.odmr_polarity, (v) => set({ odmr_polarity: v }))),
-        field('Peaks', select([['auto', 'Auto'], ['1', '1'], ['2', '2'], ['3', '3'], ['4', '4']], s.odmr_auto_peaks ? 'auto' : String(s.odmr_peaks), (v) => set(v === 'auto' ? { odmr_auto_peaks: true } : { odmr_auto_peaks: false, odmr_peaks: Number(v), odmr_multi: Number(v) > 1 })))),
-      s.odmr_auto_peaks ? check('Multi-Lorentzian when several peaks are found', s.odmr_multi, (v) => set({ odmr_multi: v })) : null,
+        field('Peaks', select([['auto', 'Auto'], ...[1, 2, 3, 4, 5, 6, 7, 8].map((n) => [String(n), String(n)])], s.odmr_auto_peaks ? 'auto' : String(s.odmr_peaks), (v) => set(v === 'auto' ? { odmr_auto_peaks: true } : { odmr_auto_peaks: false, odmr_peaks: Number(v), odmr_multi: Number(v) > 1 })))),
+      s.odmr_auto_peaks ? h('div', { class: 'note', title: 'Lorentzian lines are added where the residual most supports one. A new line must lower BIC by about 10, and the curve must fall between neighbours by at least twice the scatter of the points. Lines closer than that are fitted as one; pick a number to force the count.' },
+        'Auto fits as many lines as the data support, up to 8. Pick a number to force it.') : null,
       odmrRangeChips(f, s, set));
       out.append(peakPickCard(f));
     } else if (fam === 'T1') {
@@ -1089,7 +1090,8 @@ function fitTab(f) {
 
 function resultCard(f, fit) {
   const lines = resultLines(fit, f.info).filter((l) => l.key !== 'r2');
-  const tiles = lines.slice(0, 6).map((l) => {
+  const centres = lines.filter((l) => l.key.startsWith('p:x0_'));  // every ODMR line gets a tile, before the summary values
+  const tiles = [...centres, ...lines.filter((l) => !centres.includes(l))].slice(0, Math.max(6, centres.length)).map((l) => {
     const d = displayValue(l.value, l.err, l.unit, filePresentation(f, f));
     // "(1.23 ± 0.12) × 10^6" is one number: give both halves the shared power of ten.
     const sci10 = /^\((.*) ± (.*)\) × 10\^(-?\d+)$/.exec(d.text), parts = sci10 ? [`${sci10[1]}e${sci10[3]}`, `${sci10[2]}e${sci10[3]}`] : d.text.split(' ± ');

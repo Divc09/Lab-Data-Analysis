@@ -63,7 +63,7 @@ export function renderBatch(root) {
     h('div', { class: 'g2' }, field('Bin size', input(o.bin, (v) => set({ bin: Math.max(1, num(v) || 1) }), { numeric: true })), field('Smoothing', input(o.smooth, (v) => set({ smooth: Math.max(1, num(v) || 1) }), { numeric: true })),
       field('Multistart', input(o.multistart, (v) => set({ multistart: Math.max(1, num(v) || 12) }), { numeric: true })), field('Figure DPI', input(o.dpi, (v) => set({ dpi: num(v) || 180 }), { numeric: true })),
       field('D1 label', input(o.detector_labels.detector1, (v) => set({ detector_labels: { ...o.detector_labels, detector1: v } }))), field('D2 label', input(o.detector_labels.detector2, (v) => set({ detector_labels: { ...o.detector_labels, detector2: v } })))),
-    check('Robust fitting (subset comparison)', o.robust, (v) => set({ robust: v })), check('ODMR multi-peak', o.odmr_multi, (v) => set({ odmr_multi: v })), check('Write Origin bundles', o.origin, (v) => set({ origin: v })),
+    check('Robust fitting (subset comparison)', o.robust, (v) => set({ robust: v })), check('Write Origin bundles', o.origin, (v) => set({ origin: v })),
     h('div', { class: 'row' }, running ? h('button', { class: 'btn danger', style: 'flex:1;justify-content:center', onclick: () => call('batch_cancel', { job: B.job }) }, 'Cancel after row')
       : h('button', { class: 'btn primary', style: 'flex:1;justify-content:center', disabled: !o.input_dir || !o.output_dir, onclick: start }, 'Run batch'),
     h('button', { class: 'btn', onclick: async () => copyText(await call('batch_cli', { opts: o }), 'Command copied') }, 'Copy CLI command')),
