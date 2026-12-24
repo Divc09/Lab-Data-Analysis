@@ -487,7 +487,7 @@ function bindPlot(el) {
           current.map.line = L && L.length === 1 ? [L[0], point] : [point];
         } else {
           current.map.cursor = point;
-          if (linecut === 'none') current.map.linecut = 'h';
+          if (linecut === 'none' && !current.map.inspect) current.map.linecut = 'h';
         }
         emit();
       }, 350);
@@ -732,6 +732,13 @@ function readout(f) {
 }
 
 // ---------------------------------------------------------------- 2D toolbar
+// Choosing "No cut" is respected by later clicks, which then only read out a cell. Until it is chosen, the first
+// click on a map opens a horizontal cut.
+function setCut(f, v) {
+  const M = f.map;
+  if (v !== 'none' && v !== 'line' && !M.cursor) M.cursor = peakCell(f, f.detector);
+  Object.assign(M, { linecut: v, inspect: v === 'none' }); emit();
+}
 function mapToolbar(f) {
   const M = f.map;
   const set = (patch) => { Object.assign(M, patch); emit(); };
@@ -744,7 +751,7 @@ function mapToolbar(f) {
       seg(layouts, M.layout, async (v) => { M.prevLayout = M.layout; M.layout = v; if (v.includes('overlay')) await ensureOverlay(f); emit(); }),
       h('label', { class: 'row', style: 'gap:4px', title: 'Colormap' }, h('span', { class: 'cm on', style: `background:linear-gradient(90deg,${CMAP_GRADIENT[M.cmap] || CMAP_GRADIENT.viridis});width:34px` }),
         select(['viridis', 'parula', 'cividis', 'magma', 'inferno', 'plasma', 'turbo', 'coolwarm', 'RdBu', 'gray'], M.cmap, (v) => set({ cmap: v }), { style: 'width:92px;height:28px', 'aria-label': 'Colormap' })),
-      seg([['none', 'No cut'], ['h', 'Horiz.'], ['v', 'Vert.'], ['cross', 'Both'], ['line', 'Line']], M.linecut, (v) => { if (v !== 'none' && v !== 'line' && !M.cursor) M.cursor = peakCell(f, f.detector); set({ linecut: v }); }),
+      seg([['none', 'No cut', 'Clicks only read out a cell; no cut is drawn'], ['h', 'Horiz.', 'Horizontal cut through the clicked cell'], ['v', 'Vert.', 'Vertical cut through the clicked cell'], ['cross', 'Both', 'Horizontal and vertical cuts'], ['line', 'Line', 'Profile between two clicked points']], M.linecut, (v) => setCut(f, v)),
       h('button', { class: 'btn sm', title: 'Put the cursor (and linecuts) on the brightest cell', onclick: () => { M.cursor = peakCell(f, f.detector); if (M.linecut === 'none') M.linecut = 'h'; emit(); } }, 'Cut at peak'),
       h('button', { class: 'btn sm', title: 'Put the cursor (and linecuts) on the darkest cell', onclick: () => { M.cursor = peakCell(f, f.detector, true); if (M.linecut === 'none') M.linecut = 'h'; emit(); } }, 'Cut at dip'),
       h('span', { class: 'sp' }),
@@ -783,7 +790,7 @@ function mapReadout(f) {
     return row;
   }
   if (!f.map.cursor) {
-    const hint = h('span', { class: 'dim hint-line', title: 'Click the map to pin a cell and draw linecuts · scroll to zoom · drag to box-zoom · double-click or Ctrl+Home resets' }, 'Click to pin a cell + linecuts · drag to zoom · double-click resets');
+    const hint = h('span', { class: 'dim hint-line', title: f.map.inspect ? 'Click the map to read out a cell · scroll to zoom · drag to box-zoom · double-click or Ctrl+Home resets. Choose Horiz., Vert. or Both to draw cuts.' : 'Click the map to pin a cell and draw linecuts · scroll to zoom · drag to box-zoom · double-click or Ctrl+Home resets' }, `${f.map.inspect ? 'Click to read out a cell' : 'Click to pin a cell + linecuts'} · drag to zoom · double-click resets`);
     hint.dataset.def = hint.textContent; readoutLive = hint;
     row.append(hint); return row;
   }
@@ -1686,7 +1693,7 @@ function mapTab(f) {
         h('span', { class: 'muted' }, 'Y'), input(M.bounds?.y?.[0] ?? '', (v) => set({ bounds: { ...(M.bounds || {}), y: [num(v), M.bounds?.y?.[1] ?? null] } }), { numeric: true, placeholder: 'auto' }), input(M.bounds?.y?.[1] ?? '', (v) => set({ bounds: { ...(M.bounds || {}), y: [M.bounds?.y?.[0] ?? null, num(v)] } }), { numeric: true, placeholder: 'auto' }))),
     field('Pixels', seg([['physical', 'Physical size'], ['square', 'Square']], M.geometry, (v) => set({ geometry: v }))),
     h('div', { class: 'note' }, 'Maps are never stretched: physical keeps equal data units on both axes; square keeps every pixel square. Swapping axes keeps the geometry.'),
-    h('div', { class: 'g2' }, field('Linecut', select([['none', 'None'], ['h', 'Horizontal'], ['v', 'Vertical'], ['cross', 'Both'], ['line', 'Line (two clicks)']], M.linecut, (v) => { if (v !== 'none' && v !== 'line' && !M.cursor) M.cursor = peakCell(f, f.detector); set({ linecut: v }); })),
+    h('div', { class: 'g2' }, field('Linecut', select([['none', 'None'], ['h', 'Horizontal'], ['v', 'Vertical'], ['cross', 'Both'], ['line', 'Line (two clicks)']], M.linecut, (v) => setCut(f, v))),
       field('Linecut source', select(sources, M.cutSource || M.source || 'value', (v) => set({ cutSource: v })))),
     check('Link zoom across maps', M.link !== false, (v) => set({ link: v })),
     check('Normalize linecuts per detector', M.cutNorm !== false, (v) => set({ cutNorm: v })),
