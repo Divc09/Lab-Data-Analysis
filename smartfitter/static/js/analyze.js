@@ -122,7 +122,7 @@ export async function runFit(f, { robust = false, recordUndo = true, quiet = fal
       recordResult(f,res,{det,settings:spec});
       if (f.mode === mode) f.fit[det] = res;
       else { f.fitByMode ||= {}; (f.fitByMode[mode] ||= {})[det] = res; }
-      f.fitHistory.unshift({ at: new Date().toLocaleTimeString(), det, mode, spec, res });
+      f.fitHistory.unshift({ at: new Date().toLocaleTimeString('en-GB'), det, mode, spec, res });
       f.fitHistory = f.fitHistory.slice(0, 12);
     }
     markDirty();

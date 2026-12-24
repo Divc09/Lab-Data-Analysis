@@ -99,9 +99,15 @@ export function fmtCounts(v) {
   if (a >= 1e4) return (v / 1e3).toFixed(1) + 'k';
   return Number(v.toPrecision(4)).toString();
 }
+// Times are 24-hour everywhere, like the stamps in the file names and the plot axes.
 export function fmtTime(sec) {
   const d = new Date(sec * 1000);
-  return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  return d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+}
+// "2026-12-17 01:41:05" (local): sorts as text and spreadsheets read it as a time.
+export function fmtStamp(sec) {
+  const d = new Date(sec * 1000), two = (v) => String(v).padStart(2, '0');
+  return Number.isFinite(d.getTime()) ? `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())}` : '';
 }
 export function fmtDate(sec) {
   const d = new Date(sec * 1000);

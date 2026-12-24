@@ -249,7 +249,7 @@ function statusChips(p, info, f, checkpointOf) {
   return chips.map(([kind, text, title]) => h('span', { class: `chip-s ${kind}`, title }, text));
 }
 
-const stamp = (sec) => `${fmtDate(sec)} ${new Date(sec * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}`;
+const stamp = (sec) => `${fmtDate(sec)} ${new Date(sec * 1000).toLocaleTimeString('en-GB')}`;
 function fileRow(p, meta, { checkpointOf = null, child = false } = {}) {
   const info = S.files[p]?.info || S.library.peeks[p] || {};
   const f = S.files[p];

@@ -5,7 +5,7 @@ import { S, emit, openFile, detLabel, compareFile, addCompareItem, refreshCompar
 import { comparisonFiles, seriesDetector, filePresentation, fitAllSeries } from './seriescontrol.js';
 import { openOverlayPicker } from './overlaypicker.js';
 import { modelName, modelEquation } from './modelinfo.js';
-import { h, mount, seg, select, input, field, fmt, toast, modal, basename, tag, num, trendStats, fmtTime, fmtDate, clone, shortNames, typeName, fitToCard, runKey } from './util.js';
+import { h, mount, seg, select, input, field, fmt, toast, modal, basename, tag, num, trendStats, fmtTime, fmtDate, fmtStamp, clone, shortNames, typeName, fitToCard, runKey } from './util.js';
 import { PALETTES, cycleColor, baseStyle, friendlyAxis, MODE_LABEL } from './plotstyle.js';
 import { copyText, renderImage, copyImage } from './export.js';
 import { varyingSettings, settingValue, settingName, settingTitle } from './trendsettings.js';
@@ -393,6 +393,7 @@ export function renderCompare(root) {
 function globalCard() {
   const c = C(), g = c.gf, names = GF_MODELS[g.model], res = c.global?.res;
   const nvis = visibleSet().length;
+  const disagree = res?.sharing_p != null && res.sharing_p < 0.05, fileNames = res ? briefNames(c.global.ids) : [];
   const keyParams = () => res.param_names.filter((n) => !res.shared_names.includes(n)).slice(0, 3);
   return h('div', { class: 'card pad', style: 'display:flex;flex-direction:column;gap:8px' },
     h('span', { style: 'font-weight:600' }, 'Global fit'),
@@ -402,26 +403,38 @@ function globalCard() {
     h('div', { class: 'row wrap', style: 'gap:10px' }, names.map((n) => h('label', { class: 'row', style: 'gap:4px;cursor:pointer' },
       h('input', { type: 'checkbox', checked: g.shared.includes(n), onchange: (e) => { g.shared = e.target.checked ? [...g.shared, n] : g.shared.filter((q) => q !== n); } }), h('span', { class: 'mono' }, n)))),
     h('div', { class: 'note' }, 'Fits all visible files at once; shared parameters take one common value. Points are weighted by the SEM of 5 or more iterations, else by the photon counts of the contrast; without either, files with clearly different noise are weighted by their own scatter.'),
-    h('button', { class: 'btn primary block', disabled: nvis < 2 || c.gfBusy, onclick: runGlobal }, c.gfBusy ? 'Fitting…' : `Run global fit on ${nvis} files`),
-    res ? h('div', { style: 'display:flex;flex-direction:column;gap:6px' },h('div',{class:'note'},`Copied results use x in ${res.calculation_units?.x || 'native units'} and y in ${res.calculation_units?.y || 'native units'}.`),
+    h('button', { class: 'btn primary block', disabled: nvis < 2 || c.gfBusy, onclick: runGlobal }, c.gfBusy ? 'Fitting…' : `Run global fit on ${nvis} file${nvis === 1 ? '' : 's'}`),
+    res ? h('div', { style: 'display:flex;flex-direction:column;gap:6px' },
       res.shared_names.length ? h('table', { class: 'tbl' }, h('tr', {}, h('th', {}, 'Shared'), h('th', {}, 'Value')),
         res.shared_names.map((n) => h('tr', {}, h('td', { class: 'txt' }, n), h('td', {}, gfText(res, n, res.shared[n].value, res.shared[n].error))))) : null,
+      h('div', { class: 'note', style: disagree || /not supported/.test(res.verdict) ? 'color:var(--warn)' : '', title: 'Δ = shared − separate fits; negative favours sharing. p is the extra-sum-of-squares F test: how often files that truly share these values would disagree at least this much.' },
+        `${res.verdict}${disagree ? ' The files disagree more than their noise explains, so one common value is misleading.' : ''}`),
+      h('div', { class: 'mono', style: 'font-size:12px' }, `ΔAIC ${fmt(res.delta_aic, 4)} · ΔBIC ${fmt(res.delta_bic, 4)}${res.sharing_p == null ? '' : ` · p ${pText(res.sharing_p)}`}${['sem', 'shot'].includes(res.weighting) ? ` · χ²ᵣ ${fmt(res.reduced_chi2, 4)}` : ''}`),
       h('table', { class: 'tbl' }, h('tr', {}, h('th', {}, 'File'), keyParams().map((n) => h('th', {}, n)), h('th', {}, 'R²')),
-        res.datasets.map((d) => h('tr', {}, h('td', { class: 'txt ellip', style: 'max-width:110px', title: d.path }, basename(d.path).replace(/\.mat$/i, '').slice(0, 16)),
-          keyParams().map((n) => h('td', {}, gfText(res, n, d.params[n], d.errors[n]))), h('td', {}, fmt(d.r2, 3))))),
+        res.datasets.map((d, i) => h('tr', {}, h('td', { class: 'txt ellip', style: 'max-width:110px', title: d.path }, fileNames[i]),
+          keyParams().map((n) => h('td', {}, gfCell(res, n, d.params[n], d.errors[n]))), h('td', {}, fmt(d.r2, 3))))),
       res.shared_names.length ? h('details', {}, h('summary', { class: 'note', style: 'cursor:pointer' }, 'Fitted separately, for comparison'),
         h('table', { class: 'tbl' }, h('tr', {}, h('th', {}, 'File'), res.shared_names.map((n) => h('th', {}, n))),
-          res.independent.datasets.map((d, i) => h('tr', {}, h('td', { class: 'txt ellip', style: 'max-width:110px', title: res.datasets[i].path }, basename(res.datasets[i].path).replace(/\.mat$/i, '').slice(0, 16)),
+          res.independent.datasets.map((d, i) => h('tr', {}, h('td', { class: 'txt ellip', style: 'max-width:110px', title: res.datasets[i].path }, fileNames[i]),
             res.shared_names.map((n) => h('td', {}, gfText(res, n, d.params[n], d.errors[n]))))))) : null,
-      h('div', { class: 'mono', style: 'font-size:12px' }, `ΔAIC ${fmt(res.delta_aic, 4)} · ΔBIC ${fmt(res.delta_bic, 4)}${res.sharing_p == null ? '' : ` · p ${pText(res.sharing_p)}`}${['sem', 'shot'].includes(res.weighting) ? ` · χ²ᵣ ${fmt(res.reduced_chi2, 4)}` : ''}`),
-      h('div', { class: 'note', title: 'Δ = shared − separate fits; negative favours sharing. p is the extra-sum-of-squares F test: how often files that truly share these values would disagree at least this much.' },
-        `${res.verdict}${res.sharing_p != null && res.sharing_p < 0.05 ? ' The files disagree more than their noise explains, so one common value is misleading.' : ''}`),
       h('div', { class: 'note' }, { sem: 'Weighted by the SEM of each point.', shot: 'Weighted by the shot noise of each point, from the saved photon counts (some files have too few iterations for a good SEM).', scatter: `Files weighted by their own scatter (${(res.scatter || []).map((v) => fmt(v, 2)).join(', ')}), because their noise differs.`, equal: 'All points weighted equally.' }[res.weighting]),
+      h('div', { class: 'note' }, 'In the plot: dashed is the global fit, dotted each file’s own fit.'),
       res.at_bound?.length ? h('div', { class: 'note', style: 'color:var(--warn)' }, `At its fit limit: ${res.at_bound.join(', ')}. That value and its error are not reliable.`) : null,
       res.success ? null : h('div', { class: 'note' }, 'Optimizer did not report convergence.'),
-      h('button', { class: 'btn sm', onclick: () => copyText(globalTable(res), 'Global fit results copied') }, 'Copy results')) : null);
+      h('button', { class: 'btn sm', title: `x in ${res.calculation_units?.x || 'native units'}, y in ${res.calculation_units?.y || 'native units'}`, onclick: () => copyText(globalTable(res), 'Global fit results copied') }, 'Copy results')) : null);
 }
 
+// Files of a set in a narrow column: their run start when those differ, as in the trend table, else a short name.
+function briefNames(ids) {
+  const times = ids.map(fileTime), days = new Set(times.map((t) => new Date(t.ms).toDateString()));
+  const names = times.map(({ ms }) => `${days.size > 1 ? `${fmtDate(ms / 1000)} ` : ''}${fmtTime(ms / 1000)}`);
+  return times.every((t) => ['recorded', 'name'].includes(t.source)) && new Set(names).size === ids.length ? names : shortNames(ids.map(itemLabel), 18);
+}
+// The same value over two lines, for a narrow column.
+function gfCell(res, name, value, error) {
+  const [v, e] = gfText(res, name, value, error).split(' ± ');
+  return e ? [v, h('div', { style: 'color:var(--text3);font-size:11px;white-space:nowrap' }, `± ${e}`)] : v;
+}
 // A global-fit value in readable units (327.7 µs, not 327726 ns). Copied tables keep the calculation unit.
 function gfText(res, name, value, error) {
   const x = res.calculation_units?.x || '';
@@ -448,7 +461,7 @@ async function runGlobal() {
   c.gfBusy = true; emit();
   try {
     const res = await call('global_fit', { items, model: c.gf.model, shared: c.gf.shared, spec: {} }, { label: 'Global fit' });
-    if(signature === gfSignature()) {c.global = {key:vis.join('|'),signature,res};recordResult({},res);}
+    if(signature === gfSignature()) {c.global = {key:vis.join('|'),ids:vis,signature,res};recordResult({},res);}
   } catch (e) { /* toast shown */ }
   c.gfBusy = false;
   emit();
@@ -516,7 +529,7 @@ function errorCells(q) {
 function trendTable(pts, sep = '\t') {
   const c = C();
   const esc = (v) => (sep === ',' && /[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : v);
-  return [['File','Analysis ID','Detector','Observable', c.against === 'time' ? 'Time' : c.against === 'meta' && c.metaKey ? settingTitle(c.metaKey) : 'x', trendLabel(), 'error', 'low 68 %', 'high 68 %'].join(sep), ...pts.map((q) => [itemLabel(q.p),q.p,compareFile(q.p)?.detector,compareFile(q.p)?.mode, c.against === 'time' ? new Date(q.x).toLocaleString() : q.x, q.v, q.e ?? '', q.r?.low ?? '', q.r?.high ?? ''].map(esc).join(sep))].join('\n');
+  return [['File','Analysis ID','Detector','Observable', c.against === 'time' ? 'Time' : c.against === 'meta' && c.metaKey ? settingTitle(c.metaKey) : 'x', trendLabel(), 'error', 'low 68 %', 'high 68 %'].join(sep), ...pts.map((q) => [itemLabel(q.p),q.p,compareFile(q.p)?.detector,compareFile(q.p)?.mode, c.against === 'time' ? fmtStamp(q.x / 1000) : q.x, q.v, q.e ?? '', q.r?.low ?? '', q.r?.high ?? ''].map(esc).join(sep))].join('\n');
 }
 
 async function saveCsv(pts) {

@@ -2,7 +2,7 @@ import { maxAbs } from './numeric.js';
 // Iteration controls, independent fits and source-preserving run pooling.
 import { call } from './api.js';
 import { S, emit, commit, loadData, openFile, active, syncOverlay, acquisitionTime } from './state.js';
-import { h, mount, check, input, field, select, modal, toast, fmt, clone, basename, dirname, typeName } from './util.js';
+import { h, mount, check, input, field, select, modal, toast, fmt, fmtDate, fmtTime, clone, basename, dirname, typeName } from './util.js';
 import { displayValue, parameterUnit, displayUnit, unitOptions, unitScale } from './unitdisplay.js';
 import { filePresentation } from './seriescontrol.js';
 import { baseStyle, baseLayout, axisLayout, plotConfig } from './plotstyle.js';
@@ -199,7 +199,7 @@ export async function openCombineDialog(f = active()) {
       chosen.set(path, { path, iterations: clone(iterations !== undefined ? iterations : o.proc.iterations ?? null) }); message.textContent = ''; draw();
     } catch (e) { message.textContent = `${basename(path)}: ${e.message}`; draw(); }
   };
-  const when = (t) => (Number.isFinite(t) ? new Date(t * 1000).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '');
+  const when = (t) => (Number.isFinite(t) ? `${fmtDate(t)} ${fmtTime(t)}` : '');
   const draw = () => {
     const q = search.value.toLowerCase();
     // Current runs first, then newest acquisition first (recorded start, then name) — the same order as the library.

@@ -1,5 +1,5 @@
 // How far a particle moved between the re-hones (Rehone_* folders) that found it again: the drift of sample against stage.
-import { h, fmt, fmtDate, fmtTime } from './util.js';
+import { h, fmt, fmtDate, fmtTime, fmtStamp } from './util.js';
 import { REACH_UM } from './places.js';
 import { chartModal, chartAxis, chartLayout } from './chartmodal.js';
 
@@ -48,7 +48,7 @@ const placeName = (p) => `x ${p[0].x.toFixed(1)}, y ${p[0].y.toFixed(1)} µm`.re
 export function openDrift(d) {
   const two = (v) => fmt(v, 2);
   chartModal({ title: 'Drift between re-hones', height: 3.7, choices: d.again.map(placeName), choiceLabel: 'Particle',
-    build: (i) => ({ fig: driftFigure(d.again[i]), table: [['rehone', 'start', 'x_um', 'y_um', 'z_um'], ...d.again[i].map((p) => [p.name, new Date(p.t * 1000).toLocaleString(), p.x, p.y, p.z])] }),
+    build: (i) => ({ fig: driftFigure(d.again[i]), table: [['rehone', 'start', 'x_um', 'y_um', 'z_um'], ...d.again[i].map((p) => [p.name, fmtStamp(p.t), p.x, p.y, p.z])] }),
     note: [h('table', { class: 'tbl', style: 'margin-bottom:8px' },
       h('tr', {}, ['Time since the last re-hone', 'Times', 'xy change [µm]', '9 of 10 below', 'z change [µm]', '9 of 10 below'].map((t) => h('th', {}, t))),
       d.gaps.map((g) => h('tr', {}, h('td', { class: 'txt' }, g.label), h('td', {}, g.n), [g.xy, g.xy90, g.z, g.z90].map((v) => h('td', {}, two(v)))))),
