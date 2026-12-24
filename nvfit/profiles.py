@@ -225,10 +225,10 @@ def classify_status(*, r2: float, bound_hits: int, profile: FitProfile, on_bound
     """``on_bound``: names from ``reported_on_bound``; ``open_ended``: names from ``undetermined``; ``shot``:
     ``photon_noise.fit_check`` of a contrast fit (counts also move with the laser, so they are not judged by it)."""
     if r2 < profile.r2_min:
-        noisy = f"; the points scatter only {shot['ratio']:.3g}x their shot noise around it, so the signal is small rather than the model wrong" if shot and shot["ratio"] <= FIT_RATIO else ""
-        return "FAIL", f"R^2 below profile minimum ({r2:.3f} < {profile.r2_min:.3f}){noisy}"
+        noisy = f". The points scatter only {shot['ratio']:.3g}x their shot noise around it, so the signal is small rather than the model wrong" if shot and shot["ratio"] <= FIT_RATIO else ""
+        return "FAIL", f"The fit explains too little of the data: R² {r2:.2f}, at least {profile.r2_min:.2f} is expected for this experiment{noisy}"
     if bound_hits > profile.max_bound_hits:
-        return "WARN", f"Many bound hits ({bound_hits})"
+        return "WARN", f"{bound_hits} parameters stopped at their allowed limits, so the data do not determine them"
     if on_bound:
         return "WARN", f"{_listed(on_bound)} stopped at the allowed limit, so the data do not determine it"
     if open_ended:

@@ -1309,7 +1309,7 @@ function rabiCalibrationCard(fit) {
   const text = () => [
     `Rabi calibration · ${ctx.source} · ${ctx.detector || ''} · ${ctx.observable}`,
     ...Object.entries(c.values).map(([k, q]) => `${k} = ${fmt(q.value, 6)} ns${q.error ? ` ± ${fmt(q.error, 3)} ns (${q.error_kind})` : ''}  [${q.definition}]`),
-    `Model ${ctx.model}; ${ctx.selection || ''}`, `Quality: ${c.quality.status}, R² ${fmt(c.quality.r2, 4)}, converged ${c.quality.converged}, bound hits ${c.quality.bound_hits}`,
+    `Model ${ctx.model}; ${ctx.selection || ''}`, `Quality: ${c.quality.status}, R² ${fmt(c.quality.r2, 4)}, ${c.quality.converged ? 'converged' : 'did not converge'}, parameters at a limit: ${c.quality.bound_hits}`,
     `Acquired ${ctx.acquired || 'unknown'} (${ctx.acquired_source}); fitted ${ctx.fitted_at}; scan ${fmt(ctx.scan_ns[0], 5)}–${fmt(ctx.scan_ns[1], 5)} ns, ${ctx.points} points, ${ctx.iterations ?? '?'} iterations`,
     ctx.rf_frequency_ghz ? `RF ${ctx.rf_frequency_ghz} GHz` : '', ctx.source_sha256 ? `Source SHA-256 ${ctx.source_sha256}` : '', ctx.path || ''].filter(Boolean).join('\n');
   return h('details', {}, h('summary', {}, 'Rabi calibration'),
