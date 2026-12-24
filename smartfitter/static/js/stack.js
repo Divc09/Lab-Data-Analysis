@@ -228,7 +228,7 @@ export const copyStackResults = () => copyText(csvText('\t'), 'Stack results cop
 
 // ------------------------------------------------------------------ plots
 const AX = { automargin: true, showline: true, mirror: true, ticks: 'outside', showgrid: true, gridcolor: '#ECEEF2', zeroline: false, exponentformat: 'none' };
-const LAYOUT = (extra = {}) => ({ separators: '.', margin: { l: 72, r: 16, t: 14, b: 52 }, font: { family: 'Arial', size: 12, color: '#1D2330' }, showlegend: true, legend: { orientation: 'h', y: 1.12, x: 0 }, paper_bgcolor: '#fff', plot_bgcolor: '#fff', ...extra });
+const LAYOUT = (extra = {}) => ({ separators: '.', margin: { l: 72, r: 16, t: 14, b: 52 }, font: { family: 'Arial', size: 12, color: '#1D2330' }, showlegend: true, legend: { orientation: 'h', y: 1.02, yanchor: 'bottom', x: 0 }, paper_bgcolor: '#fff', plot_bgcolor: '#fff', ...extra });
 const CFG = { responsive: true, displayModeBar: false };
 const plot = (name) => (els[name] = els[name] || h('div', { class: 'plot' }));
 
@@ -358,8 +358,10 @@ function drawDrift() {
       traces.push({ type: 'scatter', mode: 'lines', x: [lo, hi], y: [f.intercept + f.slope * lo, f.intercept + f.slope * hi], line: { color: c, dash: 'dash', width: 1.4 }, name: `${k} fit: ${fmtPm(f.slope, f.slope_se)} / min`, hoverinfo: 'skip' });
     }
   }
+  // Named only when it is not the start each file recorded.
+  const sources = [...new Set((D.files || []).map((q) => q.time_source))].filter((q) => !/recorded in the file/.test(q)).map((q) => q.replace(/ \(.*/, ''));
   plot('drift').querySelector(':scope > .empty')?.remove();
-  Plotly.react(plot('drift'), traces, LAYOUT({ xaxis: { ...AX, title: { standoff: 10, text: 'time since first map (min; from filename MMDD_HHMM or file mtime)' } }, yaxis: { ...AX, title: { standoff: 10, text: `cumulative displacement (${UNITS})` } } }), CFG);
+  Plotly.react(plot('drift'), traces, LAYOUT({ xaxis: { ...AX, title: { standoff: 10, text: `time since first map (min${sources.length ? `; from ${sources.join(' and ')}` : ''})` } }, yaxis: { ...AX, title: { standoff: 10, text: `cumulative displacement (${UNITS})` } } }), CFG);
 }
 
 // ------------------------------------------------------------------ view

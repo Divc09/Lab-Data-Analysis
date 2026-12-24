@@ -713,7 +713,7 @@ def track_spots(
             err_srcs.add(p["err_source"])
     return {
         "detector": detector, "plane_axes": list(ref.axes), "plane_keys": list(keys), "units": UNITS,
-        "time_note": "t_min measured from the first map; filename MMDD_HHMM is scan start at 1-min resolution.",
+        "time_note": "Time is counted from the first map, using the " + " / ".join(sorted({s.time_source for s in files})) + ".",
         "gate": {"abs": gate, "fwhm_multiple": gate_fwhm},
         "position_err_source": sorted(err_srcs),
         "files": [{"file_name": s.file_name, "path": s.path, "time": s.time, "time_source": s.time_source,

@@ -1,6 +1,6 @@
 // Application shell: top bar, library, routing, keyboard shortcuts, drag & drop, folder watching.
 import { call, onBusy, busyState } from './api.js';
-import { S, emit, subscribe, active, openFile, reloadFile, followFinalFile, undo, redo, canUndo, canRedo, sessionDoc, applySession, detLabel, addOverlay, removeOverlay, addCompareItem, compareFile, isDirty, markClean, commit, commitFigure, byAcquisition, useCustomCompare } from './state.js';
+import { S, emit, subscribe, active, openFile, reloadFile, followFinalFile, undo, redo, canUndo, canRedo, sessionDoc, applySession, detLabel, addOverlay, removeOverlay, addCompareItem, compareFile, isDirty, markClean, commit, commitFigure, byAcquisition, acquisitionTime, useCustomCompare } from './state.js';
 import { filePresentation, makePrimary } from './seriescontrol.js';
 import { h, mount, icon, toast, modal, contextMenu, fmt, fmtTime, fmtDate, basename, dirname, tag, debounce, statusLine, reportError, isCheckpoint, runFamily } from './util.js';
 import { renderAnalyze, renderInspector, runFit, runFitScoped, saveResults, copyFigure, resetView, ALT_TABS, kindOf, currentFigure } from './analyze.js';
@@ -174,10 +174,22 @@ export async function openFolder(path, { remember = true } = {}) {
   S.library.seen[listing.path] = seen;
   if (remember) { S.settings = await call('remember', { kind: 'recent_folders', path: listing.path }); call('settings_set', { patch: { last_dir: listing.path } }, { quiet: true }); }
   // Newest first: those rows are at the top of the list.
-  requestPeeks([...listing.files, ...groupFiles(listing)].sort((a, b) => (b.mtime || 0) - (a.mtime || 0)).map((f) => f.path));
+  requestPeeks([...listing.files, ...groupFiles(listing)].sort((a, b) => rowTime(b) - rowTime(a)).map((f) => f.path));
   emit();
 }
 const groupFiles = (listing) => (listing?.groups || []).flatMap((g) => g.files);
+// When a listed file was measured (s): the start recorded in it, else the time in its name, else its save time. The
+// folder listing brings the starts of files read before; those of new files are taken over together once the folder
+// has been read (takeStarts), so rows do not move while it is being read.
+const rowTime = (f) => { const t = acquisitionTime(f, f.path); return Number.isFinite(t) ? t / 1000 : f.mtime; };
+const takeStarts = (listing) => [...(listing?.files || []), ...groupFiles(listing)].forEach((f) => { f.started = S.library.peeks[f.path]?.started ?? f.started; });
+const listedFiles = new WeakMap(); // listing -> Map(path -> file)
+function listedFile(path) {
+  const listing = S.library.listing;
+  if (!listing) return null;
+  if (!listedFiles.has(listing)) listedFiles.set(listing, new Map([...listing.files, ...groupFiles(listing)].map((f) => [f.path, f])));
+  return listedFiles.get(listing).get(path) || null;
+}
 
 const peekQueue = new Set();
 const flushPeeks = debounce(async () => {
@@ -187,6 +199,7 @@ const flushPeeks = debounce(async () => {
   try {
     const res = await call('peek', { paths }, { quiet: true, label: 'Scanning files' });
     res.forEach((r) => { S.library.peeks[r.path] = r; });
+    if (!peekQueue.size) takeStarts(S.library.listing);
     // Day lists the same scanned details, so it has to follow the scan too.
     if (S.view === 'day') emit(); else renderLibrary();
   } catch (e) { /* keep going */ }
@@ -206,9 +219,9 @@ function fileMatches(p, info) {
   if (chip === 'fitted' && !(S.files[p] && Object.keys(S.files[p].fit).length)) return false;
   if (lib.type && lib.type !== 'all' && info.type !== lib.type) return false;
   const words = lib.filter.toLowerCase().split(/\s+/).filter(Boolean);
-  const meta = lib.listing?.files.find((r) => r.path === p);
-  const date = meta ? new Date(meta.mtime * 1000).toLocaleDateString('sv-SE') : '';
-  const hay = `${basename(p)} ${dirname(p)} ${info.type || ''} ${info.tag || ''} ${info.dim || ''} ${date} ${meta ? fmtDate(meta.mtime) : ''} ${(Array.isArray(info.detectors) ? info.detectors.length : info.detectors) > 1 ? 'dual detector2' : ''}`.toLowerCase();
+  const meta = listedFile(p);
+  const date = meta ? new Date(rowTime(meta) * 1000).toLocaleDateString('sv-SE') : '';
+  const hay = `${basename(p)} ${dirname(p)} ${info.type || ''} ${info.tag || ''} ${info.dim || ''} ${date} ${meta ? fmtDate(rowTime(meta)) : ''} ${(Array.isArray(info.detectors) ? info.detectors.length : info.detectors) > 1 ? 'dual detector2' : ''}`.toLowerCase();
   return words.every((w) => hay.includes(w));
 }
 
@@ -226,6 +239,7 @@ function statusChips(p, info, f, checkpointOf) {
   return chips.map(([kind, text, title]) => h('span', { class: `chip-s ${kind}`, title }, text));
 }
 
+const stamp = (sec) => `${fmtDate(sec)} ${new Date(sec * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}`;
 function fileRow(p, meta, { checkpointOf = null, child = false } = {}) {
   const info = S.files[p]?.info || S.library.peeks[p] || {};
   const f = S.files[p];
@@ -236,7 +250,9 @@ function fileRow(p, meta, { checkpointOf = null, child = false } = {}) {
   const inComparison = compared && S.overlays.includes(p) && !!S.files[p] && p !== prim.path;
   const newer = S.library.newSince[p];
   const sub = [];
-  if (meta?.mtime) sub.push(fmtTime(meta.mtime));
+  const when = !meta?.mtime ? null : Number.isFinite(meta.started) ? `Started ${stamp(meta.started)}, saved ${stamp(meta.mtime)}`
+    : `Saved ${stamp(meta.mtime)}${rowTime(meta) !== meta.mtime ? '; the time shown is the one in the file name' : ''}`;
+  if (meta?.mtime) sub.push(fmtTime(rowTime(meta)));
   if (info.grid) sub.push(`${info.grid[1]} × ${info.grid[0]}`);
   else if (info.points) sub.push(`${info.points} pts`);
   if ((Array.isArray(info.detectors) ? info.detectors.length : info.detectors) > 1) sub.push('2 detectors');
@@ -270,7 +286,7 @@ function fileRow(p, meta, { checkpointOf = null, child = false } = {}) {
   },
   tag(info.tag),
   h('div', { style: 'min-width:0;flex:1' }, h('div', { class: 'fname ellip' }, basename(p).replace(/\.mat$/i, '')),
-    h('div', { class: 'sub ellip' }, [isPrimary ? (compared ? '' : 'Primary') : f && !inComparison ? 'Open' : '', newer ? 'New' : '', ...sub].filter(Boolean).join(' · ')),
+    h('div', { class: 'sub ellip', title: when }, [isPrimary ? (compared ? '' : 'Primary') : f && !inComparison ? 'Open' : '', newer ? 'New' : '', ...sub].filter(Boolean).join(' · ')),
     chips.length ? h('div', { class: 'chips-s' }, chips) : null),
   canOverlay || (compared && isPrimary) ? compareToggle(p, prim, isPrimary) : null);
 }
@@ -583,7 +599,7 @@ function renderLibList() {
   if (listing) {
     const nameSort = (a, b) => a.name.localeCompare(b.name, undefined, { numeric: true });
     const files = [...listing.files].sort((a, b) => lib.sort === 'name' ? nameSort(a, b) : lib.sort === 'type'
-      ? (lib.peeks[a.path]?.type || '').localeCompare(lib.peeks[b.path]?.type || '') || nameSort(a, b) : b.mtime - a.mtime || nameSort(a, b))
+      ? (lib.peeks[a.path]?.type || '').localeCompare(lib.peeks[b.path]?.type || '') || nameSort(a, b) : rowTime(b) - rowTime(a) || nameSort(a, b))
       .filter((f) => fileMatches(f.path, S.files[f.path]?.info || lib.peeks[f.path] || {}));
     let lastDay = '';
     out.push(h('div', { class: 'group-lbl' }, h('span', { class: 'lbl' }, `${listing.name}`), h('span', { class: 'dim', style: 'font-size:11px' }, `${files.length}/${listing.files.length}`)));
@@ -592,12 +608,12 @@ function renderLibList() {
     const finals = new Map(files.filter((f) => !isCheckpoint(f.name)).map((f) => [runFamily(f.name), f]));
     const childrenOf = new Map();
     files.forEach((f) => { if (isCheckpoint(f.name) && finals.has(runFamily(f.name))) (childrenOf.get(runFamily(f.name)) || childrenOf.set(runFamily(f.name), []).get(runFamily(f.name))).push(f); });
-    // Rehone_* run folders: one collapsible row each, placed by the run's last save time like any file.
+    // Rehone_* run folders: one collapsible row each, placed by when its last scan started.
     const runs = lib.mergeRehone === false ? [] : (listing.groups || []).map((g) => ({ g, kids: g.files.filter((f) => fileMatches(f.path, S.files[f.path]?.info || lib.peeks[f.path] || {})) })).filter((r) => r.kids.length);
-    const rows = [...files.filter((f) => !(isCheckpoint(f.name) && finals.has(runFamily(f.name)))).map((f) => ({ f, t: f.mtime })), ...runs.map((r) => ({ run: r, t: r.g.end }))];
+    const rows = [...files.filter((f) => !(isCheckpoint(f.name) && finals.has(runFamily(f.name)))).map((f) => ({ f, t: rowTime(f) })), ...runs.map((r) => ({ run: r, t: Math.max(...r.g.files.map(rowTime)) }))];
     if (lib.sort === 'date') rows.sort((a, b) => b.t - a.t);
-    rows.forEach(({ f, run }) => {
-      const group = run ? (lib.sort === 'date' ? fmtDate(run.g.end) : 'Rehone runs') : lib.sort === 'type' ? lib.peeks[f.path]?.type || 'Scanning…' : lib.sort === 'name' ? '' : fmtDate(f.mtime);
+    rows.forEach(({ f, run, t }) => {
+      const group = run ? (lib.sort === 'date' ? fmtDate(t) : 'Rehone runs') : lib.sort === 'type' ? lib.peeks[f.path]?.type || 'Scanning…' : lib.sort === 'name' ? '' : fmtDate(t);
       if (group && group !== lastDay) { out.push(h('div', { class: 'lbl', style: 'padding:8px 8px 2px;font-size:10px' }, group)); lastDay = group; }
       if (run) {
         out.push(rehoneRow(run.g, run.kids));
@@ -633,7 +649,8 @@ function rehoneRow(g, kids) {
   const toggle = () => { lib.rehoneOpen = { ...(lib.rehoneOpen || {}), [g.path]: !open }; renderLibList(); };
   const nXY = g.files.filter((f) => isXY(f.name)).length, nZ = g.files.filter((f) => isZ(f.name)).length;
   const r = g.result;
-  const sub = [`${fmtTime(g.start)}–${fmtTime(g.end)}`, `${nXY} XY + ${nZ} Z`, r?.why === 'converged' ? r.why : null, xyz(r?.moved) ? `moved ${um(r.moved)}` : null].filter(Boolean).join(' · ');
+  const [from, to] = [fmtTime(Math.min(...g.files.map(rowTime))), fmtTime(g.end)];
+  const sub = [from === to ? from : `${from}–${to}`, `${nXY} XY + ${nZ} Z`, r?.why === 'converged' ? r.why : null, xyz(r?.moved) ? `moved ${um(r.moved)}` : null].filter(Boolean).join(' · ');
   const tip = `${g.path}\nClick to show the final XY map and Z scan · arrow to list every step${xyz(r?.final) ? `\nFinal position (${r.final.map((x) => x.toFixed(3)).join(', ')}) µm` : ''}${kids.length < g.files.length ? `\n${kids.length} of ${g.files.length} scans match the filter` : ''}`;
   return h('div', { class: `frow rh-group ${open ? 'open' : ''}`, 'data-group': g.path, tabindex: 0, title: tip,
     onfocus: () => { libFocus = g.path; },
@@ -997,6 +1014,9 @@ async function watchTick() {
       lib.seen[listing.path] = seen;
       const runSig = (l) => (l?.groups || []).map((g) => `${g.path}:${g.files.length}:${g.end}`).join('|');
       const runsChanged = runSig(lib.listing) !== runSig(listing);
+      // A file saved again keeps the start it had until it is read again.
+      const before = lib.listing?.path === listing.path ? new Map([...lib.listing.files, ...groupFiles(lib.listing)].map((f) => [f.path, f.started])) : new Map();
+      [...listing.files, ...groupFiles(listing)].forEach((f) => { f.started = f.started ?? before.get(f.path); });
       lib.listing = listing;
       if (runsChanged) { requestPeeks(groupFiles(listing).map((f) => f.path)); renderLibList(); }
       if (changed.length) requestPeeks(changed.map((f) => f.path)); // refresh row details (iterations, status)

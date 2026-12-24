@@ -622,9 +622,9 @@ def _parse_sequence_metadata(file_name: str, notes: str) -> dict[str, object]:
     return metadata
 
 
-def _parse_extended_sequence_metadata(file_name: str, notes: str, params: object | None = None) -> dict[str, object]:
-    combined = " ".join(part for part in [Path(file_name).stem, notes] if part)
-    metadata = _parse_sequence_metadata(file_name, notes)
+def _text_sequence_metadata(combined: str) -> dict[str, object]:
+    """Pulse settings written out in the notes or in a file name."""
+    metadata = _parse_sequence_metadata("", combined)
 
     seq_match = re.search(r"(?<![A-Za-z0-9])((?:XY\d+|CPMG|DD)(?:[-_]\d+)?)(?![A-Za-z0-9])", combined, flags=re.IGNORECASE)
     if seq_match:
@@ -656,8 +656,15 @@ def _parse_extended_sequence_metadata(file_name: str, notes: str, params: object
     if rf_match:
         value = float(rf_match.group(1))
         metadata["rf_frequency_ghz"] = value / 1000.0 if (rf_match.group(2) or "").lower() == "mhz" else value
+    return metadata
+
+
+def _parse_extended_sequence_metadata(file_name: str, notes: str, params: object | None = None) -> dict[str, object]:
+    """The recorded parameter counts first (the notes hold a rounded copy), then the notes, then the file name."""
+    metadata = {**_text_sequence_metadata(Path(file_name).stem), **_text_sequence_metadata(notes or "")}
 
     if params is not None:
+        recorded: set[str] = set()
         for attr_name, key in (
             ("piTime", "pi_pulse_ns"),
             ("tauTime", "tau_ns"),
@@ -669,8 +676,10 @@ def _parse_extended_sequence_metadata(file_name: str, notes: str, params: object
             ("nXY", "dd_pulse_count"),
         ):
             value = _safe_float_attr(params, attr_name)
-            if value is not None and key not in metadata:
-                metadata[key] = int(round(value)) if key == "dd_pulse_count" else value
+            if value is None or key in recorded or (key in metadata and (key == "dd_pulse_count" or value <= 0)):
+                continue
+            recorded.add(key)
+            metadata[key] = int(round(value)) if key == "dd_pulse_count" else value
 
     if params is not None:
         # An explicit pulse count is more reliable than a filename suffix.

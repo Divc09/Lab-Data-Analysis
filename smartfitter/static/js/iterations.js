@@ -1,7 +1,7 @@
 import { maxAbs } from './numeric.js';
 // Iteration controls, independent fits and source-preserving run pooling.
 import { call } from './api.js';
-import { S, emit, commit, loadData, openFile, active, syncOverlay } from './state.js';
+import { S, emit, commit, loadData, openFile, active, syncOverlay, acquisitionTime } from './state.js';
 import { h, mount, check, input, field, select, modal, toast, fmt, clone, basename, dirname } from './util.js';
 import { displayValue, parameterUnit, displayUnit, unitOptions, unitScale } from './unitdisplay.js';
 import { filePresentation } from './seriescontrol.js';
@@ -202,13 +202,13 @@ export async function openCombineDialog(f = active()) {
   const when = (t) => (Number.isFinite(t) ? new Date(t * 1000).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '');
   const draw = () => {
     const q = search.value.toLowerCase();
-    // Current runs first, then newest acquisition first (file time, then name) — the same order as the library.
+    // Current runs first, then newest acquisition first (recorded start, then name) — the same order as the library.
     const rows = [...candidates].filter(([path]) => path.toLowerCase().includes(q)).sort(([a, x], [b, y]) =>
-      (pinned.has(b) - pinned.has(a)) || ((y.mtime ?? 0) - (x.mtime ?? 0)) || (x.name || '').localeCompare(y.name || ''));
+      (pinned.has(b) - pinned.has(a)) || ((acquisitionTime(y, b) || 0) - (acquisitionTime(x, a) || 0)) || (x.name || '').localeCompare(y.name || ''));
     const names = new Map(); for (const [, i] of candidates) names.set(i.name, (names.get(i.name) || 0) + 1);
     mount(list, rows.map(([path, info]) => {
       const run = chosen.get(path), o = S.files[path], it = o?.data[o.detector]?.iterations, label = info.name || basename(path);
-      const meta = [pinned.has(path) ? (f.combinedRecipe ? 'in this combined dataset' : 'current file') : '', when(info.mtime),
+      const meta = [pinned.has(path) ? (f.combinedRecipe ? 'in this combined dataset' : 'current file') : '', when(acquisitionTime(info, path) / 1000),
         info.iterations && !run ? `${info.iterations} iterations acquired` : '', names.get(info.name) > 1 ? basename(dirname(path)) : ''].filter(Boolean).join(' · ');
       return h('div', { class: 'card pad', title: path }, check(label, !!run, (v) => choose(path, v), { disabled: busy, 'aria-label': `Combine ${label}` }),
         h('div', { class: 'note', style: 'margin:2px 0 0 24px' }, meta),

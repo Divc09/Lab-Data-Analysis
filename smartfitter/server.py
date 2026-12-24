@@ -90,7 +90,7 @@ class Api:
     # -- files ------------------------------------------------------------
     @core.plain_endpoint
     def list_dir(self, path: str) -> dict:
-        return core.list_dir(path)
+        return core.list_dir(path, self.ws.known_start)
 
     @core.plain_endpoint
     def peek(self, paths: list[str]) -> list[dict]:

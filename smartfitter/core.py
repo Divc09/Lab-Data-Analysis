@@ -473,6 +473,19 @@ class Workspace:
         self._flush_peek_cache()
         return out
 
+    def known_start(self, path: str, st: os.stat_result) -> float | None:
+        """The recorded start time if this version of the file was read before; never opens the file."""
+        key = os.path.normcase(str(Path(path)))
+        hit = self._peek.get(key)
+        if hit and hit[0][:2] == (st.st_mtime_ns, st.st_size):
+            return hit[1].get("started")
+        with self._lock:
+            rec = self._disk_cache().get(key)
+        # A folder listing carries no file id, so time and size decide here.
+        if rec and (rec.get("mtime_ns"), rec.get("size")) == (st.st_mtime_ns, st.st_size) and isinstance(rec.get("info"), dict):
+            return rec["info"].get("started")
+        return None
+
     def _disk_cache(self) -> dict[str, dict]:
         if self._disk is None:  # caller holds self._lock
             try:
@@ -502,7 +515,9 @@ class Workspace:
 RUN_LOG_RE = re.compile(r"^(RH|AF)_\d{4}_\d{6}_log\.mat$", re.IGNORECASE)
 
 
-def list_dir(path: str) -> dict:
+def list_dir(path: str, started=None) -> dict:
+    """Folder contents. ``started(path, stat)`` gives a file's recorded start time when it is already known (else None)."""
+    known = (lambda entry, st: started(entry.path, st)) if started else (lambda entry, st: None)
     root = Path(path)
     if not root.is_dir():
         raise ValueError(f"Not a folder: {path}")
@@ -513,15 +528,15 @@ def list_dir(path: str) -> dict:
                 folders.append({"name": entry.name, "path": entry.path})
             elif entry.is_file() and entry.name.lower().endswith(".mat") and not RUN_LOG_RE.match(entry.name):
                 st = entry.stat()
-                files.append({"name": entry.name, "path": entry.path, "mtime": st.st_mtime, "size": st.st_size})
+                files.append({"name": entry.name, "path": entry.path, "mtime": st.st_mtime, "size": st.st_size, "started": known(entry, st)})
         except OSError:
             continue
     parent = str(root.parent) if root.parent != root else None
-    groups = [g for g in (_rehone_group(d["path"], d["name"]) for d in folders if d["name"].lower().startswith("rehone")) if g]
+    groups = [g for g in (_rehone_group(d["path"], d["name"], known) for d in folders if d["name"].lower().startswith("rehone")) if g]
     return {"path": str(root), "name": root.name or str(root), "parent": parent, "folders": folders, "files": files, "groups": groups}
 
 
-def _rehone_group(path: str, name: str) -> dict | None:
+def _rehone_group(path: str, name: str, known=lambda entry, st: None) -> dict | None:
     """A Rehone_* run folder (autoFindRehone.m): its scans in order plus the RH_*_log.mat result, if readable."""
     scans, log = [], None
     try:
@@ -532,7 +547,7 @@ def _rehone_group(path: str, name: str) -> dict | None:
                 log = entry.path
                 continue
             st = entry.stat()
-            scans.append({"name": entry.name, "path": entry.path, "mtime": st.st_mtime, "size": st.st_size})
+            scans.append({"name": entry.name, "path": entry.path, "mtime": st.st_mtime, "size": st.st_size, "started": known(entry, st)})
     except OSError:
         return None
     if not scans:
@@ -550,7 +565,8 @@ def _rehone_group(path: str, name: str) -> dict | None:
             result = {"start": vec(d.get("start")), "final": final, "moved": vec(d.get("moved")) if final else None, "why": str(d.get("why") or "")}
         except Exception:
             result = None
-    return {"kind": "rehone", "name": name, "path": path, "start": min(f["mtime"] for f in scans), "end": max(f["mtime"] for f in scans), "files": scans, "log": log, "result": result}
+    first = min(f["started"] or f["mtime"] for f in scans)
+    return {"kind": "rehone", "name": name, "path": path, "start": first, "end": max(f["mtime"] for f in scans), "files": scans, "log": log, "result": result}
 
 
 # ---------------------------------------------------------------------------

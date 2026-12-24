@@ -534,9 +534,10 @@ class AutoFindStore:
             end = float(s['t'])
             d = diag.get(Path(s['file_name']).stem, {})
             secs = number(d.get('seconds'))
-            start_t = max(prev, end - secs) if secs is not None else prev
+            began = s['started'] - base if not s['logged'] and s.get('started') is not None else None
+            start_t = max(prev, end - secs) if secs is not None else max(prev, min(began, end)) if began is not None else prev
             s.update({'start_t': start_t, 'end_t': end, 'duration_s': max(0, end - start_t),
-                      'duration_source': 'L.diag.seconds' if secs is not None else 'completion interval (includes settling/decisions/overhead)',
+                      'duration_source': 'L.diag.seconds' if secs is not None else 'recorded start and save time' if began is not None else 'completion interval (includes settling/decisions/overhead)',
                       'tile': int(re.search(r'T(\d+)', s.get('label', '')).group(1)) if re.search(r'T(\d+)', s.get('label', '')) else None})
             prev = max(prev, end)
             # First October 12 log says noData; its basename was reused by the next run.

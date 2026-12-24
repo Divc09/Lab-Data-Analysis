@@ -17,7 +17,7 @@ export const copyDaySummary = () => copyText(tableText(daySummaryRows()), 'Day s
 let stripEl;
 
 const infoFor = (m) => S.library.peeks[m.path] || S.files[m.path]?.info || null;
-const timed = (m) => ({ mtime: m.mtime, started: infoFor(m)?.started });
+const timed = (m) => ({ mtime: m.mtime, started: infoFor(m)?.started ?? m.started });
 // Seconds. `from` says where the acquisition start was found; empty when only the save time is known.
 function startOf(m) {
   const t = acquisitionTime(timed(m), m.path) / 1000;
