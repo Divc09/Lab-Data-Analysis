@@ -622,15 +622,25 @@ function drawOverlay(set) {
   Plotly.react(overlayEl, data, layout, { responsive: true, displayModeBar: false, scrollZoom: true, edits: { axisTitleText: true, legendPosition: true } });
 }
 
-function passed(p) { return statusOf(p) === 'PASS'; }
 
+// y range of the counted points and their bars, when points that do not count would more than double it; else null.
+export function countedRange(pts, counted) {
+  const span = (list) => finiteExtent(list.flatMap((q) => { const [down, up] = trendBars(q); return [q.v - (down || 0), q.v + (up || 0)]; }));
+  const inside = pts.filter((q) => counted.includes(q.p));
+  if (inside.length < 2 || inside.length === pts.length) return null;
+  const [lo, hi] = span(inside), [low, high] = finiteExtent(pts.map((q) => q.v));
+  if (!(hi > lo) || Math.max(high, hi) - Math.min(low, lo) <= 2 * (hi - lo)) return null;
+  // Left-out points close by stay in view.
+  const [a, b] = finiteExtent([lo, hi, ...pts.map((q) => q.v).filter((v) => v > 2 * lo - hi && v < 2 * hi - lo)]), pad = 0.15 * (b - a);
+  return [a >= 0 ? Math.max(0, a - pad) : a - pad, b + pad];
+}
 function drawTrend(pts, reg, zero) {
   const c = C();
   const isTime = c.against === 'time';
   const xs = pts.map((q) => (isTime ? new Date(q.x) : q.x));
   const sel = countedPoints(pts, c.sel, trendStatus).map((q) => q.p);
   const data = [{ type: 'scatter', mode: 'markers', x: xs, y: pts.map((q) => q.v), error_y: { type: 'data', symmetric: false, array: pts.map((q) => trendBars(q)[1] || 0), arrayminus: pts.map((q) => trendBars(q)[0] || 0), visible: true, color: '#1D2330', thickness: 1.2, width: 4 },
-    marker: { size: 10, color: pts.map((q) => (sel.includes(q.p) ? '#7A4FD6' : '#FFFFFF')), line: { color: pts.map((q) => (passed(q.p) ? '#1D2330' : '#C0392B')), width: pts.map((q) => (passed(q.p) ? 1 : 2)) } }, text: pts.map((q) => `${itemLabel(q.p)} · ${(following() ? freshResult(q.p) : C().results[q.p])?.status ?? 'no status'}`), hovertemplate: '%{text}<br>%{y:.6g}<extra></extra>', customdata: pts.map((q) => q.p), name: c.param }];
+    marker: { size: 10, color: pts.map((q) => (sel.includes(q.p) ? '#7A4FD6' : '#FFFFFF')), line: { color: pts.map((q) => ({ FAIL: '#C0392B', WARN: '#C98A12' }[trendStatus(q.p)] || '#1D2330')), width: pts.map((q) => (['FAIL', 'WARN'].includes(trendStatus(q.p)) ? 2 : 1)) } }, text: pts.map((q) => `${itemLabel(q.p)} · ${(following() ? freshResult(q.p) : C().results[q.p])?.status ?? 'no status'}`), hovertemplate: '%{text}<br>%{y:.6g}<extra></extra>', customdata: pts.map((q) => q.p), name: c.param }];
   if (reg) {
     const sx = pts.filter((q) => sel.includes(q.p)).map((q) => q.x);
     const [lo, hi] = finiteExtent(sx);
@@ -642,6 +652,13 @@ function drawTrend(pts, reg, zero) {
     yaxis: { title: { text: trendLabel() }, showline: true, mirror: true, ticks: 'outside', showgrid: true, gridcolor: '#ECEEF2', exponentformat: 'none' } };
   // A side without a limit gets an arrow instead of a bar.
   layout.annotations = pts.flatMap((q, i) => trendBars(q).map((bar, up) => (bar === null ? { x: xs[i], y: q.v, text: '', showarrow: true, arrowhead: 2, arrowwidth: 1.2, arrowcolor: '#1D2330', ax: 0, ay: up ? 34 : -34, yshift: up ? 36 : -36 } : null)).filter(Boolean));
+  // A left-out point far from the others does not set the scale: it is named at the edge instead.
+  const yr = countedRange(pts, sel);
+  if (yr) {
+    if (zero) yr[0] = Math.min(0, yr[0]);
+    layout.yaxis.range = yr;
+    pts.forEach((q, i) => { const up = q.v > yr[1]; if (up || q.v < yr[0]) layout.annotations.push({ x: xs[i], y: up ? 1 : 0, yref: 'paper', yanchor: up ? 'top' : 'bottom', text: `${up ? '▲' : '▼'} ${fmt(q.v, 3)}`, showarrow: false, font: { size: 11, color: '#C0392B' }, hovertext: `${itemLabel(q.p)}: left out, off this scale` }); });
+  }
   // Files that share one time would be stretched over a millisecond: show half an hour either side.
   if (isTime && pts.length) { const [lo, hi] = finiteExtent(pts.map((q) => q.x)); if (hi - lo < 1000) layout.xaxis.range = [new Date(lo - 18e5), new Date(hi + 18e5)]; }
   if (!pts.length) {
