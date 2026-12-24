@@ -104,6 +104,7 @@ Defined in `models.py`:
 
 - `ramsey_simple(t, y0, A, f, phi, tau, n)`
 - `ramsey_hyperfine_n14(...)`
+- `ramsey_hyperfine_n15(...)` (15N doublet, 3.03 MHz; never picked by Auto, select it explicitly)
 - `ramsey_extended(...)`
 - `rabi_model(t, y0, m, A, f, phi, tau)`
 - `rabi_adaptive_pulse_area_model(t, c, a, T, beta, f0, chirp1, chirp2, delay)`

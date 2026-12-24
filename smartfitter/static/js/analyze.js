@@ -984,8 +984,8 @@ function fitTab(f) {
     if (fam === 'Rabi') {
       out.append(field('Rabi model', select(MODELS_BY_FAMILY.Rabi, s.rabi_mode, (v) => set({ rabi_mode: v }))), h('div', { class: 'note' }, MODEL_HELP[s.rabi_mode] || ''));
     } else if (fam === 'Ramsey') {
-      out.append(field('Ramsey model', select(['Auto', 'Simple damped cosine', 'N14 hyperfine', 'Extended'], s.ramsey_model, (v) => set({ ramsey_model: v }))),
-        h('div', { class: 'note' }, 'Auto fits all three and prefers models with R² ≥ 0.85, then fewer bound hits, then lower BIC.'));
+      out.append(field('Ramsey model', select(['Auto', 'Simple damped cosine', 'N14 hyperfine', 'N15 hyperfine', 'Extended'], s.ramsey_model, (v) => set({ ramsey_model: v }))),
+        h('div', { class: 'note' }, 'Auto fits simple, N14 and extended, and prefers models with R² ≥ 0.85, then fewer bound hits, then lower BIC. Pick N15 yourself for nitrogen-15 NVs (3.03 MHz doublet).'));
     } else if (fam === 'ODMR') {
       out.append(h('div', { class: 'g2' }, field('Polarity', select(['Auto', 'Peak', 'Dip'], s.odmr_polarity, (v) => set({ odmr_polarity: v }))),
         field('Peaks', select([['auto', 'Auto'], ['1', '1'], ['2', '2'], ['3', '3'], ['4', '4']], s.odmr_auto_peaks ? 'auto' : String(s.odmr_peaks), (v) => set(v === 'auto' ? { odmr_auto_peaks: true } : { odmr_auto_peaks: false, odmr_peaks: Number(v), odmr_multi: Number(v) > 1 })))),

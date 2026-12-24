@@ -41,6 +41,7 @@ RABI_MODES = {
 RAMSEY_MODELS = {
     "RamseySimple": "Simple damped cosine",
     "RamseyHyperfine": "N14 hyperfine",
+    "RamseyHyperfineN15": "N15 hyperfine",
     "RamseyExtended": "Extended",
 }
 T1_PREPS = {"direct": "Direct T1", "direct_decay": "Direct decay", "normalized_1_minus_data": "Normalize then 1-data"}

@@ -16,6 +16,7 @@ from nvfit.prepared_fit import PreparedFit
 _RAMSEY_SPEC_NAME = {
     "RamseySimple": "Simple damped cosine",
     "RamseyHyperfine": "N14 hyperfine",
+    "RamseyHyperfineN15": "N15 hyperfine",
     "RamseyExtended": "Extended",
 }
 

@@ -687,6 +687,7 @@ class SmartFitterMainWindow(QMainWindow):
         self.equation_map: dict[str, str] = {
             "RamseySimple": r"$y_0 + A e^{-(t/\tau)^n}\cos(2\pi f t + \phi)$",
             "RamseyHyperfine": r"$y_0 + A e^{-(t/\tau)^n}\frac{1}{3}\sum_{k=-1}^{1}\cos(2\pi(f+k\Delta f)t+\phi)$",
+            "RamseyHyperfineN15": r"$y_0 + A e^{-(t/\tau)^n}\cos(\pi\Delta f t)\cos(2\pi f t+\phi)$",
             "RamseyAuto": "Automatic selection across Ramsey models",
             "Rabi": r"$c + a\cos(2\pi f[t-\tau_r(1-e^{-t/\tau_r})]+\phi)$",
             "SpinEcho": r"$y_0 + A e^{-(t/T_2)^n}$",
@@ -704,6 +705,7 @@ class SmartFitterMainWindow(QMainWindow):
         self.equation_expr_template: dict[str, str] = {
             "RamseySimple": "y0 + A*np.exp(-((np.abs(t/tau))**n))*np.cos(2*np.pi*f*t + phi)",
             "RamseyHyperfine": "y0 + A*np.exp(-((np.abs(t/tau))**n))*((np.cos(2*np.pi*(f-0.00216)*t+phi)+np.cos(2*np.pi*f*t+phi)+np.cos(2*np.pi*(f+0.00216)*t+phi))/3.0)",
+            "RamseyHyperfineN15": "y0 + A*np.exp(-((np.abs(t/tau))**n))*np.cos(np.pi*0.00303*t)*np.cos(2*np.pi*f*t + phi)",
             "Rabi": "c + a*np.cos(2*np.pi*f*(t - tau_ramp*(1.0 - np.exp(-t/tau_ramp))) + phi)",
             "SpinEcho": "y0 + A*np.exp(-((np.abs(t/T2))**n))",
             "T1": "y0 + A*(1.0 - np.exp(-((np.abs(t/T1))**n)))",
@@ -1787,6 +1789,7 @@ class SmartFitterMainWindow(QMainWindow):
                 "RamseyAuto",
                 "RamseySimple",
                 "RamseyHyperfine",
+                "RamseyHyperfineN15",
                 "Rabi",
                 "SpinEcho",
                 "T1",

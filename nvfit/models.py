@@ -27,6 +27,15 @@ def ramsey_hyperfine_n14(t, y0, A, f, phi, tau, n, df=0.00216):
     return y0 + A * env * carrier
 
 
+def ramsey_hyperfine_n15(t, y0, A, f, phi, tau, n, df=0.00303):
+    """15N (I=1/2) doublet: equal lines at f +/- df/2, df = |A_parallel| = 3.03 MHz (t in ns, f in GHz).
+
+    f is the detuning from the doublet centre, so the two lines average to cos(pi*df*t)*cos(2*pi*f*t+phi).
+    """
+    env = np.exp(-((np.abs(t / tau)) ** n))
+    return y0 + A * env * np.cos(np.pi * df * t) * np.cos(2 * np.pi * f * t + phi)
+
+
 def ramsey_extended(t, A1, A2, T2_star, n, f1, f2, phi1, phi2, B, D, Td):
     env = np.exp(-((np.abs(t / T2_star)) ** n))
     osc = A1 * np.cos(2 * np.pi * f1 * t + phi1) + A2 * np.cos(2 * np.pi * f2 * t + phi2)
@@ -269,6 +278,7 @@ MODEL_REGISTRY = {
     "GaussianPeaks": gaussian_peaks,
     "RamseySimple": ramsey_simple,
     "RamseyHyperfine": ramsey_hyperfine_n14,
+    "RamseyHyperfineN15": ramsey_hyperfine_n15,
     "RamseyExtended": ramsey_extended,
     "Rabi": rabi_model,
     "RabiCosine": rabi_cosine_decay_model,

@@ -5,7 +5,16 @@ from dataclasses import dataclass
 import numpy as np
 
 from .fit_engine import FitResult, UnderdeterminedFitError, fit_model_multistart, reduced_chi2, sem_to_weights
-from .models import ramsey_extended, ramsey_hyperfine_n14, ramsey_simple
+from .models import ramsey_extended, ramsey_hyperfine_n14, ramsey_hyperfine_n15, ramsey_simple
+
+MODEL_ALIASES = {
+    "Simple damped cosine": "RamseySimple",
+    "N14 hyperfine": "RamseyHyperfine",
+    "N15 hyperfine": "RamseyHyperfineN15",
+    "Extended": "RamseyExtended",
+}
+# The isotope is a property of the sample, not something BIC can decide, so 15N is fitted only when asked for.
+EXPLICIT_ONLY = {"RamseyHyperfineN15"}
 
 
 @dataclass
@@ -101,8 +110,7 @@ def ramsey_weights(x, y, sem=None):
 
 
 def ramsey_control_model(model):
-    aliases = {"Simple damped cosine": "RamseySimple", "N14 hyperfine": "RamseyHyperfine", "Extended": "RamseyExtended"}
-    wanted = aliases.get(model, model)
+    wanted = MODEL_ALIASES.get(model, model)
     return "RamseySimple" if wanted in ("Auto", "", None) else wanted
 
 
@@ -127,6 +135,7 @@ def fit_ramsey_physics_first(
     definitions = [
         ("RamseySimple", ramsey_simple, short, *bounds, _seed_ramsey_simple, 18),
         ("RamseyHyperfine", ramsey_hyperfine_n14, short, *bounds, _seed_ramsey_hyperfine, 18),
+        ("RamseyHyperfineN15", ramsey_hyperfine_n15, short, *bounds, _seed_ramsey_hyperfine, 18),
         (
             "RamseyExtended",
             ramsey_extended,
@@ -161,14 +170,13 @@ def fit_ramsey_physics_first(
             24,
         ),
     ]
-    aliases = {"Simple damped cosine": "RamseySimple", "N14 hyperfine": "RamseyHyperfine", "Extended": "RamseyExtended"}
-    wanted = aliases.get(model, model)
+    wanted = MODEL_ALIASES.get(model, model)
     if wanted not in ("Auto", "", None) and wanted not in {d[0] for d in definitions}:
         raise ValueError(f"Unknown Ramsey model: {model}")
     control_model = parameter_model or ramsey_control_model(wanted)
     candidates, skipped = [], []
     for name, func, names, lower, upper, seed_fn, default_starts in definitions:
-        if wanted not in ("Auto", "", None) and wanted != name:
+        if (name in EXPLICIT_ONLY) if wanted in ("Auto", "", None) else (wanted != name):
             continue
         count = default_starts if multistart is None else int(multistart)
         if count < 1:
