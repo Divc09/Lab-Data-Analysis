@@ -88,7 +88,7 @@ export function fmtPm(v, e) {
   if (v === null || v === undefined) return '–';
   if (!e || !Number.isFinite(e) || e <= 0) return fmt(v, 5);
   const p = Math.floor(Math.log10(e)) - 1;
-  if (Math.abs(v) >= 1e6 || Math.abs(v) < 1e-3 || p < -8) return `${v.toExponential(3)} ± ${e.toExponential(1)}`;
+  if (Math.abs(v) >= 1e6 || Math.max(Math.abs(v), e) < 1e-3 || p < -8) return `${v.toExponential(3)} ± ${e.toExponential(1)}`;
   const d = Math.max(0, -p);
   return `${v.toFixed(d)} ± ${e.toFixed(d)}`;
 }
@@ -295,6 +295,17 @@ export function download(name, dataUrlOrText, mime = 'text/plain') {
   a.href = dataUrlOrText.startsWith('data:') ? dataUrlOrText : URL.createObjectURL(new Blob([dataUrlOrText], { type: mime }));
   a.download = name;
   a.click();
+}
+
+// Plots are drawn as soon as they are mounted, before layout, and Plotly's `responsive` only follows window resizes: an
+// observer refits them to their card. The redraw places the legend for the new size; resizing alone leaves it on the data.
+export function fitToCard(el) {
+  new ResizeObserver(() => {
+    const L = el._fullLayout;
+    if (!el.data || el.clientWidth <= 40 || el.clientHeight <= 40 || (L && Math.abs(L.width - el.clientWidth) < 1 && Math.abs(L.height - el.clientHeight) < 1)) return;
+    Plotly.Plots.resize(el).then(() => Plotly.redraw(el)).catch(() => {});
+  }).observe(el);
+  return el;
 }
 
 // Constant (withSlope false) or straight line through (x, y) for weights w.

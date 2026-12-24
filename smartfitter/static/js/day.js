@@ -2,7 +2,7 @@
 // acquisition start (recorded in the file, else from its name, else the save time), with batch fitting and a summary.
 import { call } from './api.js';
 import { S, emit, openFile, acquisitionTime, commitFigure } from './state.js';
-import { h, mount, fmt, fmtPm, fmtDate, fmtTime, toast, basename, tag, TAG_COLORS, typeName } from './util.js';
+import { h, mount, fmt, fmtPm, fmtDate, fmtTime, toast, basename, tag, TAG_COLORS, typeName, fitToCard } from './util.js';
 import { displayValue } from './unitdisplay.js';
 import { resultLines, openRange } from './plotstyle.js';
 import { runFit, kindOf } from './analyze.js';
@@ -190,7 +190,7 @@ export function renderDay(root) {
     h('label', { class: 'ck' }, h('input', { type: 'checkbox', checked: D.onlyFitted, onchange: (e) => { D.onlyFitted = e.target.checked; emit(); } }), 'Show fitted files only'),
     h('div', { class: 'note' }, unnamed ? `Times are the acquisition start, recorded in the file or from its name. ${unnamed} file${unnamed === 1 ? ' has' : 's have'} neither, so ${unnamed === 1 ? 'its' : 'their'} save time is used (marked ≈).` : 'Times are the acquisition start, recorded in the file or from its name.'));
 
-  stripEl = stripEl || h('div', { class: 'plot' });
+  stripEl = stripEl || fitToCard(h('div', { class: 'plot' }));
   const main = h('main', { class: 'main' },
     h('div', { class: 'row wrap' }, h('h1', { style: 'margin:0;font-size:17px;font-weight:600;margin-right:auto' }, 'Timeline by experiment type'),
       h('span', { class: 'note' }, 'green = fitted · grey bar = until the last save · click a row to open it')),
@@ -218,7 +218,7 @@ export function renderDay(root) {
       h('button', { class: 'btn sm', disabled: !rows.length, onclick: () => saveCsv(rows).catch(() => {}) }, 'Save CSV')),
     rows.length ? h('div', { class: 'day-sum' }, rows.map((s) => h('div', { class: 'day-sum-row', title: `${s.path}\n${s.status}`, onclick: () => openFile(s.path).catch(() => {}) },
       h('div', { class: 'row', style: 'gap:6px' }, h('span', { class: 'mono dim', title: timeTitle(s) }, when(s)), h('span', { class: 'fname ellip', style: 'flex:1;min-width:0' }, s.name.replace(/\.mat$/i, '')), statusChip(s)),
-      h('div', { class: 'sub ellip' }, `${s.tag || s.type}${s.qty ? ` · ${qtyText(s)}` : levelText(s) ? ` · ${levelText(s)}` : ''}${s.r2 === null ? '' : ` · R² ${fmt(s.r2, 3)}`}`))))
+      h('div', { class: 'sub ellip' }, `${s.type}${s.qty ? ` · ${qtyText(s)}` : levelText(s) ? ` · ${levelText(s)}` : ''}${s.r2 === null ? '' : ` · R² ${fmt(s.r2, 3)}`}`))))
       : h('div', { class: 'note' }, 'Nothing to summarize yet.')));
 
   mount(root, left, main, right);
@@ -239,7 +239,6 @@ function drawStrip(sums) {
     xaxis: { automargin: true, title: { text: 'Acquisition start' }, showline: true, mirror: true, ticks: 'outside', gridcolor: '#ECEEF2' },
     yaxis: { categoryorder: 'array', categoryarray: types.slice().reverse(), showline: true, mirror: true, gridcolor: '#ECEEF2', automargin: true } };
   Plotly.react(stripEl, [bars, trace], layout, { responsive: true, displayModeBar: false });
-  setTimeout(() => stripEl.isConnected && Plotly.Plots.resize(stripEl), 60);
   if (!stripEl._bound) {
     stripEl._bound = true;
     stripEl.on('plotly_click', (ev) => { const p = ev.points?.[0]?.customdata; if (p) openFile(p).catch(() => {}); });

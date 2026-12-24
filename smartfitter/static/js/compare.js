@@ -4,7 +4,7 @@ import { call } from './api.js';
 import { S, emit, openFile, detLabel, compareFile, addCompareItem, refreshCompareItems, resultFreshness, recordResult, envelopeFor, reloadCompareItem, active, commit, removeOverlay, addOverlay, currentResult, acquisitionTime } from './state.js';
 import { comparisonFiles, seriesDetector, filePresentation, fitAllSeries } from './seriescontrol.js';
 import { openOverlayPicker } from './overlaypicker.js';
-import { h, mount, seg, select, input, field, fmt, toast, modal, basename, tag, num, trendStats, fmtTime, fmtDate, clone, shortNames, typeName } from './util.js';
+import { h, mount, seg, select, input, field, fmt, toast, modal, basename, tag, num, trendStats, fmtTime, fmtDate, clone, shortNames, typeName, fitToCard } from './util.js';
 import { PALETTES, baseStyle, friendlyAxis, MODE_LABEL } from './plotstyle.js';
 import { copyText, renderImage, copyImage } from './export.js';
 import { varyingSettings, settingValue, settingName, settingTitle } from './trendsettings.js';
@@ -258,10 +258,6 @@ export function renderCompare(root) {
     const model = GF_FOR_TYPE[setType] || 'RabiCosine';
     c.gf = { model, shared: [GF_DEFAULT_SHARED[model]] };
   }
-  // Plots are drawn as soon as they are mounted, before layout; Plotly's `responsive` only follows window resizes, so a
-  // ResizeObserver refits them to their cards (they were stuck at a default ~350 px width).
-  // The redraw places the legend for the new size; resize alone leaves it where the old size put it, on the data.
-  const fitToCard = (el) => { new ResizeObserver(() => { if (el.data && el.clientWidth > 40 && el.clientHeight > 40) Plotly.Plots.resize(el).then(() => Plotly.redraw(el)); }).observe(el); return el; };
   overlayEl = overlayEl || fitToCard(h('div', { class: 'plot' }));
   trendEl = trendEl || fitToCard(h('div', { class: 'plot' }));
   const fitted = set.filter((p) => Object.keys(trendValues(p)).length);
