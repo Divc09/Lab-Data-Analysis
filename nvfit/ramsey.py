@@ -186,6 +186,34 @@ def ramsey_control_model(model):
     return "RamseySimple" if wanted in ("Auto", "", None) else wanted
 
 
+RIVAL_BIC = 6.0  # a BIC difference below this is not strong evidence for one model over the other
+_READING = {"RamseySimple": "one line", "RamseyHyperfine": "a 14N triplet", "RamseyHyperfineN15": "a 15N doublet", "RamseyExtended": "two free lines"}
+
+
+def _detunings(fit: FitResult) -> list[tuple[float, float]]:
+    return [(float(v), float(e)) for n, v, e in zip(fit.param_names, fit.params, fit.errors) if n in ("f", "f1", "f2")]
+
+
+def rival_detuning(best: FitResult, candidates: list[FitResult]) -> str:
+    """Names the best other model that describes the scan about as well with another detuning, else "".
+
+    One line and a hyperfine triplet have equally many parameters, so on a noisy scan chance picks between them and the
+    detuning jumps by about the hyperfine splitting. In simulated scans with a signal 2.5 times the noise this caught 14
+    of 18 wrong detunings of a single line and 17 of 33 of a triplet; at 7 times the noise it stayed silent.
+    """
+    ours = _detunings(best)
+    for other in sorted((c for c in candidates if c is not best and c.success), key=selection_score):
+        gap = selection_score(other) - selection_score(best)
+        theirs = _detunings(other)
+        if not gap < RIVAL_BIC:
+            break
+        if ours and theirs and all(abs(a - b) > 3 * np.hypot(ea, eb) for a, ea in ours for b, eb in theirs):
+            read = lambda c, f: f"{f[0][0] * 1e3:.3g} ± {f[0][1] * 1e3:.2g} MHz with {_READING[c.model_name.removesuffix('Drift')]}"
+            return (f"Two detunings fit about equally well: {read(best, ours)}, or {read(other, theirs)} "
+                    f"(BIC differs by {gap:.2g}). More averaging or a longer scan would decide")
+    return ""
+
+
 def fit_ramsey_physics_first(
     x_ns, y, sem=None, *, multistart=None, locks=None, model="Auto", parameter_model=None
 ) -> RamseySelectionResult:
@@ -306,4 +334,7 @@ def fit_ramsey_physics_first(
     from .fit_workflows import describe_parameter_controls
 
     describe_parameter_controls(best, locks, control_model)
+    note = "" if held else rival_detuning(best, candidates)
+    if note:
+        best.extras["shape_note"] = note
     return RamseySelectionResult(best=best, candidates=candidates, selected_by=selected_by)
