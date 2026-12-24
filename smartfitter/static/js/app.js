@@ -3,7 +3,7 @@ import { call, onBusy, busyState } from './api.js';
 import { S, emit, subscribe, active, openFile, reloadFile, followFinalFile, undo, redo, canUndo, canRedo, sessionDoc, applySession, detLabel, addOverlay, removeOverlay, addCompareItem, compareFile, isDirty, markClean, commit, commitFigure, byAcquisition, acquisitionTime, useCustomCompare } from './state.js';
 import { filePresentation, makePrimary } from './seriescontrol.js';
 import { h, mount, icon, toast, modal, contextMenu, fmt, fmtTime, fmtDate, basename, dirname, tag, typeName, debounce, statusLine, reportError, isCheckpoint, runFamily } from './util.js';
-import { renderAnalyze, renderInspector, runFit, runFitScoped, saveResults, copyFigure, resetView, ALT_TABS, kindOf, currentFigure } from './analyze.js';
+import { renderAnalyze, renderInspector, runFit, runFitScoped, saveResults, copyFigure, resetView, ALT_TABS, tabLabel, kindOf, currentFigure } from './analyze.js';
 import { renderCompare, hasCompareTrend, hasCompareOverlay, saveCompareTrend, copyCompareOverlay } from './compare.js';
 import { renderFigure, exportFigure } from './figure.js';
 import { renderBatch, saveBatchSummary, copyBatchSummary } from './batch.js';
@@ -13,6 +13,7 @@ import { renderAutoFind, canExportAutoFind, exportAutoFind } from './autofind.js
 import { workspaceActions } from './workspaceactions.js';
 import { matches, settingsText, SEARCH_HELP } from './libsearch.js';
 import { sameParticle } from './places.js';
+import { toolsFor, rank, reveal } from './tools.js';
 import { tagName } from './mapmarks.js';
 
 const app = document.getElementById('app');
@@ -831,8 +832,21 @@ function commands() {
   ].map(([label, kbd, run]) => ({ label, kbd, run, kind: 'cmd' }));
 }
 
+// Go to a tool of the inspector. Some sections are filled in a moment after the tab is drawn.
+function showTool(f, t) {
+  f.tab = t.tab; emit();
+  let left = 12;
+  const look = () => {
+    const body = els.insp.querySelector('.insp-body');
+    if (active() !== f || (body && reveal(body, t.at))) return;
+    if (left--) setTimeout(look, 120);
+    else toast(t.tab === 'fit' && !f.fit?.[f.detector] ? `${t.label} needs a fit; run it first (Ctrl+F).` : `${t.label} is not available for this file.`);
+  };
+  requestAnimationFrame(look);
+}
+
 function openPalette() {
-  const inputEl = h('input', { class: 'field', placeholder: 'Type a file name or a command…', 'aria-label': 'Search' });
+  const inputEl = h('input', { class: 'field', placeholder: 'Type a file name, a command or a tool…', 'aria-label': 'Search' });
   const items = h('div', { class: 'items' });
   let act = 0, current = [];
   const files = () => {
@@ -841,9 +855,13 @@ function openPalette() {
     return [...all].map((p) => ({ label: basename(p), sub: dirname(p), path: p, kind: 'file', info: lib.peeks[p] || S.files[p]?.info || {} }));
   };
   const draw = () => {
-    const q = inputEl.value.toLowerCase().split(/\s+/).filter(Boolean);
-    const match = (s) => q.every((w) => s.toLowerCase().includes(w));
-    current = [...files().filter((f) => match(`${f.label} ${f.sub} ${f.info.type || ''} ${f.info.tag || ''}`)).slice(0, 30), ...commands().filter((c) => match(c.label))].slice(0, 60);
+    const q = inputEl.value.trim(), all = files(), f = S.view === 'analyze' && active();
+    const others = [...commands(), ...(f ? toolsFor(kindOf(f), f.info.type) : []).map((t) => ({ ...t, kind: 'tool', sub: `${tabLabel(kindOf(f), t.tab)} tab`, run: () => showTool(f, t) }))];
+    if (!q) current = [...all.filter((x) => S.files[x.path]).slice(0, 5), ...others, ...all.filter((x) => !S.files[x.path])].slice(0, 90);
+    else {
+      const best = (list, words) => list.map((it) => [rank(q, it.label, words(it)), it]).filter(([r]) => r >= 0).sort((a, b) => b[0] - a[0]);
+      current = [...best(all, (x) => `${x.sub} ${x.info.type || ''} ${x.info.tag || ''}`).slice(0, 30), ...best(others, (x) => x.words || '')].sort((a, b) => b[0] - a[0]).map(([, it]) => it);
+    }
     act = Math.min(act, Math.max(0, current.length - 1));
     mount(items, current.map((it, i) => h('div', { class: `item ${i === act ? 'act' : ''}`, onmouseenter: () => { act = i; draw(); }, onclick: () => choose(it) },
       it.kind === 'file' ? tag(it.info.tag) : icon('chevR', 14), h('div', { style: 'flex:1;min-width:0' }, h('div', { class: 'ellip' }, it.label), it.sub ? h('div', { class: 'dim ellip', style: 'font-size:11px' }, it.sub) : null),

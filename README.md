@@ -167,6 +167,8 @@ Spatial scans are plot-only for the 1D fit engine. Their map controls provide co
 
 For everyday GUI navigation, **Ctrl+K** focuses the file search. Search words can match filenames, folders, experiment types, dimensions, detectors, notes or dates, and conditions on recorded settings, such as `t1 488>50`, `xy8 pulses=32`, `rf=2.87` or `z=10480..10490` (hover the box for the full list); **Enter** opens the first match and **Escape** clears the search. **Ctrl+Shift+O** adds files, including from an empty workspace. **Ctrl+Home** or the plot toolbar's Home button restores the full plot view. Fit-range bounds are available in the Model inspector.
 
+**Ctrl+Shift+P** finds files, commands and analysis tools by name or purpose. Typing `bootstrap`, `when done` or `combine` opens the inspector at that tool.
+
 ## Time traces
 
 Open a time-trace MAT file normally and leave the profile on **Auto**. SmartFitter detects **Time trace** independently of the fixed source sequence (ODMR, Rabi, DD, or fluorescence). The horizontal axis and ROI use **seconds**, with zero at the first measurement midpoint. Measured timestamps take precedence over cadence, bounds, and exported analysis axes; missing timestamps produce a load error instead of an invented regular axis. Spatial scans that retain old time-trace metadata are still recognized from their current scan declaration.

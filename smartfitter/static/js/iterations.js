@@ -76,7 +76,7 @@ export function iterationCard(f) {
   return h('details', { class: 'card pad iteration-card', open: f.iterationView?.selectionOpen !== false, ontoggle: (e) => { (f.iterationView ||= {}).selectionOpen = e.target.open; } },
     h('summary', {}, `Iterations used for mean + fit · ${it.selected.length}/${it.count}`),
     selectionControls(it.count, f.proc.iterations ?? null, (s) => setIterationSelection(f, s), 'Iteration', () => f.proc.iterations),
-    h('div', { class: 'note' }, 'List numbers identify the available complete traces. Incomplete/failed acquisitions are excluded by the loader. None means no data, not all.'),
+    h('div', { class: 'note' }, 'Only complete iterations are listed; unfinished or failed ones are left out. With none selected there is no mean and no fit.'),
     h('div', { class: 'row wrap' }, check('Show iteration traces', f.layers.iter, (v) => { commit('iteration traces'); f.layers.iter = v; emit(); }),
       check('Mean ± SD', f.layers.meanSd, (v) => { commit('iteration spread'); f.layers.meanSd = v; emit(); }),
       h('label', { class: 'row', style: 'gap:4px', title: 'Colour iteration traces and individual fits by iteration number (early → late)' }, 'Colour',

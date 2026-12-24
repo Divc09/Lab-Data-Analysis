@@ -881,6 +881,7 @@ const TABS = {
   tt: [['stats', 'Stats'], ['fit', 'Fit'], ['proc', 'Process'], ['plot', 'Plot'], ['export', 'Export'], ['info', 'Info']],
   '2d': [['map', 'Map'], ['spots', 'Spots'], ['compare', 'Compare'], ['export', 'Export'], ['info', 'Info']],
 };
+export const tabLabel = (kind, tab) => TABS[kind].find(([t]) => t === tab)?.[1] || '';
 // Alt+1..7 keep the original app's numbering: Model, Params, Process, Plot, Results, Map, Export.
 export const ALT_TABS = { 1: 'fit', 2: 'fit', 3: 'proc', 4: 'plot', 5: 'fit', 6: 'map', 7: 'export', 8: 'info' };
 
@@ -946,12 +947,14 @@ function resultHeader(f) {
   const key = resultLines(fit, f.info).filter((l) => !l.defaultOff && l.key !== 'r2').slice(0, 2)
     .map((l) => {
       const show = filePresentation(f, f), uneven = lopsided(l.ranges?.[0], l.value);
-      return openRange(l, show.units) || `${l.label} ${displayValue(l.value, uneven ? null : l.err, l.unit === '-' ? '' : l.unit, show).withUnit}${uneven ? ` (68 %: ${rangeText(l.ranges[0], l.unit, show.units, l.value)})` : ''}`;
+      const d = displayValue(l.value, l.err, l.unit === '-' ? '' : l.unit, show);
+      // Uneven: the value rounded as in the result card, then its 68 % range instead of the ±.
+      return openRange(l, show.units) || (uneven ? `${l.label} ${/^[^(]* ± /.test(d.text) ? d.text.split(' ± ')[0] : d.text} (${rangeText(l.ranges[0], l.unit, show.units, l.value)})` : `${l.label} ${d.withUnit}`);
     });
   return h('div', { class: 'result-head', role: 'status', 'aria-label': 'Shown result' },
     h('div', { class: 'row', style: 'gap:6px' }, h('b', { class: 'ellip', style: 'flex:1', title: f.path }, f.info.name), h('span', { class: `pill ${status}`, title: f.fitStale ? 'Processing or fit settings changed since this fit; refit to update it' : fit.reason || '' }, status)),
     h('div', { class: 'dim ellip', title: identity }, `${identity} · ${fit.model}`),
-    key.length ? h('div', { class: 'mono ellip', title: key.join(' · ') }, `${key.join(' · ')} · R² ${fmt(fit.r2, 4)}`) : h('div', { class: 'mono' }, `R² ${fmt(fit.r2, 4)}`));
+    key.length ? h('div', { class: 'mono ellip', title: `${key.join(' · ')}${key.some((t) => t.includes(' to ')) ? '\nIn brackets: the 68 % range' : ''}` }, `${key.join(' · ')} · R² ${fmt(fit.r2, 4)}`) : h('div', { class: 'mono' }, `R² ${fmt(fit.r2, 4)}`));
 }
 
 // chip: one on/off button for the toolbar; the Plot tab spells out both choices.
@@ -1525,7 +1528,7 @@ function exportTab(f) {
       k === '1d' && f.fit[f.detector] ? reportPicker(f) : null,
       k === 'tt' ? [c('time_trace', '__time_trace.csv (both detectors, indices, timing)'), c('csv', 'Fit parameters CSV')] : null,
       k === '2d' ? [c('spots_csv', '__spots.csv (full spot table)'), c('map_csv', '__map_comparison.csv (cells, values, RGB)', !overlayCache[f.path])] : null,
-      f.info.detectors.length > 1 ? c('detectors_raw', '__detectors_raw.csv') : null,
+      f.info.detectors.length > 1 ? c('detectors_raw', 'Both detectors, unprocessed counts (CSV)') : null,
       c('session', 'Analysis session (reopen everything later)')),
     field('File name', input(f.expStem || stem(f.path), (v) => { f.expStem = v; })),
     field('Folder', h('div', { class: 'row' }, input(f.expDir || `${dirname(f.path)}\\SmartFitter results`, (v) => { f.expDir = v; }), h('button', { class: 'btn sm', onclick: async () => { const p = await call('dialog', { kind: 'open_folder', directory: dirname(f.path) }); if (p) { f.expDir = p; emit('insp'); } } }, 'Browse'))),
