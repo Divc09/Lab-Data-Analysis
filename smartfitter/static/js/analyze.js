@@ -204,8 +204,12 @@ export function currentFigure(f) {
 
 export function resetView(f) {
   f.xrange = null; f.yrange = null;
-  if (f.map) f.map.bounds = null;
-  if (plotEl?.data) Plotly.relayout(plotEl, { 'xaxis.autorange': true, 'yaxis.autorange': true });
+  if (f.map) f.map.bounds = null; // a map is then drawn with its whole extent again
+  if (kindOf(f) !== '2d') { if (plotEl?.data) Plotly.relayout(plotEl, { 'xaxis.autorange': true, 'yaxis.autorange': true }); }
+  else if (f.map.link === false && plotEl?.data) { // maps zoomed each on its own: put every one back
+    const full = figureMaps(f, displayedOverlay(f)).layout;
+    Plotly.relayout(plotEl, Object.fromEntries(Object.keys(full).filter((k) => /^[xy]axis\d+$/.test(k) && full[k].range).map((k) => [`${k}.range`, [...full[k].range]])));
+  }
   emit();
 }
 
@@ -363,14 +367,14 @@ function toolbar(f) {
         onclick: (e) => { sharedLayerClick(f, e); f.layers.iter = !f.layers.iter; emit(); } }, 'Iterations ', h('span', { class: 'mono dim' }, its.selected.length)) : null,
       layerChip(f, 'legend', 'Legend'),
       fit ? (() => { const hidden = f.layers.results && comparisonFiles(f).length > 1 && baseStyle(f.style).results?.whenComparing !== 'show';
-        return layerChip(f, 'results', hidden ? 'Results · off' : 'Results', null,
+        return layerChip(f, 'results', hidden ? h('span', {}, 'Results ', h('span', { class: 'dim', style: 'font-size:10.5px' }, 'off')) : 'Results', null,
           { title: hidden ? 'The main file’s results box is hidden while other files are compared. To keep it: Edit plot → Text & results → While comparing files.' : 'Fitted values in a box on the plot. Drag it to move it.' }); })() : null,
       moreLayers(f, fit));
   }
   const tools = h('div', { class: 'grow' },
     (() => { const n = comparisonFiles(f).length - 1;
-      return h('frag', {}, h('button', { class: `btn ${n ? 'primary' : ''}`, title: 'Overlay other files on this plot (independent data/fit/style per file). Also: “+ Compare” on any Library row, or drag files onto the plot.', onclick: () => openOverlayPicker(f) }, n ? `Comparing ${n + 1} files…` : 'Compare…'),
-        n ? h('button', { class: 'btn', title: 'Remove every compared file and keep only the main file (one Ctrl+Z brings them all back). Files stay open.', 'aria-label': 'Clear comparison', onclick: () => { commit('clear comparison'); S.overlays = []; emit(); toast(`Removed ${n} compared file${n > 1 ? 's' : ''}. Ctrl+Z to bring them back.`); } }, '✕ Main only') : null); })(),
+      return h(n ? 'div' : 'frag', n ? { class: 'joined' } : {}, h('button', { class: `btn ${n ? 'primary' : ''}`, title: 'Overlay other files on this plot (independent data/fit/style per file). Also: “+ Compare” on any Library row, or drag files onto the plot.', onclick: () => openOverlayPicker(f) }, n ? `Comparing ${n + 1}…` : 'Compare…'),
+        n ? h('button', { class: 'btn primary', title: 'Main file only: remove every compared file (one Ctrl+Z brings them all back). Files stay open.', 'aria-label': 'Clear comparison', onclick: () => { commit('clear comparison'); S.overlays = []; emit(); toast(`Removed ${n} compared file${n > 1 ? 's' : ''}. Ctrl+Z to bring them back.`); } }, '✕') : null); })(),
     !tt ? h('button', { class: 'btn', title: 'Choose iterations, fit each iteration, or pool runs', onclick: (e) => {
       const r = e.currentTarget.getBoundingClientRect();
       contextMenu(r.left, r.bottom + 4, [
@@ -380,9 +384,9 @@ function toolbar(f) {
     } }, `Iterations${d?.iterations ? ` ${d.iterations.selected.length}/${d.iterations.count}` : ''} ▾`) : null,
     !tt && (isNormalizedT1(fit) || isDirectT1(fit)) ? t1DisplayControl(f, true) : null,
     !tt ? h('label', { class: 'row', style: 'gap:4px', title: 'X-axis display unit (display only; fits stay in native units)' }, h('span', { class: 'dim' }, 'X'),
-      select(unitOptions(f.info.x_unit), f.display.xunit || 'auto', (xunit) => { commit('x display units'); f.display.xunit = xunit; emit(); }, { style: 'width:78px', 'aria-label': 'X unit' })) : null,
+      select(unitOptions(f.info.x_unit), f.display.xunit || 'auto', (xunit) => { commit('x display units'); f.display.xunit = xunit; emit(); }, { style: 'width:72px', 'aria-label': 'X unit' })) : null,
     tt ? seg([['both', 'Line + points'], ['pts', 'Points'], ['line', 'Line']], f.styleMode, (v) => { f.styleMode = v; emit(); })
-      : select([['both', 'Line + points'], ['pts', 'Points'], ['line', 'Line']], f.styleMode, (v) => { f.styleMode = v; emit(); }, { style: 'width:108px', title: 'Data drawing style', 'aria-label': 'Data drawing style' }),
+      : select([['both', 'Line + points'], ['pts', 'Points'], ['line', 'Line']], f.styleMode, (v) => { f.styleMode = v; emit(); }, { style: 'width:112px', title: 'Data drawing style', 'aria-label': 'Data drawing style' }),
     kindOf(f) === '1d' ? logXChip(f) : null);
   const pointer = h('div', { class: 'end' },
     h('button', { class: 'ibtn', title: 'Reset view (Ctrl+Home)', onclick: () => resetView(f) }, icon('home')),
@@ -608,6 +612,7 @@ function bindPlot(el) {
     if (applyPlotlyEdit(f, ev)) return;
     if (kindOf(f) === '2d') {
       // Zoom/pan/reset on any panel -> one shared view (linked panels follow on re-render; one-axis zooms made uniform).
+      if (f.map.link === false && !Object.keys(ev).some((k) => /^[xy]axis\./.test(k))) return; // a panel zoomed on its own: the stored view is the first one's
       const view = mapRelayoutView(el, ev);
       if (view) { f.map.bounds = view.reset ? null : { x: view.x, y: view.y }; emit(); }
       return;
@@ -1019,7 +1024,7 @@ function overlaysCard(f) {
     return { o, det, r, t1 };
   });
   return h('div', { class: 'card pad', style: 'display:flex;flex-direction:column;gap:8px' },
-    h('div', { class: 'row wrap' }, h('span', { class: 'lbl' }, `Overlays (${paths.length})`), h('span', { class: 'sp' }),
+    h('div', { class: 'row wrap' }, h('span', { class: 'lbl sec' }, `Overlays (${paths.length})`), h('span', { class: 'sp' }),
       h('button', { class: 'btn sm', onclick: () => openOverlayPicker(f) }, 'Compare with…'), h('button', { class: 'btn sm', onclick: () => browseOverlays(f) }, 'Browse…')),
     h('div', { class: 'note', title: 'Same observable and detector where available; otherwise the file’s active detector. Each normalized file uses its own lo/span. Data-derived normalization is marked in the legend.' }, kindOf(f) === 'tt' ? 'Time traces, each with its own processing.' : 'Same observable/detector; each file keeps its own normalization (hover for details).'),
     paths.map((p) => h('div', { class: 'row', title: p }, h('span', { class: 'ellip', style: 'flex:1' }, basename(p)),
@@ -1037,7 +1042,7 @@ function overlaysCard(f) {
           }
         } finally { f.compareFitting = false; emit(); }
       } }, f.compareFitting ? 'Fitting…' : 'Fit compared files')) : null,
-    rows.some((r) => r.t1) ? h('table', { class: 'tbl', 'aria-label': 'T1 comparison results' },
+    paths.length && rows.some((r) => r.t1) ? h('table', { class: 'tbl', 'aria-label': 'T1 comparison results' },
       h('tr', {}, h('th', {}, 'File / detector'), h('th', {}, 'T1 ± error'), h('th', {}, 'Unit')),
       rows.map(({ o, det, r, t1 }) => h('tr', { title: `${o.path}\n${r?.selection || 'Not fit'}${o.fitStale ? '\nFit is from earlier settings' : ''}` },
         h('td', { class: 'txt', style: 'max-width:145px;overflow-wrap:anywhere' }, `${o.info.name} · ${detLabel(o, det)}`),
@@ -1415,7 +1420,7 @@ function paramCard(f, fit) {
     card.append(h('table', { class: 'tbl' }, fit.params.map((p) => {
       const d = displayValue(p.value, p.error, parameterUnit(p, f.info), filePresentation(f, f));
       return h('tr', { title: `${p.desc}\nNative: ${p.value} ${parameterUnit(p, f.info)}; seeds/bounds use native units.` },
-        h('td', { class: 'txt', style: 'color:var(--text2)' }, `${p.name}${d.unit && d.unit !== '-' ? ` (${d.unit})` : ''}`),
+        h('td', { class: 'txt', style: 'color:var(--text2)' }, `${p.name}${d.unit && d.unit !== '-' ? ` (${prettyUnit(d.unit)})` : ''}`),
         h('td', {}, d.text), h('td', { style: 'color:var(--text3)' }, p.locked ? 'locked' : p.error == null ? 'n/a' : ''),
         h('td', { style: 'width:14px;color:var(--warn)', title: p.bound_hit ? 'At a bound' : '' }, p.bound_hit ? '⚑' : ''));
     })));
@@ -1528,7 +1533,7 @@ function procTab(f) {
       h('span', { style: 'min-width:80px' }, KINDS.find(([k]) => k === st.kind)?.[1]), param, h('span', { class: 'sp' }),
       h('button', { class: 'ibtn', title: 'Remove step', onclick: () => { const steps = clone(f.proc.steps); steps.splice(i, 1); setProc(f, { steps }, 'remove transform'); } }, icon('close', 14)));
   });
-  out.append(h('div', { class: 'f' }, h('div', { class: 'row' }, h('span', { class: 'lbl' }, 'Transform steps · in order'), h('span', { class: 'sp' }),
+  out.append(h('div', { class: 'f' }, h('div', { class: 'row' }, h('span', { class: 'lbl sec' }, 'Transform steps · in order'), h('span', { class: 'sp' }),
     select([['', 'Add step…'], ...KINDS], '', (v) => { if (v) setProc(f, { steps: [...clone(f.proc.steps), { kind: v, params: {}, enabled: true }] }, 'add transform'); }, { style: 'width:120px;height:26px' })),
   stepRows.length ? stepRows : h('div', { class: 'note' }, 'Steps change only the analysed copy. Fits use the untransformed data unless "Fit the transformed data" is ticked in Fit › Options.')));
   if (kindOf(f) === '1d') out.append(sci.deerCard(f));
@@ -1570,21 +1575,21 @@ function exportTab(f) {
   const e = f.exp;
   const c = (key, label, dis) => check(label, e[key], (v) => { e[key] = v; }, { disabled: dis });
   return h('div', { style: 'display:flex;flex-direction:column;gap:12px' },
-    h('div', { class: 'f' }, h('span', { class: 'lbl' }, 'Figure (as shown)'), h('div', { class: 'row wrap' }, c('png', 'PNG'), c('svg', 'SVG (vector)'), c('pdf', 'PDF'))),
+    h('div', { class: 'f' }, h('span', { class: 'lbl sec' }, 'Figure (as shown)'), h('div', { class: 'row wrap' }, c('png', 'PNG'), c('svg', 'SVG (vector)'), c('pdf', 'PDF'))),
     h('div', { class: 'note' }, `${st.width_in} × ${st.height_in} in at ${st.dpi} dpi. Change size in Plot. PDF embeds the ${st.dpi}-dpi image; use SVG for editable vector output.`),
-    h('div', { class: 'f' }, h('span', { class: 'lbl' }, 'Data files'),
+    h('div', { class: 'f' }, h('span', { class: 'lbl sec' }, 'Data files'),
       c('json', 'Results JSON (settings, fit, provenance)'),
-      k === '1d' ? [c('csv', 'Fit parameters CSV'), c('origin', 'Origin bundle CSV (x, y, smooth, fit, residual)'), c('report', 'Report PNG (figure + all metrics)'), c('report_pdf', 'Report PDF (figure + all metrics)')] : null,
-      k === '1d' && f.fit[f.detector] ? reportPicker(f) : null,
+      k === '1d' ? [c('csv', 'Fit parameters CSV'), c('origin', 'Origin bundle CSV (x, y, smooth, fit, residual)'), ...[['report', 'Report PNG (figure + all metrics)'], ['report_pdf', 'Report PDF (figure + all metrics)']].map(([key, label]) => check(label, e[key], (v) => { e[key] = v; emit('insp'); }))] : null,
+      k === '1d' && f.fit[f.detector] && (e.report || e.report_pdf) ? reportPicker(f) : null,
       k === 'tt' ? [c('time_trace', '__time_trace.csv (both detectors, indices, timing)'), c('csv', 'Fit parameters CSV')] : null,
       k === '2d' ? [c('spots_csv', '__spots.csv (full spot table)'), c('map_csv', '__map_comparison.csv (cells, values, RGB)', !overlayCache[f.path])] : null,
       f.info.detectors.length > 1 ? c('detectors_raw', 'Both detectors, unprocessed counts (CSV)') : null,
       c('session', 'Analysis session (reopen everything later)')),
-    field('File name', input(f.expStem || stem(f.path), (v) => { f.expStem = v; })),
-    field('Folder', h('div', { class: 'row' }, input(f.expDir || `${dirname(f.path)}\\SmartFitter results`, (v) => { f.expDir = v; }), h('button', { class: 'btn sm', onclick: async () => { const p = await call('dialog', { kind: 'open_folder', directory: dirname(f.path) }); if (p) { f.expDir = p; emit('insp'); } } }, 'Browse'))),
+    field('File name', input(f.expStem || stem(f.path), (v) => { f.expStem = v; }, { tail: true })),
+    field('Folder', h('div', { class: 'row' }, input(f.expDir || `${dirname(f.path)}\\SmartFitter results`, (v) => { f.expDir = v; }, { tail: true }), h('button', { class: 'btn sm', onclick: async () => { const p = await call('dialog', { kind: 'open_folder', directory: dirname(f.path) }); if (p) { f.expDir = p; emit('insp'); } } }, 'Browse'))),
     h('button', { class: 'btn primary block', onclick: () => saveResults(f) }, 'Save results', h('span', { class: 'kbd' }, 'Ctrl S')),
-    k === '2d' ? null : h('button', { class: 'btn block', title: 'Tab-separated: x, y, sem, smoothed, fit, residual', onclick: () => copyData(f) }, 'Copy data'),
-    h('button', { class: 'btn block', onclick: () => import('./figure.js').then((m) => m.addCurrentPlot()) }, 'Add to Figure composer'));
+    h('div', { class: 'row even' }, k === '2d' ? null : h('button', { class: 'btn', title: 'Tab-separated: x, y, sem, smoothed, fit, residual', onclick: () => copyData(f) }, 'Copy data'),
+      h('button', { class: 'btn', title: 'Add this plot to the Figure page', onclick: () => import('./figure.js').then((m) => m.addCurrentPlot()) }, 'Add to Figure')));
 }
 
 export async function saveResults(f) {
@@ -1672,18 +1677,18 @@ function infoTab(f) {
   const sm = (key, label, props = {}) => field(label, input(f.sample[key] ?? '', (v) => { commit('sample'); f.sample[key] = v; emit('insp'); }, props));
   const notes = h('textarea', { class: 'field', rows: 3 }, f.sample.notes || '');
   notes.addEventListener('change', () => { f.sample.notes = notes.value; });
-  notes.addEventListener('keydown', (e) => e.stopPropagation());
+  notes.addEventListener('keydown', (e) => { if (!e.ctrlKey && !e.metaKey) e.stopPropagation(); });
   return h('div', { style: 'display:flex;flex-direction:column;gap:12px' },
-    h('div', { class: 'f' }, h('span', { class: 'lbl' }, 'File'), h('div', { class: 'mono file-path' }, i.path),
+    h('div', { class: 'f' }, h('span', { class: 'lbl sec' }, 'File'), h('div', { class: 'file-path ellip path-tail', title: i.path }, h('bdi', {}, dirname(i.path))),
       h('div', { class: 'row' }, h('button', { class: 'btn sm', onclick: () => call('reveal', { path: f.path }) }, 'Show in folder'), h('button', { class: 'btn sm', onclick: () => copyText(f.path, 'Path copied') }, 'Copy path'))),
     h('div', { class: 'kv' }, rows.flatMap(([k, v]) => [h('span', { class: 'k' }, k), h('span', { class: 'v', style: 'font-size:11.5px' }, v)])),
     runCard(f),
     doseCard(f),
-    h('div', { class: 'f' }, h('span', { class: 'lbl' }, 'Sample (saved with the session and in results JSON)'),
+    h('div', { class: 'f' }, h('span', { class: 'lbl sec', title: 'Saved with the session and in the results JSON' }, 'Sample'),
       h('div', { class: 'g2' }, sm('id', 'Sample ID'), sm('condition', 'Condition')),
       h('div', { class: 'g2' }, sm('power', 'Power'), sm('date', 'Date', { placeholder: 'YYYY-MM-DD' })),
       field('Notes', notes)),
-    i.detectors.length > 1 ? h('div', { class: 'f' }, h('span', { class: 'lbl' }, 'Detector labels (this session, saved in exports)'),
+    i.detectors.length > 1 ? h('div', { class: 'f' }, h('span', { class: 'lbl sec', title: 'For this session; saved in exports' }, 'Detector labels'),
       i.detectors.map((d) => input(detLabel(f, d), (v) => { f.labels[d] = v; emit(); }))) : null,
     Object.keys(i.detector_errors || {}).length ? h('div', { class: 'note', style: 'color:var(--bad)' }, Object.entries(i.detector_errors).map(([k, v]) => `${k}: ${v}`).join('\n')) : null,
     colourCard(f),
@@ -1711,7 +1716,7 @@ function matParamsCard(f) {
   };
   const filter = h('input', { class: 'field', value: st.filter, placeholder: 'Filter (e.g. piTime, RF, duration)', 'aria-label': 'Filter .mat parameters',
     oninput: (e) => { st.filter = e.target.value; applyFilter(e.target.closest('.mat-params')); } });
-  filter.addEventListener('keydown', (e) => e.stopPropagation());
+  filter.addEventListener('keydown', (e) => { if (!e.ctrlKey && !e.metaKey) e.stopPropagation(); });
   const card = h('details', { open: st.open, ontoggle: (e) => { if (e.target.open !== st.open) { st.open = e.target.open; emit('insp'); } } },
     h('summary', {}, 'Run parameters (saved in the .mat)'),
     !st.open ? null : st.loading ? h('div', { class: 'note' }, 'Reading…')

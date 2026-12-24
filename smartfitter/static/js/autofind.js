@@ -2,7 +2,7 @@ import { finiteExtent } from './numeric.js';
 // AutoFind: saved search evidence in native absolute stage coordinates (µm).
 import { call } from './api.js';
 import { S, emit, openFile } from './state.js';
-import { h, mount, select, seg, check, field, fmt, toast, basename, startPanel, fmtDate, fmtTime } from './util.js';
+import { h, mount, select, seg, check, field, fmt, toast, basename, startPanel, fmtDate, fmtTime, tailInput } from './util.js';
 import { copyText } from './export.js';
 
 const COLORS = { coarse: '#757575', confirm: '#757575', refine: '#eb6834', z: '#2a78d6', fine: '#1baf7a', patch: '#1baf7a', repeat: '#2a78d6', other: '#757575' };
@@ -351,7 +351,7 @@ function xyPanel(kind, id, assign) {
   const options = ST.pursuitData.filter((m) => kind === 'refine' ? m.scan.kind === 'refine' : ['fine', 'repeat', 'confirm', 'patch'].includes(m.scan.kind));
   const m = options.find((m) => m.scan.id === id) || options.at(-1);
   if (!options.length) return h('div', { style: 'flex:0 1 200px' }, note(`No ${kind} scan`));
-  return h('div', { style: 'flex:1;min-width:300px' }, select(options.map((m) => [m.scan.id, m.scan.label]), m?.scan.id || '', (v) => { assign(v); emit(); }),
+  return h('div', { class: 'af-panel' }, select(options.map((m) => [m.scan.id, m.scan.label]), m?.scan.id || '', (v) => { assign(v); emit(); }),
     !m?.values ? note(m?.unavailable || `No ${kind} scan`) : plot(`${kind} pursuit map`, [heatmap(m, ST.source), ...contourTraces(m, ST.run), ...loggedRing(ST.pursuit?.particle?.position)],
       layout(`${m.scan.label}`, { coloraxis: { ...range([m]), colorbar: { title: { text: scaleTitle(m) }, thickness: 10 } }, showlegend: false, xaxis: { ...layout('').xaxis, nticks: 5, title: { text: `${m.axes[0]} (µm)` } }, yaxis: { ...layout('').yaxis, title: { text: `${m.axes[1]} (µm)` } } }), 350),
     note(m?.metric_label || ''), m?.scan ? button('Open scan in Analyze', () => openScan(ST.source, m.scan.id), !m.scan.path || m.scan.evidence_unavailable) : null);
@@ -365,7 +365,7 @@ function zPanel(height = 350) {
     line: { width: 2, dash: m.scan.label.includes('_rev') ? 'dash' : m.scan.label.includes('fine') ? 'dot' : 'solid', color: m.scan.label.includes('_rev') ? PALETTE[1] : PALETTE[0] }, hovertemplate: `${m.scan.label}<br>z %{x:.6g} µm<br>%{y:.6g}<extra></extra>` }));
   const at = ST.pursuit?.particle?.position?.[2];
   const zMark = Number.isFinite(at) ? [{ type: 'line', x0: at, x1: at, yref: 'paper', y0: 0, y1: 1, line: { color: '#d03b3b', width: 1, dash: 'dot' } }] : [];
-  return h('div', { style: 'flex:1;min-width:300px' }, select(zTags().map((t) => [t, `Z search ${t}: all passes`]), ST.ztag, (v) => { ST.ztag = v; emit(); }),
+  return h('div', { class: 'af-panel' }, select(zTags().map((t) => [t, `Z search ${t}: all passes`]), ST.ztag, (v) => { ST.ztag = v; emit(); }),
     zseries.length ? plot('pursuit z passes', zseries, layout(z.length > 1 ? 'z passes (no sign flip)' : z[0].scan.label, { xaxis: { title: { text: 'z (µm); lower z = stage higher' }, exponentformat: 'none', tickformat: '.6~g', hoverformat: '.7g' }, yaxis: { title: { text: `${quantity(z[0]).name} (${quantity(z[0]).unit})` }, gridcolor: '#e1e0d9' }, hovermode: 'x unified', showlegend: z.length > 1, margin: { l: 62, r: 15, b: z.length > 1 ? 105 : 65, t: 55 }, legend: { orientation: 'h', y: -0.38, font: { size: 9 } }, shapes: zMark }), height) : note('This z search has no readable scans.'), zseries.length ? note(z[0]?.metric_label || '') : null);
 }
 // Particles: every logged particle with its exact stage position, a MATLAB move command, and its plots on one screen.
@@ -405,12 +405,12 @@ function particleCard(r) {
       line: { width: 1.5, dash: m.scan.label.includes('_rev') ? 'dash' : 'solid', color: m.scan.label.includes('_rev') ? PALETTE[1] : PALETTE[0] }, hovertemplate: `${m.scan.label}<br>z %{x:.4f} µm<br>%{y:.4g}<extra></extra>` })),
       { type: 'scatter', mode: 'lines', x: [pos[2], pos[2]], y: [0, Math.max(...zs.flatMap((m) => m.values.filter(Number.isFinite)))], line: { color: '#d03b3b', width: 1, dash: 'dot' }, hoverinfo: 'skip' }],
       compact({ xaxis: { title: { text: 'z (µm)', standoff: 2 }, exponentformat: 'none', tickformat: '.6~g' }, yaxis: { gridcolor: '#e1e0d9' }, hovermode: 'x unified' }), 230);
-  const status = p.definitive ? ['definitive', '#0ca30c'] : ['not definitive', '#b07d00'];
-  return h('div', { style: 'border:1px solid var(--line);border-radius:8px;padding:10px;min-width:0' },
+  const status = p.definitive ? ['definitive', 'PASS'] : ['not definitive', 'WARN'];
+  return h('div', { class: 'card', style: 'padding:12px;min-width:0' },
     h('div', { class: 'row', style: 'justify-content:space-between;gap:6px' },
       h('span', { style: 'font-weight:600' }, `Particle ${r.i + 1} `, h('span', { class: 'dim', style: 'font-weight:400' }, r.pursuit?.id || 'unlinked')),
-      h('span', { style: `font-size:11px;padding:1px 8px;border-radius:4px;border:1px solid ${status[1]};color:${status[1]}` }, status[0])),
-    h('div', { style: 'display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:6px;margin:6px 0;background:white;border-radius:4px' },
+      h('span', { class: `pill ${status[1]}` }, status[0])),
+    h('div', { style: 'display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:6px;margin:9px 0;background:white;border-radius:8px;overflow:hidden' },
       h('div', { style: 'min-width:0' }, xyPlot), h('div', { style: 'min-width:0' }, zPlot)),
     h('div', { style: 'font-family:var(--mono, monospace);font-size:12px;user-select:all' }, `(${pos.slice(0, 3).map(um4).join(', ')}) µm`),
     h('div', { class: 'dim', style: 'font-size:11px;margin-top:2px' }, `peak ${peak === null ? '?' : fmt(peak)} · contrast ${fmt(p.ratio)}x · z FWHM ${fmt(p.zFWHM)} µm${r.best ? ` · ${r.best.label}` : ''}`),
@@ -519,7 +519,7 @@ export function renderAutoFind(root) {
       h('div', { class: 'note' }, [startedText(r), runLength(r.duration_s), r.has_log ? '' : 'no log'].filter(Boolean).join(' · ')),
       h('div', { class: 'note' }, `${plural(r.scans, 'scan')} · ${plural(r.tiles, 'tile')}`)));
   const left = h('aside', { class: 'library af-side' },
-    field('Run folder, or a folder of runs', textInput(ST.root, (v) => { ST.root = v; }, 'Run folder or parent')), // no re-render here: it would swallow the click on Find runs
+    field('Run folder, or a folder of runs', tailInput(textInput(ST.root, (v) => { ST.root = v; }, 'Run folder or parent'))), // no re-render here: it would swallow the click on Find runs
     h('div', { class: 'row', style: 'gap:6px' }, button('Browse', browseRoot), button('Find runs', discover), ST.runs.length ? button('Refresh', refresh) : null),
     ST.busy ? h('div', { class: 'row busy' }, h('span', { class: 'spinner' }), ST.busy) : ST.progress ? h('div', { class: 'note' }, ST.progress) : null, ...ST.errors.map(note),
     ST.runs.length ? h('div', { class: 'lbl' }, `Runs (${ST.runs.length})${ST.selected.length ? ` · ${ST.selected.length} ticked for comparison` : ''}`) : null,
@@ -535,7 +535,7 @@ export function renderAutoFind(root) {
     return;
   }
   const main = h('main', { class: 'main', style: 'display:block' },
-    h('div', { class: 'row wrap', style: 'margin-bottom:8px' }, h('h1', { style: 'margin:0;font-size:17px;font-weight:600' }, ST.run.run_id), h('span', { class: 'sp' }),
+    h('div', { class: 'row wrap', style: 'margin-bottom:8px' }, h('h1', {}, ST.run.run_id), h('span', { class: 'sp' }),
       h('span', { class: 'note mono ellip path-tail', style: 'max-width:50%', title: ST.run.folder || ST.run.source }, h('bdi', {}, ST.run.folder || ST.run.source))),
     h('div', { class: 'muted', style: 'margin:-2px 0 10px;font-size:12.5px' }, outcome(ST.run)),
     h('div', { class: 'row wrap' }, seg([['map', 'Map'], ['particles', 'Particles'], ['timeline', 'Timeline'], ['pursuit', 'Candidates'], ['compare', 'Compare runs']], ST.view, (k) => action('Loading view', () => changeView(k))),

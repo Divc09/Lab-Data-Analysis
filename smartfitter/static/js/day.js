@@ -225,9 +225,9 @@ export function renderDay(root) {
 
   stripEl = stripEl || fitToCard(h('div', { class: 'plot' }));
   const main = h('main', { class: 'main' },
-    h('div', { class: 'row wrap' }, h('h1', { style: 'margin:0;font-size:17px;font-weight:600;margin-right:auto' }, places ? 'Timeline by particle' : 'Timeline by experiment type'),
+    h('div', { class: 'row wrap' }, h('h1', { style: 'margin-right:auto' }, places ? 'Timeline by particle' : 'Timeline by experiment type'),
       seg([['type', 'By type'], ['place', 'By particle']], D.by, (v) => { D.by = v; emit(); }),
-      h('span', { class: 'note' }, 'green = fitted · grey bar = until the last save · click a row to open it')),
+      h('span', { class: 'note', style: 'flex:1 0 100%' }, 'Green: fitted. Grey bar: until the last save. Click a row to open it.')),
     files.length ? h('section', { class: 'plotcard', style: `flex:none;height:${Math.max(150, 46 + (groups.length > 12 ? 20 : 34) * groups.length)}px;min-height:150px` }, stripEl) : null,
     groups.length ? groups.map((g) => {
       const rows = g.rows.filter((s) => !D.onlyFitted || s.value !== null);
@@ -236,11 +236,11 @@ export function renderDay(root) {
       return h('section', { class: 'card', style: 'padding:10px 12px;display:flex;flex-direction:column;gap:4px;flex:none' },
         h('div', { class: 'row' }, g.tag ? tag(g.tag) : null, h('span', { style: 'font-weight:600' }, g.type), g.place ? h('span', { class: 'note', title: 'Stage position of its last run. Runs within 1 µm of the one before count as the same particle.' }, `x ${g.place.x.toFixed(2)}, y ${g.place.y.toFixed(2)} µm`) : null, h('span', { class: 'note', style: 'margin-right:auto' }, `${rows.length} file${rows.length === 1 ? '' : 's'} · ${rangeText(g.rows[0].time, g.rows[g.rows.length - 1].time)}`),
           (() => { const runs = comparableRuns(rows); return runs.length > 1 && runs.length <= COMPARE_AT_ONCE ? h('button', { class: 'btn sm', title: 'Open these runs over each other on the Analyze plot; the Compare view then shows them as a trend', onclick: async () => (await import('./app.js')).compareRuns(runs) }, `Compare ${runs.length}`) : null; })()),
-        rows.map((s) => h('div', { class: 'frow', style: `border-left:3px solid ${fg}`, title: s.path, onclick: () => openFile(s.path).catch(() => {}) },
+        rows.map((s) => h('div', { class: 'frow marked', style: `--mark:${fg}`, title: s.path, onclick: () => openFile(s.path).catch(() => {}) },
           h('span', { class: 'mono dim', style: 'flex:none;white-space:nowrap;min-width:64px', title: timeTitle(s) }, when(s)),
           places ? tag(s.tag) : null,
           h('div', { style: 'min-width:0;flex:1' }, fileLabel(s.name),
-            h('div', { class: 'sub' }, [...(s.lines.length ? s.lines.map(lineText) : [s.nothing || (s.light || s.change ? '' : s.status), levelText(s)]), s.light, s.stopped && `stopped early: ${s.stopped}`].filter(Boolean).join(' · '))),
+            h('div', { class: 'sub' }, [...(s.lines.length ? s.lines.map(lineText) : [s.nothing || (s.light || s.change ? '' : s.status), levelText(s)]), s.light?.replace(/ \([^()]*\)$/, ''), s.stopped && `stopped early: ${s.stopped}`].filter(Boolean).join(' · '))),
           s.r2 !== null ? h('span', { class: 'mono dim' }, `R² ${fmt(s.r2, 3)}`) : null,
           s.value !== null ? h('span', { class: `pill ${s.status}` }, s.status) : null)));
     }) : h('div', { class: 'card pad', style: 'display:flex;flex-direction:column;gap:10px;align-items:flex-start' },

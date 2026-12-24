@@ -84,6 +84,6 @@ export function sequenceCard(f) {
     call('pulse_sequence', { path: f.path }, { quiet: true }).then((r) => { st.data = r; }, (e) => { st.error = e.message; }).finally(() => { st.loading = false; emit('insp'); });
   }
   if (!st.data?.pulses?.length) return null;
-  return h('div', { class: 'f' }, h('div', { class: 'row' }, h('span', { class: 'lbl' }, 'Pulse sequence that ran'), h('span', { class: 'sp' }), h('button', { class: 'btn sm', onclick: () => openLarge(f, st.data) }, 'Enlarge')),
+  return h('div', { class: 'f' }, h('div', { class: 'row' }, h('span', { class: 'lbl sec' }, 'Pulse sequence that ran'), h('span', { class: 'sp' }), h('button', { class: 'btn sm', onclick: () => openLarge(f, st.data) }, 'Enlarge')),
     picture(st.data), h('div', { class: 'note' }, `${facts(st.data)}. Not to scale; hover a pulse for its name and duration.`));
 }

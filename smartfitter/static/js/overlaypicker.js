@@ -51,7 +51,7 @@ export async function openOverlayPicker(f) {
           catch (err) { toast(`Cannot compare: ${err.message}`, 'err'); }
           finally { busy = false; draw(); }
         } }),
-      h('div', { style: 'min-width:0;flex:1' }, h('div', { class: 'ellip' }, basename(p)), h('div', { class: 'note ellip' }, [when(p, info), typeName(info.type) || 'Unknown', dirname(p)].filter(Boolean).join(' · '))),
+      h('div', { style: 'min-width:0;flex:1' }, h('div', { class: 'ellip' }, basename(p)), h('div', { class: 'note ellip' }, [when(p, info), typeName(info.type) || 'Unknown', basename(dirname(p))].filter(Boolean).join(' · '))),
       S.files[p] ? h('span', { class: 'note' }, 'Open') : null)) : h('div', { class: 'note', style: 'padding:12px' }, 'No matching files. Show all experiment types or Browse…'));
     list.scrollTop = top;
     count.textContent = `${rows.length} matching · ${S.overlays.filter((p) => p !== f.path).length} compared`;

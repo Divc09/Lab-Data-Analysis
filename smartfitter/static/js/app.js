@@ -109,6 +109,7 @@ const MOUSE_TIPS = [['Compare a file on the plot', 'Drag it from the Library ont
   ['Series colour, line and marker', 'Alt-click its legend entry'], ['Rename a title, axis or legend label', 'Double-click it'], ['Move legend, results box or annotation', 'Drag it'], ['Move a map’s cut line', 'Drag it'],
   ['± SEM / Smoothed / Iterations on the main file only', 'Alt-click the chip'], ['Reorder compared files', 'Drag ⋮⋮ in the Series panel'], ['Reorder figure panels', 'Drag a panel row'],
   ['Select several spots (2D)', 'Ctrl/Shift-click rows'], ['Reset a side panel’s width', 'Double-click its edge']];
+const keyCaps = (b) => h('span', { class: 'caps' }, b.split(' · ').map((k) => h('span', { class: 'kbd' }, k)));
 const tipRows = (rows) => rows.flatMap(([a, b]) => [h('span', { class: 'k' }, a), h('span', { class: 'dim' }, b)]);
 
 function currentWorkspaceActions() {
@@ -148,7 +149,7 @@ function renderTop() {
       h('span', { class: `dirty-dot ${isDirty() ? '' : 'off'}`, ...(isDirty() ? { role: 'img', 'aria-label': 'Unsaved changes' } : { 'aria-hidden': 'true' }) })),
     h('nav', { class: 'nav', 'aria-label': 'Workspaces' }, nav.map(([k, l]) => h('button', { class: S.view === k || (k === 'analyze' && S.view === 'home' && active()) ? 'on' : '', onclick: () => { S.view = k; emit(); } }, icon(k, 15), l))),
     h('div', { class: 'sp' }),
-    h('button', { class: 'search-btn', title: 'Search files and commands (Ctrl+K, Ctrl+Shift+P)', onclick: openPalette }, icon('search', 13), h('span', {}, 'Search'), h('span', { class: 'kbd' }, 'Ctrl K')),
+    h('button', { class: 'search-btn', title: 'Files, commands and tools. Ctrl+Shift+P opens this from anywhere; Ctrl+K too, or goes to the Library’s filter first when that is on the screen.', onclick: () => openPalette() }, icon('search', 13), h('span', {}, 'Search'), h('span', { class: 'kbd' }, S.view === 'analyze' && !S.libCollapsed ? 'Ctrl Shift P' : 'Ctrl K')),
     h('div', { class: 'tgroup' },
       h('button', { class: 'ibtn', title: 'Undo (Ctrl+Z)', 'aria-label': 'Undo', disabled: !canUndo(), onclick: undo }, icon('undo', 15)),
       h('button', { class: 'ibtn', title: 'Redo (Ctrl+Y)', 'aria-label': 'Redo', disabled: !canRedo(), onclick: redo }, icon('redo', 15)),
@@ -492,13 +493,14 @@ Click to open · drag onto the Compare set, Figure panels or the plot`, style: S
   filterEl.addEventListener('input', () => { lib.filter = filterEl.value; saveLibraryPrefs(); refreshFilter(); filterEl.closest('.lib-search')?.classList.toggle('active', !!lib.filter); });
   filterEl.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') { const first = els.libList.querySelector('.frow'); if (first) first.click(); }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); e.stopPropagation(); openPalette(filterEl.value); return; } // a second Ctrl+K searches everything
     if (e.key === 'Escape') { lib.filter = ''; filterEl.value = ''; saveLibraryPrefs(); renderLibList(); filterEl.blur(); }
     if (!e.altKey && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
       const rows = els.libList.querySelectorAll('.frow');
       const row = e.key === 'ArrowDown' ? rows[0] : rows[rows.length - 1];
       row?.focus(); row?.scrollIntoView({ block: 'nearest' }); e.preventDefault();
     }
-    e.stopPropagation();
+    if (!e.ctrlKey && !e.metaKey) e.stopPropagation();
   });
   els.libList = h('div', { class: 'lib-list' });
   els.libList.addEventListener('scroll', () => { if (els.libList.clientHeight > 0) { libScroll = els.libList.scrollTop; if (lib.folder) libScrolls[lib.folder] = libScroll; } });
@@ -836,7 +838,7 @@ function renderHome(main) {
         h('p', { class: 'muted' }, 'Open the folder MATLAB saves into and press Watch in the Library. New files appear as they are written, and the open plot refreshes when its checkpoint file updates.'),
         h('div', { class: 'row wrap' }, h('button', { class: 'btn', title: watchedFolder(), onclick: () => watchFolder(watchedFolder()) }, `Watch ${basename(watchedFolder())}`), h('button', { class: 'btn', onclick: () => watchFolder() }, 'Choose folder…'))),
       h('section', { class: 'card home-help' }, h('h2', {}, 'Keyboard shortcuts'),
-        h('div', { class: 'kv' }, SHORTCUTS.flatMap(([a, b]) => [h('span', { class: 'k' }, a), h('span', {}, h('span', { class: 'kbd' }, b))]))),
+        h('div', { class: 'kv' }, SHORTCUTS.flatMap(([a, b]) => [h('span', { class: 'k' }, a), keyCaps(b)]))),
       h('section', { class: 'card home-help' }, h('h2', {}, 'Mouse and modifier tricks'),
         h('div', { class: 'kv' }, tipRows(MOUSE_TIPS)))),
   ));
@@ -879,7 +881,7 @@ function showTool(f, t) {
   requestAnimationFrame(look);
 }
 
-function openPalette() {
+function openPalette(query = '') {
   const inputEl = h('input', { class: 'field', placeholder: 'Type a file name, a command or a tool…', 'aria-label': 'Search' });
   const items = h('div', { class: 'items' });
   let act = 0, current = [];
@@ -897,9 +899,11 @@ function openPalette() {
       current = [...best(all, (x) => `${x.sub} ${x.info.type || ''} ${x.info.tag || ''}`).slice(0, 30), ...best(others, (x) => x.words || '')].sort((a, b) => b[0] - a[0]).map(([, it]) => it);
     }
     act = Math.min(act, Math.max(0, current.length - 1));
-    mount(items, current.map((it, i) => h('div', { class: `item ${i === act ? 'act' : ''}`, onmouseenter: () => { act = i; draw(); }, onclick: () => choose(it) },
-      it.kind === 'file' ? tag(it.info.tag) : icon('chevR', 14), h('div', { style: 'flex:1;min-width:0' }, h('div', { class: 'ellip' }, it.label), it.sub ? h('div', { class: 'dim ellip', style: 'font-size:11px' }, it.sub) : null),
-      it.kbd ? h('span', { class: 'kbd' }, it.kbd) : null)));
+    const group = (it) => (it.kind === 'file' ? (S.files[it.path] ? 'Open files' : 'Files') : it.kind === 'tool' ? 'Tools for this file' : 'Commands');
+    mount(items, current.map((it, i) => h('frag', {}, !q && (!i || group(it) !== group(current[i - 1])) ? h('div', { class: 'head' }, group(it)) : null, h('div', { class: `item ${i === act ? 'act' : ''}`, onmouseenter: () => { act = i; draw(); }, onclick: () => choose(it) },
+      it.kind === 'file' ? tag(it.info.tag) : icon('chevR', 14), h('div', { style: 'flex:1;min-width:0' }, h('div', { class: 'ellip' }, it.label), it.sub ? h('div', { class: `dim ellip ${it.kind === 'file' ? 'path-tail' : ''}`, style: 'font-size:11px' }, h('bdi', {}, it.sub)) : null),
+      it.kbd ? h('span', { class: 'kbd' }, it.kbd) : null))));
+    if (!current.length) mount(items, h('div', { class: 'note', style: 'padding:14px 12px' }, 'Nothing matches.'));
     items.querySelector('.act')?.scrollIntoView({ block: 'nearest' });
   };
   const m = modal(h('div', { class: 'palette', style: 'display:flex;flex-direction:column;min-height:0' }, inputEl, items));
@@ -911,6 +915,7 @@ function openPalette() {
     if (e.key === 'Enter' && current[act]) choose(current[act]);
     e.stopPropagation();
   });
+  if (typeof query === 'string') inputEl.value = query;
   draw();
   inputEl.focus();
 }
@@ -921,10 +926,10 @@ function openShortcuts() {
   const half = Math.ceil(SHORTCUTS.length / 2);
   const cols = [SHORTCUTS.slice(0, half), SHORTCUTS.slice(half)];
   modal(h('div', { style: 'padding:18px 20px;display:flex;flex-direction:column;gap:14px' },
-    h('div', { class: 'row', style: 'justify-content:space-between' }, h('div', { class: 'lbl' }, 'Keyboard shortcuts'), h('span', { class: 'dim', style: 'font-size:11px' }, 'Esc to close')),
+    h('div', { class: 'row', style: 'justify-content:space-between' }, h('h2', {}, 'Keyboard shortcuts'), h('span', { class: 'dim', style: 'font-size:11px' }, 'Esc to close')),
     h('div', { style: 'display:grid;grid-template-columns:1fr 1fr;gap:10px 28px' },
-      cols.map((col) => h('div', { class: 'kv' }, col.flatMap(([a, b]) => [h('span', { class: 'k' }, a), h('span', {}, h('span', { class: 'kbd' }, b))])))),
-    h('div', { class: 'lbl' }, 'Mouse and modifier tricks'),
+      cols.map((col) => h('div', { class: 'kv' }, col.flatMap(([a, b]) => [h('span', { class: 'k' }, a), keyCaps(b)])))),
+    h('h2', {}, 'Mouse and modifier tricks'),
     h('div', { style: 'display:grid;grid-template-columns:1fr 1fr;gap:10px 28px' },
       [MOUSE_TIPS.slice(0, Math.ceil(MOUSE_TIPS.length / 2)), MOUSE_TIPS.slice(Math.ceil(MOUSE_TIPS.length / 2))].map((col) => h('div', { class: 'kv' }, tipRows(col))))),
     { className: 'shortcuts' });

@@ -287,7 +287,8 @@ export function figureMaps(f, overlay) {
     // every panel into one equal-scale constraint group, and a one-axis zoom then squeezes a panel's domain to a sliver.
     // Each panel keeps its own scaleanchor. Unlinked panels: the stored view applies to the first panel only.
     const own = M.bounds && (i === 0 || M.link !== false) ? M.bounds : null;
-    const bounds = own || (p.kind === 'overlay' ? { x: [xs[0], xs[xs.length - 1]], y: [ys[0], ys[ys.length - 1]] } : {});
+    // The whole map and nothing more: left to Plotly, the outline of a spot at the edge would widen the axes.
+    const bounds = own || (p.kind === 'overlay' ? { x: [xs[0], xs[xs.length - 1]], y: [ys[0], ys[ys.length - 1]] } : { x: axisExtent(xs), y: axisExtent(ys) });
     const okRange = (r) => Array.isArray(r) && r.length === 2 && r.every(Number.isFinite) && r[0] !== r[1];
     layout[`xaxis${ax}`] = { domain: dom, anchor: `y${ax}`, title: { text: axes ? st.x.title || friendlyAxis(disp.xl) : '', standoff: 6 }, showline: true, mirror: true, linecolor: '#2A2F3A', tickangle: 0, nticks: 4, showgrid: false, zeroline: false, constrain: 'domain', ...ticksFor('x'), ...(axes ? {} : { ticks: '', showticklabels: false }),
       range: okRange(bounds.x) ? bounds.x : undefined, autorange: !okRange(bounds.x) };

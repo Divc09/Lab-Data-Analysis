@@ -262,11 +262,16 @@ export function select(options, value, onChange, props = {}) {
 // text/number input committing on Enter or blur (keeps focus stable during re-renders)
 // props.numeric validates the text before committing (see parseNumber); props.unit is the field's native unit,
 // so a compatible typed unit is converted. Invalid text stays visible with an inline error and is not applied.
+// Long paths: show the end, which names the folder.
+export function tailInput(el) {
+  const end = () => { el.scrollLeft = el.scrollWidth; };
+  requestAnimationFrame(end); el.addEventListener('blur', () => setTimeout(end)); el.title = el.value;
+  return el;
+}
 export function input(value, onCommit, props = {}) {
   const { numeric, unit, tail, ...rest } = props;
   const el = h('input', { class: 'field', value: value ?? '', ...rest });
-  // Long paths: show the end, which names the folder.
-  if (tail) { const end = () => { el.scrollLeft = el.scrollWidth; }; requestAnimationFrame(end); el.addEventListener('blur', () => setTimeout(end)); el.title = value ?? ''; }
+  if (tail) tailInput(el);
   // Enter commits and then blurs; remembering the committed text stops the blur from committing it a second time.
   let committed = String(value ?? '');
   const commit = () => {
@@ -282,7 +287,9 @@ export function input(value, onCommit, props = {}) {
     onCommit(r.value === null ? '' : String(r.value));
   };
   el.addEventListener('input', () => { if (el.classList.contains('invalid')) { el.classList.remove('invalid'); el.setCustomValidity(''); } });
-  el.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); commit(); el.blur(); } e.stopPropagation(); });
+  el.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); commit(); el.blur(); }
+    // Ctrl+F, Ctrl+S and the rest work from inside a field too, with what was just typed.
+    if (!e.ctrlKey && !e.metaKey) e.stopPropagation(); else if (/^[fs]$/i.test(e.key)) commit(); });
   el.addEventListener('blur', commit);
   return el;
 }

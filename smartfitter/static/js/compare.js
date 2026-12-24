@@ -366,7 +366,7 @@ export function renderCompare(root) {
   const view = c.view || 'split', showOverlay = view !== 'trend', showTrend = view !== 'overlay';
   const shown = (on) => (on ? '' : 'display:none');
   const main = h('main', { class: 'main' },
-    h('div', { class: 'row wrap' }, h('h1', { style: 'margin:0;font-size:17px;font-weight:600;margin-right:auto' }, showOverlay ? 'Overlay' : 'Trend across files'),
+    h('div', { class: 'row wrap' }, h('h1', { style: 'margin-right:auto' }, showOverlay ? 'Overlay' : 'Trend across files'),
       labelled('Show', seg([['split', 'Both'], ['overlay', 'Overlay'], ['trend', 'Trend']], view, (v) => { c.view = v; emit(); }))),
     h('div', { class: 'row wrap', style: shown(showOverlay) },
       labelled('Normalize', seg([['none', 'None'], ['max', 'To max'], ['minmax', 'Min–max'], ['area', 'Area'], ...(traces ? [['start', '% of start']] : [])], c.norm, (v) => { c.norm = v; c.normPicked = true; emit(); })),

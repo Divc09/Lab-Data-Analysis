@@ -258,7 +258,7 @@ details[open] > summary::before { transform: translateY(-2px) rotate(45deg); }
 .metric:first-child .val { color: var(--accent); }
 .metric .val small { font-size: 12px; color: var(--text2); }
 .metric .sub { font-size: 11px; color: var(--text3); }
-.pill { display: inline-flex; align-items: center; height: 18px; padding: 0 7px; border-radius: 9px; font-size: 10.5px; font-weight: 600; letter-spacing: .03em; }
+.pill { background: var(--panel2); color: var(--text2); display: inline-flex; align-items: center; height: 18px; padding: 0 7px; border-radius: 9px; font-size: 10.5px; font-weight: 600; letter-spacing: .03em; }
 .pill.PASS { background: var(--okBg); color: var(--ok); } .pill.WARN { background: var(--warnBg); color: var(--warn); } .pill.FAIL { background: var(--badBg); color: var(--bad); }
 .pill.PLOT_ONLY, .pill.EXCLUDED { background: var(--panel2); color: var(--text2); }
 .pill.UNCONVERGED { background: var(--badBg); color: var(--bad); }
@@ -366,8 +366,11 @@ body.resizing { cursor: col-resize; user-select: none; }
 
 /* Iteration analysis stays in the inspector or a roomy, optional results dialog. */
 .iteration-selection { display: flex; flex-direction: column; gap: 7px; margin: 8px 0; }
-.iteration-checks { display: grid; grid-template-columns: repeat(auto-fill,minmax(55px,1fr)); gap: 5px; max-height: 190px; overflow: auto; }
-.iteration-checks .ck { padding: 3px 5px; border: 1px solid var(--line); border-radius: 4px; }
+.iteration-checks { display: grid; grid-template-columns: repeat(auto-fill,minmax(34px,1fr)); gap: 4px; max-height: 190px; overflow: auto; padding: 1px; }
+.iteration-checks .ck { position: relative; justify-content: center; height: 28px; padding: 0; border-radius: 6px; font: 12px var(--mono); color: var(--text3); background: var(--well); box-shadow: inset 0 0 0 1px var(--edge); transition: background-color var(--quick), color var(--quick); }
+.iteration-checks .ck input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; margin: 0; cursor: pointer; }
+.iteration-checks .ck:hover { color: var(--text); } .iteration-checks .ck:has(input:checked) { background: var(--sel); color: var(--onSel); box-shadow: inset 0 0 0 1px var(--accentLine); }
+.iteration-checks .ck:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 1px; }
 .iteration-card > summary { cursor: pointer; font-weight: 600; }
 .iteration-card > :not(summary) + * { margin-top: 8px; }
 .file-path { font-size: 11.5px; overflow-wrap: anywhere; user-select: text; }
@@ -524,9 +527,30 @@ body.resizing { cursor: col-resize; user-select: none; }
 .tip { position: fixed; z-index: 90; max-width: 340px; padding: 7px 10px; border-radius: 8px; background: var(--panel2); color: var(--text); font-size: 12px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; box-shadow: inset 0 0 0 1px var(--edge), var(--shadow2); pointer-events: none; animation: fade .1s ease-out; }
 .tip .kbd { margin-left: 7px; }
 .compare-analysis-title .sub { color: var(--text2); font-size: 12px; line-height: 17px; }
-.row > .field + .btn.sm { height: 30px; }
+.row > .field:not(.sm) + .btn.sm { height: 30px; }
 /* Side panels of the pages other than Analyze */
 .library.side { padding: 13px 13px 16px; gap: 11px; overflow: hidden auto; }
 .library.side > * { flex-shrink: 0; }
 .library.side > .lbl:first-child, .library.side > .row:first-child > .lbl:first-child, .insp-body > .lbl:first-child, .insp-body > .row:first-child > .lbl:first-child { font-size: 14px; line-height: 20px; font-weight: 600; color: var(--text); letter-spacing: -.008em; }
 @media (max-width: 1280px) { .compact-hide { display: none; } .toolrow .chip { padding: 0 6px; font-size: 11.5px; } .toolrow > .grow { gap: 4px 2px; } .toolrow .btn { padding: 0 8px; } }
+.lbl.sec, .card > summary, .card.pad > .lbl:first-child { font-size: 13px; line-height: 18px; font-weight: 600; color: var(--text); }
+.f:has(> .sec), .f:has(> .row > .sec) { padding-top: 14px; border-top: 1px solid var(--line); gap: 8px; } .f:first-child:has(> .sec) { padding-top: 0; border-top: 0; }
+.file-path { color: var(--text2); }
+.row.even > * { flex: 1 1 0; min-width: 0; }
+.palette .head { padding: 10px 10px 4px; font-size: 11.5px; font-weight: 600; color: var(--text3); } .palette .head:first-child { padding-top: 4px; }
+.palette .item { min-height: 38px; } .palette .item.act { color: var(--onSel); }
+.caps { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+.modal.shortcuts { width: min(860px, 94vw); } .modal h2 { margin: 0; font-size: 15px; line-height: 20px; font-weight: 600; }
+.frow.marked::before { content: ''; flex: none; align-self: stretch; width: 3px; margin: 1px 0; border-radius: 2px; background: var(--mark); }
+.main h1 { margin: 0; font-size: 18px; line-height: 24px; font-weight: 600; letter-spacing: -.014em; } .main .home h1 { font-size: 28px; line-height: 34px; }
+.palette input.field:focus { box-shadow: none; }
+[data-autofind-plot] { border-radius: var(--r3); overflow: hidden; box-shadow: 0 0 0 1px var(--plotRing); } .card [data-autofind-plot] { border-radius: 0; box-shadow: none; }
+.af-panel { flex: 1; min-width: 300px; display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; } .af-panel > .btn { align-self: flex-start; }
+.joined { display: inline-flex; } .joined > .btn:not(:last-child) { border-radius: var(--r2) 0 0 var(--r2); } .joined > .btn:not(:first-child) { border-radius: 0 var(--r2) var(--r2) 0; padding: 0 9px; margin-left: 1px; }
+input[type=range] { appearance: none; height: 20px; background: transparent; cursor: pointer; margin: 0; }
+input[type=range]::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: var(--line2); }
+input[type=range]::-webkit-slider-thumb { appearance: none; width: 16px; height: 16px; margin-top: -6px; border-radius: 50%; background: var(--accentFill); border: 2px solid var(--panel); box-shadow: 0 0 0 1px var(--accentLine), var(--shadow1); transition: transform var(--quick); }
+input[type=range]:hover::-webkit-slider-thumb { transform: scale(1.12); } input[type=range]:focus-visible { outline: none; } input[type=range]:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 4px var(--ring); }
+input[type=range]:disabled { opacity: .45; cursor: default; }
+.toolrow > .grow { gap: 6px 4px; }
+.toolrow .btn { padding: 0 9px; } .toolrow .btn.sm { padding: 0 7px; }

@@ -252,24 +252,29 @@ const LAYOUT = (extra = {}) => ({ separators: '.', margin: { l: 72, r: 16, t: 14
 const CFG = { responsive: true, displayModeBar: false };
 const plot = (name) => (els[name] = els[name] || fitToCard(h('div', { class: 'plot' })));
 
+// The stage axis an axis label names: "y", "Stage Y (µm)" -> y
+const keyOf = (a) => (String(a).toLowerCase().match(/(?:^|[^a-z])([xyz])(?:[^a-z]|$)/) || [])[1] || '';
 function drawSlice() {
   const sl = ST.stack?.slices?.[ST.idx];
   if (!sl || !sl.values) return;
-  const [ax0, ax1] = sl.axes;
-  const traces = [{ type: 'heatmap', x: sl.x, y: sl.y, z: sl.values, colorscale: 'Viridis', zsmooth: false, hoverongaps: false,
+  // Stage x across and stage y up, as in Analyze and AutoFind, whichever of them the file stored first.
+  const turn = keyOf(sl.axes[1]) === 'x' || (keyOf(sl.axes[0]) === 'z' && keyOf(sl.axes[1]) === 'y');
+  const [xs, ys, dx, dy] = turn ? [sl.y, sl.x, sl.y_step, sl.x_step] : [sl.x, sl.y, sl.x_step, sl.y_step];
+  const [ax0, ax1] = turn ? [sl.axes[1], sl.axes[0]] : sl.axes;
+  const values = turn ? ys.map((_, j) => xs.map((_, i) => sl.values[i]?.[j] ?? null)) : sl.values;
+  const traces = [{ type: 'heatmap', x: xs, y: ys, z: values, colorscale: 'Viridis', zsmooth: false, hoverongaps: false,
     colorbar: { thickness: 12, len: 0.9, title: { standoff: 10, text: sl.value_unit || 'map value', side: 'top' } }, hovertemplate: `${ax0} %{x:.6g}<br>${ax1} %{y:.6g}<br>%{z:.6g}<extra></extra>` }];
   const pt = ST.traj?.detectors?.[ST.det]?.points?.find((p) => p.file_name === sl.file_name);
   const keys = ST.stack.plane_keys;
   if (pt?.linked) {
-    const kx = sl.axes.map((a) => (/^\s*[xyz]\s*$/i.test(a) ? a.trim().toLowerCase() : (a.toLowerCase().match(/(?:^|[^a-z])([xyz])(?:[^a-z]|$)/) || [])[1] || a));
-    traces.push({ type: 'scatter', mode: 'markers', x: [pt.pos[kx[0]] ?? pt.pos[keys[0]]], y: [pt.pos[kx[1]] ?? pt.pos[keys[1]]], marker: { symbol: 'cross-thin', size: 18, line: { color: '#FFFFFF', width: 2.5 } },
+    const kx = [ax0, ax1].map((a) => keyOf(a) || a);
+    traces.push({ type: 'scatter', mode: 'markers', x: [pt.pos[kx[0]] ?? pt.pos[keys[turn ? 1 : 0]]], y: [pt.pos[kx[1]] ?? pt.pos[keys[turn ? 0 : 1]]], marker: { symbol: 'cross-thin', size: 18, line: { color: '#FFFFFF', width: 2.5 } },
       name: 'tracked spot', hovertemplate: `FWHM ${fmt(pt.fwhm, 3)}<extra>tracked spot</extra>`, showlegend: false });
   }
-  const dx = sl.x_step, dy = sl.y_step;
   const hx = (Number.isFinite(dx) ? dx : 1) / 2, hy = (Number.isFinite(dy) ? dy : 1) / 2; // half a pixel: the axis frames whole pixels
   const layout = LAYOUT({ margin: { l: 72, r: 16, t: 14, b: 52 }, showlegend: false,
-    xaxis: { ...AX, showgrid: false, title: { standoff: 10, text: `${ax0} (${UNITS})` }, constrain: 'domain', autorange: false, range: [finiteExtent(sl.x)[0] - hx, finiteExtent(sl.x)[1] + hx] },
-    yaxis: { ...AX, showgrid: false, title: { standoff: 10, text: `${ax1} (${UNITS})` }, scaleanchor: 'x', scaleratio: 1, constrain: 'domain', autorange: false, range: [finiteExtent(sl.y)[0] - hy, finiteExtent(sl.y)[1] + hy] } });
+    xaxis: { ...AX, showgrid: false, title: { standoff: 10, text: `${ax0} (${UNITS})` }, constrain: 'domain', autorange: false, range: [finiteExtent(xs)[0] - hx, finiteExtent(xs)[1] + hx] },
+    yaxis: { ...AX, showgrid: false, title: { standoff: 10, text: `${ax1} (${UNITS})` }, scaleanchor: 'x', scaleratio: 1, constrain: 'domain', autorange: false, range: [finiteExtent(ys)[0] - hy, finiteExtent(ys)[1] + hy] } });
   Plotly.react(plot('slice'), traces, layout, CFG);
   if (els.sliceInfo) {
     els.sliceInfo.textContent = `Slice ${ST.idx + 1}/${ST.stack.slices.length} · ${sl.file_name} · ${ST.stack.third_axis} = ${fmt(sl.third_value, 7)} µm${zKind(sl.third_source) === 'metadata' ? '' : ` [${zKind(sl.third_source)}]`} · ${sl.shape[1]} × ${sl.shape[0]} px · step ${fmt(dx, 4)} × ${fmt(dy, 4)} ${UNITS}`;
@@ -467,7 +472,7 @@ export function renderStack(root) {
       : nXY ? [h('button', { class: 'btn primary', onclick: () => { ST.sel = cands.filter(isXY); emit(); } }, `Select the ${nXY} XY map${nXY === 1 ? '' : 's'} in this folder`)]
         : [h('div', { class: 'note' }, S.library.listing ? 'This library folder has no XY maps. Open another folder in Analyze.' : 'Open a data folder in Analyze first.')]));
   const main = h('main', { class: 'main' },
-    nSl || showTraj || showDrift ? h('div', { class: 'row wrap' }, h('h1', { style: 'margin:0;font-size:17px;font-weight:600;margin-right:auto' }, nSl ? 'Stack slice' : 'Stack results'),
+    nSl || showTraj || showDrift ? h('div', { class: 'row wrap' }, h('h1', { style: 'margin-right:auto' }, nSl ? 'Stack slice' : 'Stack results'),
       stale ? h('span', { class: 'pill WARN' }, 'Selection changed since build') : null) : null,
     nSl ? h('div', { class: 'row' }, h('span', { class: 'lbl' }, 'z slice'), slider) : null,
     nSl ? els.sliceInfo : null,

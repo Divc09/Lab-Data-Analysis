@@ -117,7 +117,7 @@ export function renderBatch(root) {
   }
   const traces = [...new Set(shown.filter((r) => r.experiment_type === 'TimeTrace').map(pathOf))];
   const main = h('main', { class: 'main' },
-    h('div', { class: 'row wrap' }, h('h1',{ style: 'margin:0;font-size:17px;font-weight:600' }, basename(o.input_dir) || 'Batch'),
+    h('div', { class: 'row wrap' }, h('h1', {}, basename(o.input_dir) || 'Batch'),
       st ? h('span', { class: 'muted' }, `${st.done}/${st.total || '?'} · ${st.state}${st.error ? ': ' + st.error : ''}`) : h('span', { class: 'muted' }, 'Not run yet'),
       st ? h('div', { class: 'progress' }, h('div', { style: `width:${st.total ? (100 * st.done) / st.total : 0}%` })) : null),
     h('div', { class: 'row wrap', style: 'gap:6px' }, [['all', 'All'], ...Object.entries(STATUS_LABELS), ['other', 'Other']].filter(([k]) => k === 'all' || counts[k] || B.filter === k).map(([k, l]) => h('button', { class: `chip ${B.filter === k ? 'on' : ''}`, onclick: () => { B.filter = k; emit(); } }, `${l} ${counts[k]}`)),

@@ -122,6 +122,6 @@ export function runCard(f) {
   if (!hasHistory(f)) return null;
   const d = load(f);
   if (!d) return null;
-  return h('div', { class: 'f' }, h('div', { class: 'row' }, h('span', { class: 'lbl' }, 'During the run'), h('span', { class: 'sp' }), h('button', { class: 'btn sm', onclick: () => openRunHistory(f) }, 'Plot…')),
+  return h('div', { class: 'f' }, h('div', { class: 'row' }, h('span', { class: 'lbl sec' }, 'During the run'), h('span', { class: 'sp' }), h('button', { class: 'btn sm', onclick: () => openRunHistory(f) }, 'Plot…')),
     [...historyFacts(d, (k) => detLabel(f, k)), slipText(f.info.metadata)].filter(Boolean).map((t) => h('div', { class: 'note' }, t)));
 }
