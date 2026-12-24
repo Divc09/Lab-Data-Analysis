@@ -12,16 +12,23 @@ document that block, so anything that does not match the layout below decodes to
 """
 from __future__ import annotations
 
+import cmath
 import datetime as _dt
+from functools import lru_cache
 from io import BytesIO
 import math
+import struct
 from typing import Any, Callable
 from zoneinfo import ZoneInfo
 
 import numpy as np
 from scipy.io import loadmat
+from scipy.io.matlab import MatlabOpaque, mat_struct
 
 CLASSES = ("datetime", "duration", "string")
+_VALUES = ("data", "tz", "millis", "any")  # the properties used here; the display format is not
+_NUMBERS = {1: "<i1", 2: "<u1", 3: "<i2", 4: "<u2", 5: "<i4", 6: "<u4", 7: "<f4", 9: "<f8", 12: "<i8", 13: "<u8"}
+_ARRAYS = {6: "<f8", 9: "<u1", 15: "<u8"}  # MATLAB class numbers: double, uint8, uint64
 UNREADABLE = type("Unreadable", (), {"__repr__": lambda self: "UNREADABLE", "__bool__": lambda self: False})()
 _EPOCH = _dt.datetime(1970, 1, 1)
 _MAGIC = 0xDD000000
@@ -60,7 +67,7 @@ class ObjectStore:
         block = self._blocks[0][saved] if saved else self._blocks[1][normal]
         found = {}
         for name, kind, value in block:
-            if kind == 1:  # kind 1 points at a cell; the first two cells are not values
+            if kind == 1 and self._names[name - 1] in _VALUES:  # kind 1: a cell number, after 2 others
                 found[self._names[name - 1]] = self._cell(int(value) + 2)
         return self._names[int(self._classes[class_id][1]) - 1], found
 
@@ -87,11 +94,12 @@ class ObjectStore:
 
 def _shaped(values: Any, convert: Callable[[Any], Any]) -> Any:
     values = np.asarray(values)
-    out = np.empty(values.shape, dtype=object)
-    for i in np.ndindex(values.shape):
-        v = values[i]
-        out[i] = convert(v.item()) if np.isfinite(v) else None
-    return out.ravel()[0] if out.size == 1 else np.squeeze(out)
+    found = [convert(v) if cmath.isfinite(v) else None for v in values.ravel().tolist()]
+    if len(found) == 1:
+        return found[0]
+    out = np.empty(len(found), dtype=object)
+    out[:] = found
+    return np.squeeze(out.reshape(values.shape))
 
 
 def _text(value: Any) -> str:
@@ -135,14 +143,28 @@ def _elements(raw: bytes, at: int, end: int) -> list[tuple[int, int, int]]:
     """The (start, data start, data end) of each v5 data element in raw[at:end]."""
     out = []
     while at + 8 <= end:
-        kind, size = np.frombuffer(raw, "<u4", 2, at)
+        kind, size = struct.unpack_from("<II", raw, at)
         if kind >> 16:  # small element: size and data share the 8-byte tag
-            out.append((at, at + 4, at + 4 + int(kind >> 16)))
+            out.append((at, at + 4, at + 4 + (kind >> 16)))
             at += 8
         else:
-            out.append((at, at + 8, at + 8 + int(size)))
-            at += 8 + int(size) + -int(size) % 8
+            out.append((at, at + 8, at + 8 + size))
+            at += 8 + size + -size % 8
     return out
+
+
+def _plain_array(raw: bytes, start: int, end: int) -> np.ndarray | None:
+    """A numeric v5 matrix element, or None if it is anything else. scipy reads these too, but at 50 times the cost."""
+    parts = _elements(raw, start, end)
+    flags = struct.unpack_from("<I", raw, parts[0][1])[0]
+    if flags & 0xFF not in _ARRAYS:
+        return None
+    dims = np.frombuffer(raw[parts[1][1]:parts[1][2]], "<i4")
+    numbers = []
+    for at, a, b in parts[3:5] if flags & 0x800 else parts[3:4]:  # 0x800: complex, so an imaginary part follows
+        kind = struct.unpack_from("<I", raw, at)[0] & 0xFFFF
+        numbers.append(np.frombuffer(raw[a:b], _NUMBERS[kind]).astype(_ARRAYS[flags & 0xFF]))
+    return (numbers[0] + 1j * numbers[1] if len(numbers) == 2 else numbers[0]).reshape(dims, order="F")
 
 
 def store_from_workspace(workspace: Any) -> ObjectStore | None:
@@ -163,8 +185,12 @@ def store_from_workspace(workspace: Any) -> ObjectStore | None:
         return None
     head = b" " * 116 + b"\0" * 8 + raw[:4]
 
+    @lru_cache(maxsize=None)  # every datetime of a file usually shares one (empty) time zone
     def cell(i: int) -> Any:
-        start, _, end = cells[i]
+        start, inside, end = cells[i]
+        found = _plain_array(raw, inside, end)
+        if found is not None:
+            return found
         return loadmat(BytesIO(head + raw[start:end]))["__function_workspace__"]
 
     try:
@@ -200,7 +226,7 @@ def decode_loaded(raw: dict[str, Any]) -> dict[str, Any]:
 
     def visit(value: Any) -> Any:
         nonlocal store
-        if type(value).__name__ == "MatlabOpaque":
+        if type(value) is MatlabOpaque:
             rec = value.ravel()[0]
             cls = rec["s2"].decode(errors="replace") if isinstance(rec["s2"], bytes) else str(rec["s2"])
             if cls not in CLASSES:
@@ -209,15 +235,19 @@ def decode_loaded(raw: dict[str, Any]) -> dict[str, Any]:
                 store = store_from_workspace(raw.get("__function_workspace__"))
             found = store.decode(rec["arr"]) if store else UNREADABLE
             return value if found is UNREADABLE else found
-        if hasattr(value, "_fieldnames"):
+        if type(value) is mat_struct:
             for name in value._fieldnames:
-                setattr(value, name, visit(getattr(value, name)))
-        elif isinstance(value, np.ndarray) and value.dtype == object:
-            for i in np.ndindex(value.shape):
-                value[i] = visit(value[i])
+                old = getattr(value, name)
+                if type(old) in nested and (new := visit(old)) is not old:
+                    setattr(value, name, new)
+        elif value.dtype == object:
+            for i, old in enumerate(value.flat):
+                if type(old) in nested and (new := visit(old)) is not old:
+                    value[np.unravel_index(i, value.shape)] = new
         return value
 
+    nested = (mat_struct, MatlabOpaque, np.ndarray)  # anything else holds no objects
     for key in raw:
-        if not key.startswith("__"):
+        if type(raw[key]) in nested and not key.startswith("__"):
             raw[key] = visit(raw[key])
     return raw
