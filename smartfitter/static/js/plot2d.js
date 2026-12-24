@@ -85,6 +85,23 @@ function ellipsePath(s, swap) {
   return 'M' + pts.map((p) => `${p[0]},${p[1]}`).join('L') + 'Z';
 }
 
+// The two axes of a map as they are reported: stage axes in the order X, Y, Z, whatever order the scan stored them in.
+// Spots and offsets are fitted along the stored axes (center_x lies on the first one, which most scans make Y);
+// flip says that the reported order is the other way round.
+export function mapAxes(m) {
+  const axes = [m?.x_label, m?.y_label].map((l, i) => {
+    const [, name, unit] = /^(.*?)(?:\s*\[([^\]]*)\])?$/.exec(friendlyAxis(l || ''));
+    return { name: name.replace(/^Stage /, '').trim() || ['X', 'Y'][i], unit: unit || '' };
+  });
+  const flip = axes.every((a) => /^[XYZ]$/.test(a.name)) && axes[0].name > axes[1].name;
+  if (flip) axes.reverse();
+  return { flip, names: axes.map((a) => a.name), units: axes.map((a) => a.unit) };
+}
+// A pair (or a pair of errors) along the stored axes, in the reported order.
+export const reportPair = (axes, a, b) => (axes.flip ? [b, a] : [a, b]);
+// Angle of the long axis of a spot, from the first reported axis towards the second, in (-90, 90].
+export const reportAngle = (axes, deg) => { const t = ((((axes.flip ? 90 - deg : deg) % 180) + 180) % 180); return t > 90 ? t - 180 : t; };
+
 export function visibleSpots(f, det) {
   const res = f.spots[det];
   if (!res) return [];
@@ -138,7 +155,7 @@ export function figureMaps(f, overlay) {
   const w = (1 - gap * (n - 1)) / n;
   const traces = [], shapes = [], annotations = [], images = [];
   const layout = baseLayout(st, { showlegend: false, margin: { l: 64, r: 16, t: 34, b: 52 }, uirevision: f.path + M.layout + M.swap, separators: '.' });
-  let shared = null;
+  let shared = null, yShown = null;
   // Shared limits only pool maps that show the same quantity in the same unit; others keep their own limits.
   const sameQuantity = (p) => mapValueLabel(sourceFile(f, p)) === mapValueLabel(f);
   if (M.scale === 'shared') {
@@ -208,6 +225,7 @@ export function figureMaps(f, overlay) {
     }
     const xs = disp.x, ys = disp.y;
     const dx = xs.length > 1 ? Math.abs(xs[1] - xs[0]) : 1, dy = ys.length > 1 ? Math.abs(ys[1] - ys[0]) : 1;
+    if (i === 0) yShown = [Math.min(...ys), Math.max(...ys)];
     // Never stretch: equal data units (physical) or equal pixel sizes (square).
     const ratio = M.geometry === 'square' ? dx / dy : 1;
     // Zoom linking goes through M.bounds (set from any panel's relayout), not Plotly `matches`: matching axes merges
@@ -235,8 +253,18 @@ export function figureMaps(f, overlay) {
       traces.push({ type: 'scatter', mode: 'markers', x: M.line.map((q) => q[0]), y: M.line.map((q) => q[1]), xaxis: `x${ax}`, yaxis: `y${ax}`, marker: { symbol: 'circle-open', size: 10, line: { color: '#E0A400', width: 2 } }, hoverinfo: 'skip', showlegend: false });
     }
   });
+  layout.margin.l = Math.max(layout.margin.l, yLabelMargin(layout.yaxis?.range || yShown, st.base));
   layout.shapes = shapes; layout.annotations = annotations; layout.images = images;
   return { data: traces, layout, panels };
+}
+
+// Left margin that keeps the axis title clear of the tick labels: stage positions such as -1173.4 are wide.
+export function yLabelMargin(range, base) {
+  const [lo, hi] = [Math.min(...range), Math.max(...range)], step = (hi - lo) / 7;
+  if (!(step > 0) || !Number.isFinite(step)) return 0;
+  const digits = Math.min(6, Math.max(0, -Math.floor(Math.log10(step))));
+  const chars = Math.max(lo.toFixed(digits).length, hi.toFixed(digits).length);
+  return Math.ceil(chars * 0.56 * base + 1.4 * base + 18);
 }
 
 // Every map source a linecut covers: this file's detectors plus a paired map from another file.

@@ -8,7 +8,7 @@ import { modelName, modelEquation, equationTerms } from './modelinfo.js';
 import { isNormalizedT1, isDirectT1, t1Normalization, displaySpace, displayProvenance } from './fitdisplay.js';
 import { h, mount, icon, seg, select, input, check, field, fmt, fmtPm, fmtCounts, num, toast, clone, tag, typeName, basename, dirname, stem, contextMenu } from './util.js';
 import { figure1D, figureTT, xTitle, yTitle, fftAvailability } from './plot1d.js';
-import { figureMaps, linecuts, CMAP_GRADIENT, visibleSpots, peakCell, displayMap, mapPanels, nearest, fitColorbars, lineLength, mapRelayoutView, rememberMapRanges, mapValueLabel } from './plot2d.js';
+import { figureMaps, linecuts, CMAP_GRADIENT, visibleSpots, peakCell, displayMap, mapPanels, nearest, fitColorbars, lineLength, mapAxes, reportPair, reportAngle, mapRelayoutView, rememberMapRanges, mapValueLabel } from './plot2d.js';
 // Readout suffix for map values: contrast of the selected observable is dimensionless; raw sources keep their unit.
 const mapUnitSuffix = (f) => ((f.map?.source || 'value') === 'value' && f.mode === 'contrast' ? '' : f.info.unit ? ` ${f.info.unit}` : '');
 import { plotConfig, resultLines, baseStyle, MODE_LABEL, friendlyAxis, rangeText, lopsided, openRange, unevenError } from './plotstyle.js';
@@ -1589,7 +1589,7 @@ export async function saveResults(f) {
     output_dir: dir, stem: stemName, images, dpi: st.dpi, source: f.path, detector: f.detector, mode: f.mode, processing: f.proc, fit_spec: f.fitSpec,
     fit: fit ? { ...fit, raw: undefined, dense: undefined } : null, json: e.json, csv: e.csv && !!fit, origin: e.origin, detectors_raw: e.detectors_raw, time_trace: e.time_trace,
     provenance: f.data[f.detector]?.provenance, iteration_fits: f.iterationFits, iteration_sensitivity: f.iterationSensitivity, combined_recipe: f.combinedRecipe,
-    spots: spotsRows, spots_csv: e.spots_csv && spotsRows?.length,
+    spots: spotsRows, spot_axes: spotsRows ? [f.data[f.detector]?.map?.x_label, f.data[f.detector]?.map?.y_label] : undefined, spots_csv: e.spots_csv && spotsRows?.length,
     extra_csv: k === '1d' && e.csv ? { '_comparison.csv': comparisonCSV(f), ...(f.iterationFits?.[f.detector] ? { '_iterations.csv': iterationCSV(f) } : {}) } : undefined,
     analysis:envelopeFor(f), historical_results:Object.values(S.results).filter(r=>r.analysis.descriptor.source===sourcePath(f.path)),
     map_comparison: k==='2d' ? displayedOverlay(f) : null,
@@ -1786,6 +1786,8 @@ function mapTab(f) {
   const M = f.map;
   const set = (patch) => { Object.assign(M, patch); emit(); };
   const m = f.data[f.detector]?.map;
+  // The view bounds are those of the drawn axes, which may be swapped.
+  const names = [m?.x_label, m?.y_label].map((l, i) => friendlyAxis(l || '').replace(/^Stage |\s*\[.*$/g, '') || ['X', 'Y'][i]), shownAxis = M.swap ? [names[1], names[0]] : names;
   const sources = [['value', `${MODE_LABEL[f.mode]} (observable)`], ...(m?.z?.signal ? [['signal', 'Signal counts']] : []), ...(m?.z?.reference ? [['reference', 'Reference counts']] : [])];
   return h('div', { style: 'display:flex;flex-direction:column;gap:12px' },
     h('div', { class: 'g2' }, field('Colormap', select(['viridis', 'parula', 'cividis', 'magma', 'inferno', 'plasma', 'turbo', 'coolwarm', 'RdBu', 'gray'], M.cmap, (v) => { set({ cmap: v }); call('settings_set', { patch: { colormap: v } }, { quiet: true }); })),
@@ -1799,8 +1801,8 @@ function mapTab(f) {
         input(M.manual[det]?.[0] ?? '', (v) => { M.manual[det] = [num(v), M.manual[det]?.[1] ?? null]; emit(); }, { numeric: true }), input(M.manual[det]?.[1] ?? '', (v) => { M.manual[det] = [M.manual[det]?.[0] ?? null, num(v)]; emit(); }, { numeric: true })])) : null,
     h('div', { class: 'f' }, h('span', { class: 'lbl' }, 'View bounds'),
       h('div', { style: 'display:grid;grid-template-columns:auto minmax(0,1fr) minmax(0,1fr);gap:6px 8px;align-items:center' },
-        h('span', { class: 'muted' }, 'X'), input(M.bounds?.x?.[0] ?? '', (v) => set({ bounds: { ...(M.bounds || {}), x: [num(v), M.bounds?.x?.[1] ?? null] } }), { numeric: true, placeholder: 'auto' }), input(M.bounds?.x?.[1] ?? '', (v) => set({ bounds: { ...(M.bounds || {}), x: [M.bounds?.x?.[0] ?? null, num(v)] } }), { numeric: true, placeholder: 'auto' }),
-        h('span', { class: 'muted' }, 'Y'), input(M.bounds?.y?.[0] ?? '', (v) => set({ bounds: { ...(M.bounds || {}), y: [num(v), M.bounds?.y?.[1] ?? null] } }), { numeric: true, placeholder: 'auto' }), input(M.bounds?.y?.[1] ?? '', (v) => set({ bounds: { ...(M.bounds || {}), y: [M.bounds?.y?.[0] ?? null, num(v)] } }), { numeric: true, placeholder: 'auto' }))),
+        h('span', { class: 'muted' }, shownAxis[0]), input(M.bounds?.x?.[0] ?? '', (v) => set({ bounds: { ...(M.bounds || {}), x: [num(v), M.bounds?.x?.[1] ?? null] } }), { numeric: true, placeholder: 'auto' }), input(M.bounds?.x?.[1] ?? '', (v) => set({ bounds: { ...(M.bounds || {}), x: [M.bounds?.x?.[0] ?? null, num(v)] } }), { numeric: true, placeholder: 'auto' }),
+        h('span', { class: 'muted' }, shownAxis[1]), input(M.bounds?.y?.[0] ?? '', (v) => set({ bounds: { ...(M.bounds || {}), y: [num(v), M.bounds?.y?.[1] ?? null] } }), { numeric: true, placeholder: 'auto' }), input(M.bounds?.y?.[1] ?? '', (v) => set({ bounds: { ...(M.bounds || {}), y: [M.bounds?.y?.[0] ?? null, num(v)] } }), { numeric: true, placeholder: 'auto' }))),
     field('Pixels', seg([['physical', 'Physical size'], ['square', 'Square']], M.geometry, (v) => set({ geometry: v }))),
     h('div', { class: 'note' }, 'Maps are never stretched: physical keeps equal data units on both axes; square keeps every pixel square. Swapping axes keeps the geometry.'),
     h('div', { class: 'g2' }, field('Linecut', select([['none', 'None'], ['h', 'Horizontal'], ['v', 'Vertical'], ['cross', 'Both'], ['line', 'Line (two clicks)']], M.linecut, (v) => setCut(f, v))),
@@ -1823,7 +1825,8 @@ function spotsTab(f) {
     toast(dets.map((det) => `${detLabel(f, det)}: ${f.spots[det].spots.length} spot(s)`).join(' · '), 'ok');
     emit();
   };
-  const rows = f.info.detectors.flatMap((det) => visibleSpots(f, det).map((s) => ({ ...s, det })));
+  const ax = mapAxes(f.data[f.detector]?.map);
+  const rows = f.info.detectors.flatMap((det) => visibleSpots(f, det).map((s) => reportedSpot(ax, s, det)));
   const removedAny = Object.values(f.spotRemoved).some((a) => a.length);
   const toggle = (key, e, r) => {
     const multi = e.ctrlKey || e.shiftKey || e.metaKey;
@@ -1832,10 +1835,10 @@ function spotsTab(f) {
     emit();
   };
   const sortBy = (col) => { const s0 = f.spotSort; f.spotSort = s0 && s0.col === col ? { col, dir: -s0.dir } : { col, dir: 1 }; emit('insp'); };
-  const SORT = { det: (r) => `${r.det}:${String(r.spot_id).padStart(6, '0')}`, x: (r) => r.center_x, y: (r) => r.center_y, fwhm: (r) => r.fwhm_major, snr: (r) => r.snr, r2: (r) => r.r_squared };
+  const SORT = { det: (r) => `${r.det}:${String(r.spot_id).padStart(6, '0')}`, x: (r) => r.at[0], y: (r) => r.at[1], fwhm: (r) => r.fwhm_major, snr: (r) => r.snr, r2: (r) => r.r_squared };
   if (f.spotSort && SORT[f.spotSort.col]) { const g = SORT[f.spotSort.col], dr = f.spotSort.dir; rows.sort((a, b) => { const A = g(a), B = g(b); return (A < B ? -1 : A > B ? 1 : 0) * dr; }); }
   const th = (col, label) => h('th', { style: 'cursor:pointer;user-select:none', title: 'Click to sort', onclick: () => sortBy(col) }, label, f.spotSort?.col === col ? (f.spotSort.dir > 0 ? ' ▲' : ' ▼') : '');
-  const [ux, uy] = axisUnits(f), one = ux === uy ? ux : '', at = (v, e) => (e ? displayValue(v, e, '').text : fmt(v, 6));
+  const [ux, uy] = ax.units, [nx, ny] = ax.names, one = ux === uy ? ux : '', at = (v, e) => (e ? displayValue(v, e, '').text : fmt(v, 6));
   // Positions to the digit their error reaches; the tooltip has the error itself.
   const pos = (v, e) => (e ? v.toFixed(Math.min(6, Math.max(0, -Math.floor(Math.log10(e))))) : fmt(v, 6));
   const SOURCES = { signal: 'signal', reference: 'reference', difference: 'reference − signal', value: MODE_LABEL[f.mode] || f.mode };
@@ -1854,10 +1857,10 @@ function spotsTab(f) {
     h('div', { class: 'card pad' },
       h('div', { class: 'row' }, h('span', { style: 'font-weight:600' }, `${rows.length} spot${rows.length === 1 ? '' : 's'}`), h('span', { class: 'sp' }),
         h('button', { class: 'btn sm', disabled: !M.bounds, title: 'Reset the map view to the full map', onclick: () => { M.bounds = null; emit(); } }, 'Show all'),
-        h('button', { class: 'btn sm', disabled: !rows.length, onclick: () => copyText(spotTable(f, rows), 'Spot table copied (tab-separated, X/Y ordered)') }, 'Copy table')),
-      rows.length ? h('table', { class: 'tbl', style: 'margin-top:6px' }, h('tr', {}, th('det', 'Det.'), th('x', ux ? `X [${ux}]` : 'X'), th('y', uy ? `Y [${uy}]` : 'Y'), th('fwhm', one ? `FWHM [${one}]` : 'FWHM'), th('snr', 'SNR'), th('r2', 'R²')),
-        rows.map((r) => { const key = `${r.det}:${r.spot_id}`; return h('tr', { class: `click ${f.spotSel.includes(key) ? 'sel' : ''}`, title: `${r.warning ? `⚠ ${r.warning}\n` : ''}X ${at(r.center_x, r.center_x_err)}, Y ${at(r.center_y, r.center_y_err)} (1σ from the fit)\ncontrast ${fmt(r.contrast_percent, 3)} % · axis ratio ${fmt(r.axis_ratio, 3)} · angle ${fmt(r.angle_deg, 3)}°`, onclick: (e) => toggle(key, e, r), onmouseenter: () => hoverSpot(f, key), onmouseleave: () => hoverSpot(f, null) },
-          h('td', { class: 'txt' }, `${detLabel(f, r.det).replace('Detector ', 'D')}·${r.spot_id}`), h('td', {}, pos(r.center_x, r.center_x_err)), h('td', {}, pos(r.center_y, r.center_y_err)), h('td', {}, `${fmt(r.fwhm_major, 2)}×${fmt(r.fwhm_minor, 2)}`), h('td', {}, fmt(r.snr, 2)), h('td', { style: r.warning ? 'color:var(--warn)' : '' }, r.r_squared == null ? '–' : r.r_squared.toFixed(2))); }))
+        h('button', { class: 'btn sm', disabled: !rows.length, onclick: () => copyText(spotTable(f, rows), 'Spot table copied (tab-separated)') }, 'Copy table')),
+      rows.length ? h('table', { class: 'tbl', style: 'margin-top:6px' }, h('tr', {}, th('det', 'Det.'), th('x', ux ? `${nx} [${ux}]` : nx), th('y', uy ? `${ny} [${uy}]` : ny), th('fwhm', one ? `FWHM [${one}]` : 'FWHM'), th('snr', 'SNR'), th('r2', 'R²')),
+        rows.map((r) => { const key = `${r.det}:${r.spot_id}`; return h('tr', { class: `click ${f.spotSel.includes(key) ? 'sel' : ''}`, title: `${r.warning ? `⚠ ${r.warning}\n` : ''}${nx} ${at(r.at[0], r.err[0])}, ${ny} ${at(r.at[1], r.err[1])} (1σ from the fit)\ncontrast ${fmt(r.contrast_percent, 3)} % · axis ratio ${fmt(r.axis_ratio, 3)} · long axis ${fmt(r.angle, 3)}° from ${nx} towards ${ny}`, onclick: (e) => toggle(key, e, r), onmouseenter: () => hoverSpot(f, key), onmouseleave: () => hoverSpot(f, null) },
+          h('td', { class: 'txt' }, `${detLabel(f, r.det).replace('Detector ', 'D')}·${r.spot_id}`), h('td', {}, pos(r.at[0], r.err[0])), h('td', {}, pos(r.at[1], r.err[1])), h('td', {}, `${fmt(r.fwhm_major, 2)}×${fmt(r.fwhm_minor, 2)}`), h('td', {}, fmt(r.snr, 2)), h('td', { style: r.warning ? 'color:var(--warn)' : '' }, r.r_squared == null ? '–' : r.r_squared.toFixed(2))); }))
         : h('div', { class: 'note', style: 'margin-top:6px' }, Object.keys(f.spots).length ? 'No spots above the threshold.' : 'Run Detect and fit to characterize fluorescent spots (rotated elliptical Gaussians on a local background).'),
       facts.map((t) => h('div', { class: 'note', style: 'margin-top:6px' }, t)),
       h('div', { class: 'row wrap', style: 'margin-top:8px' },
@@ -1894,16 +1897,13 @@ function hoverSpot(f, key) {
   drawPlot(f);
 }
 
-// The units of the stored X and Y axes, before any swap for display.
-function axisUnits(f) {
-  const m = f.data[f.detector]?.map;
-  return [m?.x_label, m?.y_label].map((l) => (friendlyAxis(l || '').match(/\[([^\]]+)\]/)?.[1] || ''));
-}
+// A fitted spot with its position, errors and angle along the named axes of its map.
+const reportedSpot = (ax, s, det) => ({ ...s, det, at: reportPair(ax, s.center_x, s.center_y), err: reportPair(ax, s.center_x_err, s.center_y_err), angle: reportAngle(ax, s.angle_deg) });
 function spotTable(f, rows) {
-  const sorted = [...rows].sort((a, b) => a.center_x - b.center_x || a.center_y - b.center_y);
-  const [ux, uy] = axisUnits(f), u = (label, unit) => (unit ? `${label} (${unit})` : label), w = ux === uy ? ux : '';
-  return [['Spot', 'Detector', u('X', ux), u('X error', ux), u('Y', uy), u('Y error', uy), u('FWHM major', w), u('FWHM minor', w), 'Angle (°)', 'SNR', 'R²', 'Map', 'Note'].join('\t'),
-    ...sorted.map((r) => [r.spot_id, detLabel(f, r.det), fmt(r.center_x, 7), r.center_x_err == null ? '' : fmt(r.center_x_err, 2), fmt(r.center_y, 7), r.center_y_err == null ? '' : fmt(r.center_y_err, 2), fmt(r.fwhm_major, 3), fmt(r.fwhm_minor, 3), fmt(r.angle_deg, 3), fmt(r.snr, 3), fmt(r.r_squared, 3), f.spots[r.det]?.map || '', r.warning || ''].join('\t'))].join('\n');
+  const sorted = [...rows].sort((a, b) => a.at[0] - b.at[0] || a.at[1] - b.at[1]);
+  const { units: [ux, uy], names: [nx, ny] } = mapAxes(f.data[f.detector]?.map), u = (label, unit) => (unit ? `${label} (${unit})` : label), w = ux === uy ? ux : '';
+  return [['Spot', 'Detector', u(nx, ux), u(`${nx} error`, ux), u(ny, uy), u(`${ny} error`, uy), u('FWHM major', w), u('FWHM minor', w), `Angle from ${nx} (°)`, 'SNR', 'R²', 'Map', 'Note'].join('\t'),
+    ...sorted.map((r) => [r.spot_id, detLabel(f, r.det), fmt(r.at[0], 7), r.err[0] == null ? '' : fmt(r.err[0], 2), fmt(r.at[1], 7), r.err[1] == null ? '' : fmt(r.err[1], 2), fmt(r.fwhm_major, 3), fmt(r.fwhm_minor, 3), fmt(r.angle, 3), fmt(r.snr, 3), fmt(r.r_squared, 3), f.spots[r.det]?.map || '', r.warning || ''].join('\t'))].join('\n');
 }
 
 // One shift between the detectors from every spot both of them see.
@@ -1915,20 +1915,21 @@ function spotOffsetCard(f) {
     f.spotShiftKey = key; f.spotShift = undefined;
     call('spot_offset', { first: lists[0], second: lists[1] }, { quiet: true }).then((r) => { if (f.spotShiftKey === key) { f.spotShift = r; emit('insp'); } });
   }
-  const r = f.spotShift, [ux, uy] = axisUnits(f);
+  const r = f.spotShift, ax = mapAxes(f.data[f.detector]?.map), [ux, uy] = ax.units, [nx, ny] = ax.names;
   const card = h('div', { class: 'card pad', style: 'display:flex;flex-direction:column;gap:8px' },
     h('span', { style: 'font-weight:600' }, `Offset of ${detLabel(f, d2)} from ${detLabel(f, d1)}`));
   if (r === undefined) { card.append(h('span', { class: 'spinner' })); return card; }
   if (!r) { card.append(h('div', { class: 'note' }, 'Not enough matching spots. At least two spots that both detectors see completely are needed.')); return card; }
   const warn = (t) => h('div', { class: 'note', style: 'color:var(--warn)' }, t), n = r.pairs.length;
+  const d = reportPair(ax, r.dx, r.dy), de = reportPair(ax, r.dx_err, r.dy_err);
   const v = (x, e, u) => displayValue(e == null ? Number(x.toPrecision(2)) : x, e, u).withUnit;
-  card.append(h('div', { class: 'kv' }, h('span', { class: 'k' }, 'ΔX'), h('span', { class: 'v' }, v(r.dx, r.dx_err, ux)), h('span', { class: 'k' }, 'ΔY'), h('span', { class: 'v' }, v(r.dy, r.dy_err, uy)),
+  card.append(h('div', { class: 'kv' }, h('span', { class: 'k' }, `Δ${nx}`), h('span', { class: 'v' }, v(d[0], de[0], ux)), h('span', { class: 'k' }, `Δ${ny}`), h('span', { class: 'v' }, v(d[1], de[1], uy)),
     h('span', { class: 'k' }, 'Spots matched'), h('span', { class: 'v', title: r.pairs.map(([a, b]) => `${a} ↔ ${b}`).join('\n') }, `${n} of ${r.usable[0]} and ${r.usable[1]}`)));
   if (n < 3) card.append(warn('Only two spots matched, so a chance match is possible. Check them on the map.'));
   if (r.rival >= n) card.append(warn(`Another offset matches ${r.rival} spots just as well. Treat this one as a guess.`));
   if (r.change) {
-    const c = r.change, side = c.along.toUpperCase(), u = c.along === 'x' ? ux : uy;
-    card.append(warn(`The offset is not the same everywhere: along ${side}, from ${fmt(c.range[0], 5)} to ${fmt(c.range[1], 5)} ${u}, ΔX goes from ${v(c.from[0], null, ux)} to ${v(c.to[0], null, ux)} and ΔY from ${v(c.from[1], null, uy)} to ${v(c.to[1], null, uy)} (chance ${fmt(100 * c.p, 2)} % if it were constant). Drift during the scan or a tilt between the two images would do this.`));
+    const c = r.change, k = (c.along === 'x') !== ax.flip ? 0 : 1, side = ax.names[k], u = ax.units[k], from = reportPair(ax, ...c.from), to = reportPair(ax, ...c.to);
+    card.append(warn(`The offset is not the same everywhere: along ${side}, from ${fmt(c.range[0], 5)} to ${fmt(c.range[1], 5)} ${u}, Δ${nx} goes from ${v(from[0], null, ux)} to ${v(to[0], null, ux)} and Δ${ny} from ${v(from[1], null, uy)} to ${v(to[1], null, uy)} (chance ${fmt(100 * c.p, 2)} % if it were constant). Drift during the scan or a tilt between the two images would do this.`));
   }
   card.append(h('div', { class: 'note' }, 'Error-weighted mean over the matched spots, second detector minus first. The ± includes how much the spots disagree. Spots cut by the map edge are left out.'));
   return card;
@@ -1946,14 +1947,15 @@ function spotCompareCard(f, sel) {
     call('compare_spots', { a: { ...use[0], path: f.path, detector: use[0].det, source: f.spotOpts.source }, b: { ...use[1], path: f.path, detector: use[1].det, source: f.spotOpts.source }, mode: f.mode }, { quiet: true })
       .then((r) => { f.spotCmp = r; emit('insp'); });
   }
-  const c = f.spotCmp, unit = axisUnits(f)[0] === axisUnits(f)[1] ? axisUnits(f)[0] : '';
+  const c = f.spotCmp, ax = mapAxes(f.data[f.detector]?.map), unit = ax.units[0] === ax.units[1] ? ax.units[0] : '';
   const off = (v, e) => displayValue(v, e ?? null, unit).withUnit;
   if (!c) { card.append(h('span', { class: 'spinner' })); return card; }
+  const d = reportPair(ax, c.dx, c.dy), de = reportPair(ax, c.dx_err, c.dy_err);
   card.append(h('div', { class: 'kv' },
-    h('span', { class: 'k' }, 'Center offset ΔX'), h('span', { class: 'v' }, off(c.dx, c.dx_err)), h('span', { class: 'k' }, 'Center offset ΔY'), h('span', { class: 'v' }, off(c.dy, c.dy_err)),
+    h('span', { class: 'k' }, `Center offset Δ${ax.names[0]}`), h('span', { class: 'v' }, off(d[0], de[0])), h('span', { class: 'k' }, `Center offset Δ${ax.names[1]}`), h('span', { class: 'v' }, off(d[1], de[1])),
     h('span', { class: 'k' }, '|Δ|'), h('span', { class: 'v', title: 'Pixels: Δx and Δy each divided by that axis\'s own pixel spacing' }, `${off(c.distance, c.distance_err)}${c.distance_px ? ` (≈ ${fmt(c.distance_px, 2)} px)` : ''}`),
     h('span', { class: 'k' }, 'FWHM ratio (major, minor)'), h('span', { class: 'v' }, `${fmt(c.fwhm_major_ratio, 3)}, ${fmt(c.fwhm_minor_ratio, 3)}`),
-    h('span', { class: 'k' }, 'Angle difference'), h('span', { class: 'v' }, `${fmt(c.angle_diff, 3)}°`), h('span', { class: 'k' }, 'Amplitude ratio'), h('span', { class: 'v' }, fmt(c.amplitude_ratio, 3)),
+    h('span', { class: 'k' }, 'Angle difference'), h('span', { class: 'v' }, `${fmt(ax.flip ? -c.angle_diff : c.angle_diff, 3)}°`), h('span', { class: 'k' }, 'Amplitude ratio'), h('span', { class: 'v' }, fmt(c.amplitude_ratio, 3)),
     h('span', { class: 'k' }, 'Local profile correlation'), h('span', { class: 'v', title: c.profile_correlation_note || '' }, c.profile_correlation_note ? 'n/a' : fmt(c.profile_correlation, 3))),
   h('div', { class: 'note' }, `Offsets of the fitted centres, second minus first. The ± is 1σ from the two fits; it leaves out stage drift and any real difference in spot shape. ${auto ? 'Using the only spot on each detector.' : ''}`));
   return card;

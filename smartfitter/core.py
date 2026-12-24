@@ -2355,6 +2355,35 @@ def export_results(ws: Workspace, req: dict) -> dict:
     return {"written": [str(p) for p in written], "folder": str(folder), "warnings": warnings}
 
 
+_STAGE_AXIS = re.compile(r"^Stage ([XYZ])\b")
+
+
+def _named_spot(row: dict, labels) -> dict:
+    """A fitted spot for the CSV: positions under the names of the map's axes, stage axes in the order X, Y, Z.
+
+    Spots are fitted along the stored axes, and most scans store Y first, so ``center_x`` is not Stage X there."""
+    first, second = ([str(v) for v in labels] if labels and len(labels) == 2 and all(labels) else ["first axis", "second axis"])
+    pairs = [(first, "center_x"), (second, "center_y")]
+    angle = row.get("angle_deg")
+    letters = [_STAGE_AXIS.match(v) for v in (first, second)]
+    if all(letters) and letters[0][1] > letters[1][1]:
+        pairs.reverse()
+        if angle is not None:
+            angle = 90.0 - ((float(angle) + 90.0) % 180.0 - 90.0)
+            angle = angle - 180.0 if angle > 90.0 else angle
+    out = {k: row.get(k) for k in ("detector", "detector_label", "spot_id", "polarity") if k in row}
+    for name, key in pairs:
+        out[name], out[f"{name} error"] = row.get(key), row.get(f"{key}_err")
+    out[f"angle from {pairs[0][0].split(' [')[0]} (deg)"] = angle
+    used = {"center_x", "center_y", "center_x_err", "center_y_err", "angle_deg", *out}
+    return {**out, **{k: v for k, v in row.items() if k not in used}}
+
+
+def _raw_axis_names(ds) -> list[str]:
+    tr = next(iter(ds.detectors.values()))
+    return [_map_axis_label(tr, 0, "x"), _map_axis_label(tr, 1, "y_coord")] if tr.scan_dim == "scan2d" else ["x", "y_coord"]
+
+
 def _export_files(ws: Workspace, req: dict, out_dir: Path) -> tuple[list[str], list[str]]:
     """Write every requested export into ``out_dir``; returns the files and any warnings."""
     stem = req["stem"]
@@ -2411,6 +2440,8 @@ def _export_files(ws: Workspace, req: dict, out_dir: Path) -> tuple[list[str], l
         "fit_spec": req.get("fit_spec"),
         "fit": req.get("fit"),
         "spots": req.get("spots"),
+        # center_x of a spot lies along the first of these, center_y along the second, angle_deg from first to second.
+        "spot_axes": req.get("spot_axes"),
         "map_comparison": req.get("map_comparison"),
         "plot_state": req.get("plot_state"),
         "provenance": req.get("provenance"),
@@ -2503,7 +2534,7 @@ def _export_files(ws: Workspace, req: dict, out_dir: Path) -> tuple[list[str], l
             with p.open("w", newline="", encoding="utf-8") as fh:
                 w = csv.writer(fh)
                 w.writerow(
-                    ["detector_id", "detector_label", "x", "y_coord", "signal", "reference", "contrast", "difference"]
+                    ["detector_id", "detector_label", *_raw_axis_names(ds), "signal", "reference", "contrast", "difference"]
                 )
                 for det, tr in ds.detectors.items():
                     if tr.scan_dim == "scan2d" and tr.signal2d is not None and tr.reference2d is not None:
@@ -2590,7 +2621,7 @@ def _export_files(ws: Workspace, req: dict, out_dir: Path) -> tuple[list[str], l
         written.append(str(p))
     if req.get("spots_csv") and req.get("spots"):
         p = out_dir / f"{stem}__spots.csv"
-        rows = req["spots"]
+        rows = [_named_spot(row, req.get("spot_axes")) for row in req["spots"]]
         keys = [k for k in rows[0].keys()] if rows else []
         with p.open("w", newline="", encoding="utf-8") as fh:
             w = csv.DictWriter(fh, fieldnames=keys)
@@ -2601,15 +2632,16 @@ def _export_files(ws: Workspace, req: dict, out_dir: Path) -> tuple[list[str], l
         mc = req.get("map_comparison") or map_overlay(ws, *req["map_comparison_request"])
         p = out_dir / f"{stem}__map_comparison.csv"
         xe, ye = mc["x_edges"], mc["y_edges"]
+        first, second = mc.get("x_label") or "x", mc.get("y_label") or "y"
         prim, sec, rgba = mc["cells"]["primary"], mc["cells"]["secondary"], mc["cells"]["rgba"]
         with p.open("w", newline="", encoding="utf-8") as fh:
             w = csv.writer(fh)
             w.writerow(
                 [
-                    "x_low",
-                    "x_high",
-                    "y_low",
-                    "y_high",
+                    f"{first} low",
+                    f"{first} high",
+                    f"{second} low",
+                    f"{second} high",
                     "primary_recorded",
                     "secondary_recorded",
                     "red",
