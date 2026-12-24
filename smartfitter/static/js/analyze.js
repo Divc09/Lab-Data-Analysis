@@ -29,6 +29,8 @@ import { SECTIONS, SECTION_HINT, sectionOf, toolList, reorder, sectionFor, part,
 import { setUi } from './layout.js';
 import { connect, refreshViews } from './views.js';
 import { shelf } from './dock.js';
+import { motionOff } from './layout.js';
+import { snapshot, glide, stopGlide, showGhost, roll } from './morph.js';
 import { besideCuts, dressMap, drawEdges, bindEdges } from './mapedges.js';
 import { measuredHere, kinds, tagName, sinceMap } from './mapmarks.js';
 
@@ -40,6 +42,15 @@ let fftEl = null; // readout span showing the FFT dominant frequency
 let readoutLive = null; // span in the readout bar that hover updates in place (null when something is pinned)
 const overlayCache = {};
 
+// The plot keeps up with its card while a panel moves: as often as drawing it allows, and at most every other frame's worth of time.
+let sizing = 0, lastCost = 0;
+function followSize() {
+  if (sizing) return;
+  sizing = requestAnimationFrame(() => {
+    const go = () => { sizing = 0; const f = active(); if (!f || !plotEl.isConnected || !roomy(plotEl) || !plotEl.data) return; const t = performance.now(); if (kindOf(f) === '2d') drawPlot(f, true); else { stopGlide(plotEl); Plotly.relayout(plotEl, { width: plotEl.clientWidth, height: plotEl.clientHeight }); } lastCost = performance.now() - t; };
+    lastCost > 14 ? setTimeout(go, lastCost) : go();
+  });
+}
 export function plotDiv() {
   if (!plotEl) {
     plotEl = h('div', { class: 'plot' });
@@ -48,7 +59,7 @@ export function plotDiv() {
       if (!roomy(plotEl)) return;
       if (plotPending) { plotPending = false; const f = active(); if (f) drawPlot(f); }
       else if (plotEl.data) {
-        Plotly.Plots.resize(plotEl);
+        followSize();
         // Once the size settles, place the legend and results box again for the new shape.
         clearTimeout(resizeTimer);
         resizeTimer = setTimeout(() => { const f = active(); if (f && plotEl.isConnected && S.view === 'analyze') drawPlot(f); }, 180);
@@ -222,6 +233,11 @@ export function resetView(f) {
 let settle = null;
 connect({
   iterations: (f, list) => setIterationSelection(f, list),
+  // The iteration pointed at in the picture, over its mean on the plot. Only while the plot shows the values as measured.
+  highlight: (f, i) => {
+    const it = f?.data[f.detector]?.iterations, p = f?.proc, plain = it && kindOf(f) === '1d' && !p.steps?.length && !p.roi_min && !p.roi_max && !f.display.invert && f.fitSpec && !plotEl?._fullLayout?.yaxis2;
+    showGhost(plotEl, i === null || !plain ? null : { x: (f.data[f.detector].raw.x || []).map(xDisplay(f, comparisonFiles(f)).transform), y: it.values[i], color: '#E0851B' });
+  },
   cross: (f, at) => { f.map.cursor = at; refreshViews(); clearTimeout(settle); settle = setTimeout(() => emit(), 120); },
 });
 
@@ -483,7 +499,7 @@ function plotSection(f) {
   return card;
 }
 
-function drawPlot(f) {
+function drawPlot(f, now = false) {
   const el = plotDiv();
   const k = kindOf(f);
   let fig;
@@ -510,11 +526,13 @@ function drawPlot(f) {
     plotPending = false;
     if (k !== '2d') autoPlace(fig, el.clientWidth, el.clientHeight); else { placePanels(fig, el.clientWidth, el.clientHeight); forgetConstraints(el); }
     // The double-click editor owns all text: native editing steals its second click and prints hints on empty titles.
+    const before = k === '2d' ? null : snapshot(el);
     Plotly.react(el, fig.data, fig.layout, plotConfig({ edits: { ...plotConfig().edits, titleText: false, axisTitleText: false, legendText: false } }));
     bindPlot(el);
+    if (k === '2d') stopGlide(el); else glide(el, before);
     if (k === '2d') { fitColorbars(el).then(() => { rememberMapRanges(el); drawEdges(f, el, fig.panels); }); drawCuts(f); }
   };
-  requestAnimationFrame(attempt);
+  if (now) attempt(); else requestAnimationFrame(attempt);
 }
 
 function drawCuts(f) {
@@ -1029,9 +1047,14 @@ function toolPanel(f, insp, k) {
   body.append(pane);
   panel.append(resultHeader(f, true), h('div', { class: 'thead', 'data-lift': `s:${cur}`, title: 'Drag out to make it a popup' }, h('b', {}, name), h('span', { class: 'note ellip' }, SECTION_HINT[cur]),
     h('button', { class: 'ibtn sm', title: 'Show as a popup', 'aria-label': `Show ${name} as a popup`, onclick: () => liftOut(`s:${cur}`) }, icon('popout', 14))), body);
+  if (insp.dataset.cur !== cur && !motionOff()) body.classList.add('enter'); insp.dataset.cur = cur;
+  rollResult(f, panel);
   if (cur === 'result' && !f.fit?.[f.detector]) body.prepend(h('div', { class: 'note' }, 'No fit yet. Run it above or with Ctrl+F.'));
   done();
 }
+// The headline value rolls to its new digits when the same file is fitted again.
+const said = new WeakMap();
+function rollResult(f, panel) { const el = panel.querySelector('.result-main'); if (!el) return; const now = el.textContent; roll(el, said.get(f)); said.set(f, now); }
 const TOOL_DRAG = 'application/x-sf-tool';
 // The old panel is still needed for a moment: its scroll position and the field being typed in are carried over.
 function mountTools(insp, column, panel) { const old = h('div', {}); old.append(...insp.childNodes); insp.keep = old; insp.append(column, panel); }
