@@ -190,6 +190,7 @@ def fit_rabi_envelope(
     best = None
     best_cost = np.inf
     y_span = max(float(np.nanpercentile(fit_amp, 95) - np.nanpercentile(fit_amp, 5)), 1e-9)
+    agreeing = 0
     for seed in seeds:
         seed = np.clip(np.asarray(seed, dtype=float), lower, upper)
         try:
@@ -199,13 +200,19 @@ def fit_rabi_envelope(
                 bounds=(lower, upper),
                 loss="soft_l1",
                 f_scale=max(1e-9, 0.08 * y_span),
-                max_nfev=10000,
+                # Amplitudes ~0.01 next to times ~1000 ns: without scaling some starts crept for thousands of steps
+                # (10+ s for a curve that is only drawn on request).
+                x_scale="jac",
+                max_nfev=1000,
             )
         except Exception:
             continue
+        agreeing = agreeing + 1 if abs(res.cost - best_cost) <= 1e-5 * res.cost else (1 if res.cost < best_cost else agreeing)
         if res.cost < best_cost:
             best = res
             best_cost = float(res.cost)
+        if agreeing >= 4:
+            break
     if best is None:
         return {"success": False, "message": "Rabi envelope optimizer did not run", **baseline_payload, "source": source}
 
@@ -383,13 +390,15 @@ def _adaptive_pulse_times(params: Mapping[str, float]) -> tuple[float, float] | 
     def cycles(u: float) -> float:
         return f0 * u + 0.5 * chirp1 * u * u + (chirp2 * u * u * u) / 3.0
 
-    upper = max(4.0 / f0, 20.0)
-    for _ in range(12):
+    # The rate has to stay positive only up to the pi pulse; what the polynomial does later does not matter here.
+    upper = 0.5 / f0
+    for _ in range(40):
         grid = np.linspace(0.0, upper, 512)
-        rate = f0 + chirp1 * grid + chirp2 * grid * grid
-        if np.all(rate > 0.0) and cycles(upper) >= 0.5:
+        if np.any(f0 + chirp1 * grid + chirp2 * grid * grid <= 0.0):
+            return None
+        if cycles(upper) >= 0.5:
             break
-        upper *= 2.0
+        upper *= 1.25
     else:
         return None
     try:
@@ -400,12 +409,37 @@ def _adaptive_pulse_times(params: Mapping[str, float]) -> tuple[float, float] | 
     return float(pi2), float(pi)
 
 
+def adaptive_pulse_time_errors(params: Mapping[str, float], names, covariance) -> dict[str, float]:
+    """1-sigma errors of the adaptive-model pulse times, from the full fit covariance (first order).
+
+    The pulse time u solves cycles(u; f0, chirp1, chirp2) = K, so du/dp = -(d cycles/dp) / rate(u). The programmed
+    duration delay + u also carries the delay's variance and its correlation with the rate.
+    """
+    times = _adaptive_pulse_times(params)
+    names = list(names)
+    wanted = ["f0", "chirp1", "chirp2", "delay"]
+    if times is None or covariance is None or any(n not in names for n in wanted):
+        return {}
+    cov = np.asarray(covariance, dtype=float)[np.ix_([names.index(n) for n in wanted], [names.index(n) for n in wanted])]
+    out = {}
+    for key, u in zip(("pi_over_2_time_ns", "pi_time_ns"), times):
+        rate = float(params["f0"]) + float(params["chirp1"]) * u + float(params["chirp2"]) * u * u
+        grad = -np.array([u, u**2 / 2.0, u**3 / 3.0, 0.0]) / rate
+        for name, g in ((key, grad), (f"programmed_{key}", grad + np.array([0.0, 0.0, 0.0, 1.0]))):
+            variance = float(g @ cov @ g)
+            if np.isfinite(variance) and variance > 0.0:
+                out[f"{name}_err"] = float(np.sqrt(variance))
+    return out
+
+
 def build_rabi_nv_metrics(
     params: Mapping[str, float],
     *,
     metadata: Mapping[str, object] | None = None,
     errors: Mapping[str, float] | None = None,
+    covariance=None,
 ) -> dict[str, float]:
+    """``covariance``: (parameter names, matrix) of the fit, for the adaptive model's pulse-time errors."""
     freq_candidates = [(name, float(params[name])) for name in ("f0", "f", "f1", "f2") if name in params and float(params[name]) > 0.0]
     metrics: dict[str, float] = {}
     if not freq_candidates:
@@ -467,6 +501,8 @@ def build_rabi_nv_metrics(
             if adaptive_times is None:
                 metrics["pi_time_ns_err"] = float(pi_err)
                 metrics["pi_over_2_time_ns_err"] = float(0.5 * pi_err)
+    if adaptive_times is not None and covariance is not None:
+        metrics.update(adaptive_pulse_time_errors(params, *covariance))
     if errors is not None and "delay" in errors:
         delay_err = _safe_float(errors.get("delay"))
         if delay_err is not None:

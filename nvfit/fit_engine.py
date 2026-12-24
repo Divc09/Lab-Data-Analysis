@@ -34,6 +34,12 @@ class FitResult:
     model_func: Callable | None = field(default=None, repr=False, compare=False)
 
 
+# Built-in models whose phi* enters only as a phase in radians (custom expressions may use phi differently).
+_COSINE_MODELS = {
+    "RabiCosine", "RabiLongDamped", "RabiPhaseRamp", "RabiChirp", "RamseySimple", "RamseySimpleDrift",
+    "RamseyHyperfine", "RamseyHyperfineDrift", "RamseyHyperfineN15", "RamseyHyperfineN15Drift", "RamseyExtended",
+}
+
 # Each parameter stuck on a bound costs a candidate this much BIC. A BIC difference of 10 is conventionally "very
 # strong" evidence, so a bound hit loses near-ties but cannot make Auto pick a clearly worse description of the data.
 BOUND_HIT_BIC_COST = 10.0
@@ -336,6 +342,11 @@ def fit_model_multistart(
         covariance[np.ix_(free, free)] = np.nan
     hits = bound_hit_flags(p_opt, lower_arr, upper_arr)
     hits = [bool(h and not f) for h, f in zip(hits, fixed)]
+    # cos(... + phi) repeats every 2 pi; report the equivalent phase in (-pi, pi] so repeated fits agree.
+    controls = current_parameter_controls(model_name) or {}
+    for i, name in enumerate(param_names):
+        if name in ("phi", "phi1", "phi2") and not fixed[i] and name not in controls and model_name in _COSINE_MODELS:
+            p_opt[i] = np.pi - (np.pi - p_opt[i]) % (2 * np.pi)
 
     message = str(best.message)
     if failed_attempts:

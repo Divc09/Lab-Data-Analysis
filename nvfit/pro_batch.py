@@ -350,7 +350,12 @@ def _extract_nv_metrics(exp_type: str, result: FitResult, trace_metadata: dict |
             physical_params = {
                 k: float(v) for k, v in dict(result.extras.get("rabi_physical_reference_params", {})).items()
             }
-        metrics.update(build_rabi_nv_metrics(physical_params, metadata=trace_metadata, errors=e))
+        metrics.update(
+            build_rabi_nv_metrics(
+                physical_params, metadata=trace_metadata, errors=e,
+                covariance=(result.param_names, result.covariance) if "delay" in p and result.covariance is not None else None,
+            )
+        )
         if isinstance(result.extras, dict):
             metrics.update(rabi_envelope_metrics(result.extras.get("rabi_envelope")))
         if "tau" in p:
@@ -406,7 +411,7 @@ def _extract_nv_metrics(exp_type: str, result: FitResult, trace_metadata: dict |
         for key in list(metrics):
             # Metadata pulse timings already carry explicit ns; only model-derived quantities scale.
             if (
-                key.endswith("_ns")
+                key.endswith(("_ns", "_ns_err"))
                 and key not in ("pi_pulse_ns", "tau_ns", "rf2_duration_ns")
                 and isinstance(metrics[key], (int, float))
             ):

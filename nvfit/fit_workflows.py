@@ -40,6 +40,7 @@ from .models import (
     t1_rise_stretched_model,
 )
 from .ramsey import estimate_ramsey_frequency
+from .seeding import scan_damped_oscillation
 from .rabi_utils import extract_rabi_dead_time_ns, fit_rabi_envelope
 
 if TYPE_CHECKING:
@@ -200,14 +201,26 @@ def _apply_locks(
             upper[i] = value
 
 
-def _spin_echo_seed_and_bounds(exp_type: str, tspan: float) -> tuple[list[float], list[float], np.ndarray]:
-    lower = [-0.2, -0.2, 1.0, 0.5]
-    if exp_type == "DynamicDecoupling":
-        upper = [0.2, 0.2, max(200000.0, 8.0 * tspan), 5.0]
-        seed0 = np.array([0.0, 0.0, max(1000.0, tspan / 3.0), 1.5])
-    else:
-        upper = [0.2, 0.2, 20000.0, 5.0]
-        seed0 = np.array([0.0, 0.0, max(100.0, tspan / 3.0), 1.5])
+def _level_bounds(y: np.ndarray | None, usual: float) -> tuple[float, float, float]:
+    """Limits (offset low, offset high, largest amplitude) that hold for contrast and for raw counts.
+
+    ``usual`` is the fixed limit meant for contrast; it stays the minimum, so contrast fits are unaffected.
+    """
+    if y is None or not np.any(np.isfinite(y)):
+        return -usual, usual, usual
+    lo, hi = float(np.nanmin(y)), float(np.nanmax(y))
+    span = hi - lo
+    return min(-usual, lo - 2.0 * span), max(usual, hi + 2.0 * span), max(usual, 4.0 * span)
+
+
+def _spin_echo_seed_and_bounds(
+    exp_type: str, tspan: float, y: np.ndarray | None = None
+) -> tuple[list[float], list[float], np.ndarray]:
+    y0_lo, y0_hi, amp = _level_bounds(y, 0.2)
+    lower = [y0_lo, -amp, min(1.0, 1e-3 * tspan) if tspan > 0 else 1.0, 0.5]
+    dynamic = exp_type == "DynamicDecoupling"
+    upper = [y0_hi, amp, max(200000.0 if dynamic else 20000.0, 8.0 * tspan), 5.0]
+    seed0 = np.array([0.0, 0.0, max(1000.0 if dynamic else 100.0, tspan / 3.0), 1.5])
     return lower, upper, seed0
 
 
@@ -553,6 +566,35 @@ def _weighted_fit_quality(y: np.ndarray, y_fit: np.ndarray, weights: np.ndarray)
     return wr2, wrmse
 
 
+RABI_MAX_NFEV = 3000  # converging starts need a few hundred
+
+
+def _nyquist(x: np.ndarray) -> float:
+    """Highest frequency these x values can tell apart from a slower one: 1 / (2 · smallest step)."""
+    steps = np.diff(np.unique(np.asarray(x, dtype=float)))
+    steps = steps[steps > 1e-3 * np.median(steps)] if len(steps) else steps  # rounding is not a real step
+    return 0.5 / float(np.min(steps)) if len(steps) else float("inf")
+
+
+def _rabi_frequency_bounds(f0: float, x: np.ndarray, usual=(0.01, 0.2)) -> tuple[float, float]:
+    """``usual`` limits in GHz, widened when the scan shows a slower or faster oscillation, and never above the
+    Nyquist frequency: a faster fit is an alias that passes through the same points with a wrong pi time."""
+    lo, hi = min(usual[0], 0.3 * f0), max(usual[1], 1.7 * f0)
+    hi = min(hi, 1.02 * _nyquist(x))
+    return min(lo, 0.5 * hi), hi
+
+
+def _rabi_cosine_jac(x, c, a, T, beta, f, phi):
+    """The damped cosine is the chirped model with zero chirp, so it shares that analytic Jacobian."""
+    return rabi_chirp_jac(x, c, a, T, beta, f, 0.0, phi)[:, [0, 1, 2, 3, 4, 6]]
+
+
+def _scanned_cosine_starts(x: np.ndarray, y: np.ndarray, weights, f_lo: float, f_hi: float) -> list[np.ndarray]:
+    """Starts for y0 + A exp(-(x/T)^beta) cos(2 pi f x + phi) from a frequency x decay-time scan."""
+    found = scan_damped_oscillation(x, y, f_min=f_lo, f_max=f_hi, weights=weights)
+    return [np.array([g.base[0], g.amplitude, g.tau, g.n, g.f, g.phase]) for g in found]
+
+
 def _fit_rabi_constant_reference(x: np.ndarray, y: np.ndarray, weights: np.ndarray | None, n_starts: int) -> FitResult:
     rng = np.random.default_rng(71)
     x_fit = _rabi_fit_axis(x)
@@ -560,14 +602,18 @@ def _fit_rabi_constant_reference(x: np.ndarray, y: np.ndarray, weights: np.ndarr
     a0 = float(0.5 * (np.percentile(y, 95) - np.percentile(y, 5)))
     f0 = _rabi_frequency_seed(x, y)
     names = ["y0", "A", "T", "beta", "f", "phi"]
-    lower = [-1.0, 0.0, 1.0, 0.1, 1.0 / 100.0, -10.0 * np.pi]
-    upper = [1.0, 1.0, 1e6, 4.0, 1.0 / 5.0, 10.0 * np.pi]
+    y0_lo, y0_hi, amp_hi = _level_bounds(y, 1.0)
+    f_lo, f_hi = _rabi_frequency_bounds(f0, x)
+    lower = [y0_lo, 0.0, 1.0, 0.1, f_lo, -10.0 * np.pi]
+    upper = [y0_hi, amp_hi, 1e6, 4.0, f_hi, 10.0 * np.pi]
     seed0 = np.array([c0, max(a0, 1e-4), max(600.0, float(np.ptp(x)) * 3.0), 1.2, f0, 0.0])
     scale = _scaled_perturbation(lower, upper)
-    seeds = [seed0 + rng.normal(0, scale) for _ in range(max(8, n_starts // 2))]
+    seeds = _scanned_cosine_starts(x_fit, y, weights, f_lo, f_hi)
+    seeds += [seed0 + rng.normal(0, scale) for _ in range(max(8, n_starts // 2))]
     result = fit_model_multistart(
         model_name="RabiCosine",
         model_func=rabi_cosine_decay_model,
+        jac_func=_rabi_cosine_jac,
         x=x_fit,
         y=y,
         param_names=names,
@@ -575,6 +621,9 @@ def _fit_rabi_constant_reference(x: np.ndarray, y: np.ndarray, weights: np.ndarr
         upper=upper,
         seeds=seeds,
         weights=weights,
+        x_scale="jac",
+        max_nfev=RABI_MAX_NFEV,
+        stop_after_agreeing=5,
         selection_note="reference constant-frequency damped cosine Rabi fit",
     )
     result.extras.update({"x_offset_ns": float(np.min(x)), "rabi_model_family": "constant"})
@@ -595,8 +644,9 @@ def _fit_rabi_long_damped(x: np.ndarray, y: np.ndarray, weights: np.ndarray | No
     amp_bound = max(0.12, 5.0 * max(a0, float(np.percentile(y, 95) - np.percentile(y, 5)), 1e-4))
     f_half_width = max(0.004, 0.18 * max(f0, 1e-5))
     names = ["y0", "A", "T", "beta", "f", "phi"]
-    lower = [-1.0, -amp_bound, 20.0, 0.3, max(5e-5, f0 - f_half_width), -8.0 * np.pi]
-    upper = [1.0, amp_bound, max(1e6, 20.0 * span), 4.0, min(0.2, f0 + f_half_width), 8.0 * np.pi]
+    y0_lo, y0_hi, _ = _level_bounds(y, 1.0)
+    lower = [y0_lo, -amp_bound, 20.0, 0.3, max(5e-5, f0 - f_half_width), -8.0 * np.pi]
+    upper = [y0_hi, amp_bound, max(1e6, 20.0 * span), 4.0, min(0.2, f0 + f_half_width), 8.0 * np.pi]
     if lower[4] >= upper[4]:
         lower[4], upper[4] = max(5e-5, 0.5 * f0), min(0.2, 1.5 * f0)
     decay_guesses = [max(80.0, span / 10.0), max(150.0, span / 6.0), max(250.0, span / 3.0), max(400.0, span / 2.0)]
@@ -617,6 +667,8 @@ def _fit_rabi_long_damped(x: np.ndarray, y: np.ndarray, weights: np.ndarray | No
     result = fit_model_multistart(
         model_name="RabiLongDamped",
         model_func=rabi_cosine_decay_model,
+        jac_func=_rabi_cosine_jac,
+        x_scale="jac",
         x=x_fit,
         y=y,
         param_names=names,
@@ -657,11 +709,17 @@ def _fit_rabi_phase_ramp(x: np.ndarray, y: np.ndarray, weights: np.ndarray | Non
     f0 = _rabi_frequency_seed(x, y)
     span = max(float(np.ptp(x)), 1.0)
     names = ["y0", "A", "T", "beta", "f", "tau_ramp", "phi"]
-    lower = [-1.0, 0.0, 1.0, 0.1, 1.0 / 1000.0, 0.01, -10.0 * np.pi]
-    upper = [1.0, 1.0, 1e6, 4.0, 1.0 / 3.0, max(200.0, span), 10.0 * np.pi]
+    y0_lo, y0_hi, amp_hi = _level_bounds(y, 1.0)
+    f_lo, f_hi = _rabi_frequency_bounds(f0, x, usual=(1.0 / 1000.0, 1.0 / 3.0))
+    lower = [y0_lo, 0.0, 1.0, 0.1, f_lo, 0.01, -10.0 * np.pi]
+    upper = [y0_hi, amp_hi, 1e6, 4.0, f_hi, max(200.0, span), 10.0 * np.pi]
     seed0 = np.array([c0, max(a0, 1e-4), max(span, 100.0), 1.0, f0, min(15.0, 0.1 * span), 0.0])
     scale = np.array([0.01, 0.25 * max(a0, 1e-4), 0.35 * span, 0.25, 0.08 * max(f0, 1e-4), 0.08 * span, 0.7])
-    seeds = []
+    seeds = [
+        np.array([y0, a, T, beta, f, ramp, phi + 2 * np.pi * f * ramp])
+        for y0, a, T, beta, f, phi in _scanned_cosine_starts(x_fit, y, weights, lower[4], upper[4])[:2]
+        for ramp in (0.15 / f, 0.5 / f)
+    ]
     for i in range(max(8, n_starts)):
         seed = seed0.copy()
         seed[2] = [max(40.0, 0.5 * span), max(80.0, span), max(120.0, 2.0 * span)][i % 3]
@@ -680,6 +738,8 @@ def _fit_rabi_phase_ramp(x: np.ndarray, y: np.ndarray, weights: np.ndarray | Non
         seeds=seeds,
         weights=weights,
         x_scale="jac",
+        max_nfev=RABI_MAX_NFEV,
+        stop_after_agreeing=4,
         selection_note="selected phase-ramp Rabi model",
     )
     result.extras.update({"rabi_model_family": "phase_ramp"})
@@ -708,7 +768,7 @@ def _fit_rabi_adaptive(
     dx = max(float(np.median(np.diff(np.sort(x_fit)))) if len(x_fit) > 1 else 1.0, 1e-6)
     c0 = float(np.median(y))
     a0 = max(float(0.5 * (np.percentile(y, 95) - np.percentile(y, 5))), 1e-5)
-    f_seed = _rabi_frequency_seed(x_fit, y)
+    f_seed = min(_rabi_frequency_seed(x_fit, y), _nyquist(x_fit))
     alpha_seed = 0.0
     if chirped_reference is not None:
         cp = {name: float(value) for name, value in zip(chirped_reference.param_names, chirped_reference.params)}
@@ -722,13 +782,17 @@ def _fit_rabi_adaptive(
     delay_seed = float(np.clip(delay_seed, 0.0, delay_upper))
 
     f_lo = max(5e-4, 0.55 * f_seed)
-    f_hi = min(0.333, max(1.65 * f_seed, f_lo + 5e-4))
-    chirp1_bound = max(5e-6, 1.5 * max(f_seed, 1e-4) / span)
-    chirp2_bound = max(5e-9, 2.0 * max(f_seed, 1e-4) / (span * span))
+    f_hi = max(min(0.333, max(1.65 * f_seed, f_lo + 5e-4), 1.02 * _nyquist(x_fit)), 1.1 * f_lo)
+    # The rate can only change over the part of the scan that still oscillates, which may be much shorter.
+    found = _scanned_cosine_starts(x_fit - float(np.min(x_fit)), y, weights, f_lo, f_hi)
+    alive = min(span, 3.0 * float(found[0][2])) if found else span
+    chirp1_bound = max(5e-6, 1.5 * max(f_seed, 1e-4) / alive)
+    chirp2_bound = max(5e-9, 2.0 * max(f_seed, 1e-4) / (alive * alive))
     amp_bound = max(0.2, 6.0 * a0)
     names = ["y0", "A", "T", "beta", "f0", "chirp1", "chirp2", "delay"]
-    lower = [-1.0, 0.0, dx, 0.1, f_lo, -chirp1_bound, -chirp2_bound, 0.0]
-    upper = [1.0, amp_bound, max(1e6, 20.0 * span), 4.0, f_hi, chirp1_bound, chirp2_bound, delay_upper]
+    y0_lo, y0_hi, _ = _level_bounds(y, 1.0)
+    lower = [y0_lo, 0.0, dx, 0.1, f_lo, -chirp1_bound, -chirp2_bound, 0.0]
+    upper = [y0_hi, amp_bound, max(1e6, 20.0 * span), 4.0, f_hi, chirp1_bound, chirp2_bound, delay_upper]
 
     base = np.array([c0, a0, max(span, 100.0), 1.0, f_seed, alpha_seed, 0.0, delay_seed], dtype=float)
     structured: list[np.ndarray] = []
@@ -771,8 +835,9 @@ def _fit_rabi_adaptive(
         seeds=structured,
         weights=weights,
         loss="linear",
-        max_nfev=10000,
+        max_nfev=RABI_MAX_NFEV,
         x_scale="jac",
+        stop_after_agreeing=5,
         selection_note="selected adaptive pulse-area Rabi model",
     )
     result.extras.update(
@@ -792,6 +857,9 @@ def _rabi_adaptive_pathology(result: FitResult, x: np.ndarray) -> str:
     if not required <= set(p):
         return "adaptive candidate rejected: missing pulse-area parameters"
     u_max = max(float(np.max(x) - p["delay"]), 0.0)
+    if p.get("T", 0.0) > 0.0 and p.get("beta", 0.0) > 0.0:
+        # Once the envelope is below 2% nothing oscillates, so the rate there is unconstrained and irrelevant.
+        u_max = min(u_max, max(p["T"] * np.log(50.0) ** (1.0 / p["beta"]) - p["delay"], 1.0 / max(p["f0"], 1e-9)))
     u = np.linspace(0.0, u_max, 256)
     freq = p["f0"] + p["chirp1"] * u + p["chirp2"] * u * u
     if not np.all(np.isfinite(freq)) or float(np.min(freq)) <= 0.0:
@@ -811,8 +879,10 @@ def _fit_rabi_chirp(x: np.ndarray, y: np.ndarray, weights: np.ndarray | None, n_
     a0 = float(0.5 * (np.percentile(y, 95) - np.percentile(y, 5)))
     f0 = _rabi_frequency_seed(x, y)
     names = ["y0", "A", "T", "beta", "f", "alpha", "phi"]
-    lower = [-1.0, 0.0, 1.0, 0.1, 1.0 / 100.0, -1e-3, -10.0 * np.pi]
-    upper = [1.0, 1.0, 1e6, 4.0, 1.0 / 5.0, 1e-3, 10.0 * np.pi]
+    y0_lo, y0_hi, amp_hi = _level_bounds(y, 1.0)
+    f_lo, f_hi = _rabi_frequency_bounds(f0, x)
+    lower = [y0_lo, 0.0, 1.0, 0.1, f_lo, -1e-3, -10.0 * np.pi]
+    upper = [y0_hi, amp_hi, 1e6, 4.0, f_hi, 1e-3, 10.0 * np.pi]
     seed0 = np.array([c0, max(a0, 1e-4), max(800.0, float(np.ptp(x)) * 3.0), 1.2, f0, 0.0, 0.0])
     scale = _scaled_perturbation(lower, upper)
     seeds = [seed0 + rng.normal(0, scale) for _ in range(max(8, n_starts // 2))]
@@ -1620,7 +1690,7 @@ def _fit_non_ramsey_impl(
 
     if exp_type in ("SpinEcho", "DynamicDecoupling"):
         names = ["y0", "A", "T2", "n"]
-        lower, upper, seed0 = _spin_echo_seed_and_bounds(trace_experiment_type or exp_type, tspan)
+        lower, upper, seed0 = _spin_echo_seed_and_bounds(trace_experiment_type or exp_type, tspan, y)
         seed0[0] = y0
         seed0[1] = yamp
         _apply_locks(names, lower, upper, seed0, locks)
@@ -1638,6 +1708,7 @@ def _fit_non_ramsey_impl(
                 upper=upper,
                 seeds=seeds,
                 weights=w_sem,
+                x_scale="jac",
                 selection_note="selected stretched-exponential decay model",
             )
         )
@@ -1710,7 +1781,7 @@ def _fit_non_ramsey_impl(
         )
 
     names = ["y0", "A", "T2", "n"]
-    lower, upper, seed0 = _spin_echo_seed_and_bounds("SpinEcho", tspan)
+    lower, upper, seed0 = _spin_echo_seed_and_bounds("SpinEcho", tspan, y)
     seed0[0] = y0
     seed0[1] = yamp
     rng = np.random.default_rng(37)
