@@ -2,7 +2,7 @@
 import { call, onBusy, busyState } from './api.js';
 import { S, emit, subscribe, active, openFile, reloadFile, followFinalFile, undo, redo, canUndo, canRedo, sessionDoc, applySession, detLabel, addOverlay, removeOverlay, addCompareItem, compareFile, isDirty, markClean, commit, byAcquisition, useCustomCompare } from './state.js';
 import { filePresentation, makePrimary } from './seriescontrol.js';
-import { h, mount, icon, toast, modal, contextMenu, fmt, fmtTime, fmtDate, basename, dirname, tag, debounce } from './util.js';
+import { h, mount, icon, toast, modal, contextMenu, fmt, fmtTime, fmtDate, basename, dirname, tag, debounce, statusLine } from './util.js';
 import { renderAnalyze, renderInspector, runFit, runFitScoped, saveResults, copyFigure, resetView, ALT_TABS, kindOf, currentFigure } from './analyze.js';
 import { renderCompare, hasCompareTrend, hasCompareOverlay, saveCompareTrend, copyCompareOverlay } from './compare.js';
 import { renderFigure, exportFigure } from './figure.js';
@@ -152,7 +152,7 @@ function renderStatus() {
   mount(els.status,
     h('span', {}, `${Object.keys(S.files).length} file${Object.keys(S.files).length === 1 ? '' : 's'} open${f ? ` · ${detLabel(f, f.detector)} · ${f.mode}` : ''}`),
     S.library.watching ? h('span', { class: 'row', style: 'gap:5px;color:var(--ok)' }, h('span', { class: 'watch-dot' }), 'Watching folder') : null,
-    busy,
+    busy, statusLine(),
     h('span', { class: 'sp' }),
     h('span', { title: 'Press ? for all shortcuts' }, '? shortcuts'),
     h('span', { class: 'mono' }, `v${S.version}`));

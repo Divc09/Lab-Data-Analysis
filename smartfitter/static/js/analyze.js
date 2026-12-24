@@ -1105,10 +1105,11 @@ function resultCard(f, fit) {
     tiles.length ? h('div', { class: 'g2' }, tiles) : null,
     h('div', { class: 'kv' }, h('span', { class: 'k', title: 'Fraction of the data variance the fit explains (1 = perfect). Close to 1 is necessary but not sufficient: a wrong model can still score high on a large, clean signal, and a flat or noisy trace scores low even when the fit is right. Check the residuals too.' }, 'R²'), h('span', { class: 'v' }, fmt(fit.r2, 5)),
       h('span', { class: 'k', title: 'Root-mean-square residual, in the y units of the fitted data. Compare it with the point-to-point noise: about equal is good; much larger means the model misses structure.' }, 'RMSE'), h('span', { class: 'v' }, fmt(fit.rmse, 4)),
-      h('span', { class: 'k', title: 'Tests whether neighbouring residuals are correlated (range 0–4). ≈ 2: residuals look like random noise (good). Well below 2 (≲ 1.5): runs of same-sign residuals, so the model misses a feature, there is drift, or smoothing was applied. Well above 2 (≳ 2.5): residuals alternate sign point to point.' }, 'Durbin–Watson'), h('span', { class: 'v' }, fmt(fit.dw, 3)),
+      sci.dwRow(fit),
       h('span', { class: 'k', title: 'Information criteria: n·ln(RSS/n) plus a penalty per free parameter (AIC 2k, BIC k·ln n; BIC penalises extra parameters more). Only differences matter, and only between fits of the same data and range. Lower is better: Δ ≳ 2 is a mild preference, Δ ≳ 10 is strong. Use them to choose between models (e.g. 1 vs 2 peaks), not to judge one fit on its own.' }, 'AIC / BIC'), h('span', { class: 'v' }, `${fmt(fit.aic, 5)} / ${fmt(fit.bic, 5)}`),
       h('span', { class: 'k', title: 'Number of fitted parameters sitting on a bound. Should be 0. A hit means the true best value may lie outside the allowed range and that parameter (and its error bar) is unreliable: widen the bound or fix the parameter.' }, 'Bound hits'), h('span', { class: 'v' }, String(fit.bound_hits)), sci.weightsRows(fit), sci.chi2Rows(fit)),
     sci.chi2Note(fit),
+    residualNote(f, fit),
     fit.status !== 'PASS' ? h('div', { class: 'note', style: 'color:var(--warn)' }, fit.reason) : null,
     identifiabilityCard(fit),
     peakReviewCard(fit, f),
@@ -1119,6 +1120,27 @@ function resultCard(f, fit) {
     h('div', { class: 'row' }, h('button', { class: 'btn', style: 'flex:1;justify-content:center', onclick: () => copyText(slidesTable(f, fit), 'Results copied as a table for slides') }, 'Copy for slides'),
       h('button', { class: 'btn', style: 'flex:1;justify-content:center', onclick: () => copyText(notebookText(f, fit), 'Results copied for your notebook') }, 'Copy to notebook')));
   return card;
+}
+
+// The residual verdict with a way to look: show the residual panel, and pin the outliers so they can be judged
+// (and excluded, if there is a reason to) on the plot.
+function residualNote(f, fit) {
+  const shown = kindOf(f) === '1d' ? xDisplay(f, comparisonFiles(f)) : { transform: (x) => x, unit: f.info.x_unit || 's' };
+  const v = sci.residualVerdict(fit, (x) => `${fmt(shown.transform([x])[0], 5)} ${prettyUnit(shown.unit || '')}`.trim());
+  if (!v) return null;
+  const xs = f.data[f.detector]?.proc?.x || [];
+  const at = v.outliers.map((o) => xs.findIndex((x) => Math.abs(x - o.x) <= 1e-9 * Math.max(1, Math.abs(o.x)))).filter((i) => i >= 0);
+  const mark = () => {
+    const trace = plotEl?.data?.find((t) => t.meta?.key === 'data');
+    if (!trace) return;
+    f.pins = at.filter((i) => i < trace.x.length).map((i) => ({ x: trace.x[i], y: trace.y[i], i, key: 'data' }));
+    f.layers.res = true; f.layersTouched = true; emit();
+  };
+  return h('div', { style: 'display:flex;flex-direction:column;gap:6px' },
+    v.lines.map((t) => h('div', { class: 'note', style: v.level === 'warn' ? 'color:var(--warn)' : '' }, t)),
+    v.level === 'warn' ? h('div', { class: 'row wrap', style: 'gap:6px' },
+      f.layers.res ? null : h('button', { class: 'btn sm', onclick: () => { f.layers.res = true; f.layersTouched = true; emit(); } }, 'Show residuals'),
+      at.length ? h('button', { class: 'btn sm', title: 'Pins the points on the plot. Pinned points can be excluded from the bar under the plot.', onclick: mark }, `Mark ${at.length === 1 ? 'the point' : 'the points'} on the plot`) : null) : null);
 }
 
 function slidesTable(f, fit) {

@@ -111,8 +111,29 @@ export function weightsField(f, set, fam) {
 // kv rows for the result card: which weighting the fit actually used.
 export function weightsRows(fit) {
   const applied = fit?.extras?.sem_weights_applied;
+  const tail = fit?.extras?.tail_weights; // Ramsey fits count late points less
   const v = applied === true ? 'Iteration SEM' : applied === false ? 'None (no per-iteration SEM in file)' : 'None (equal)';
-  return [h('span', { class: 'k', title: 'Weighting used by this fit result (not the current setting).' }, 'Weights'), h('span', { class: 'v' }, v)];
+  return [h('span', { class: 'k', title: `Weighting used by this fit result (not the current setting).${tail ? ' Ramsey fits also count late points less.' : ''}` }, 'Weights'),
+    h('span', { class: 'v' }, tail ? `${applied === true ? 'Iteration SEM; ' : ''}${tail}` : v)];
+}
+
+// Durbin–Watson beside the value this model would give for pure noise, which is 2 only when nothing is fitted.
+export function dwRow(fit) {
+  const c = fit.residual_check;
+  return [h('span', { class: 'k', title: `Tests whether neighbouring residuals are correlated (range 0–4). Lower than expected: runs of same-sign residuals, so the model misses a feature, there is drift, or the data were smoothed. Higher: residuals alternate from point to point.${c ? ` Independent noise fitted with this model at these x values gives ${fmt(c.dw_expected, 3)} ± ${fmt(c.dw_sd, 2)}.` : ' About 2 is typical of independent noise.'}` }, 'Durbin–Watson'),
+    h('span', { class: 'v' }, c ? `${fmt(c.dw, 3)} (expect ${fmt(c.dw_expected, 3)})` : fmt(fit.dw, 3))];
+}
+
+// What the residuals say, in words. Returns { level: 'ok' | 'warn', lines: [text], outliers }, or null without a check.
+export function residualVerdict(fit, xText = (x) => fmt(x, 5)) {
+  const c = fit?.residual_check;
+  if (!c || c.p_low === null || c.p_low === undefined) return null;
+  if (fit.provenance?.fit_target === 'smoothed') return { level: 'ok', outliers: [], lines: ['Smoothing correlates neighbouring points, so the residual check does not apply to this fit.'] };
+  const lines = [], chance = (p) => (p < 0.001 ? '< 0.1%' : `${fmt(100 * p, 2)}%`);
+  if (c.p_low < 0.01) lines.push(`Neighbouring residuals follow each other (chance from noise alone: ${chance(c.p_low)}). The model misses a feature or a drift, and the quoted errors are probably too small.`);
+  else if (c.p_high < 0.01) lines.push(`Residuals alternate from point to point more than noise does (chance: ${chance(c.p_high)}).`);
+  if (c.outliers.length) lines.push(`${c.outliers.length === 1 ? 'One point is' : `${c.outliers.length} points are`} far from the fit: ${c.outliers.slice(0, 4).map((o) => `x = ${xText(o.x)} (${Math.abs(o.t) > 20 ? 'over 20' : fmt(Math.abs(o.t), 2)}σ)`).join(', ')}${c.outliers.length > 4 ? ` and ${c.outliers.length - 4} more` : ''}.`);
+  return lines.length ? { level: 'warn', lines, outliers: c.outliers } : { level: 'ok', outliers: [], lines: ['Residuals look like independent noise, with no outliers.'] };
 }
 
 // kv rows for the result card (empty when the fit has no reduced chi-squared).

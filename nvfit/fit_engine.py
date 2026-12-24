@@ -8,7 +8,7 @@ from typing import Callable, Iterable
 import numpy as np
 from scipy.optimize import least_squares
 
-from .diagnostics import aic, bic, bound_hit_flags, durbin_watson, r_squared, rmse
+from .diagnostics import aic, bic, bound_hit_flags, durbin_watson, r_squared, residual_check, rmse
 
 
 @dataclass
@@ -32,6 +32,7 @@ class FitResult:
     free_mask: list[bool] | None = None
     uncertainty: dict[str, object] = field(default_factory=dict)
     model_func: Callable | None = field(default=None, repr=False, compare=False)
+    residual_check: dict | None = None  # diagnostics.residual_check of this fit
 
 
 # Built-in models whose phi* enters only as a phase in radians (custom expressions may use phi differently).
@@ -327,6 +328,7 @@ def fit_model_multistart(
     p_err = np.zeros(len(p_opt))  # locked parameters are exact, not estimated
     covariance = np.zeros((len(p_opt), len(p_opt)))
     cov_info: dict[str, float | str] = {"method": "unavailable (no residual degrees of freedom)", "loss": loss}
+    checked = None
     if dof >= 1:
         # The plain residual Jacobian, not best.jac (which SciPy has already rescaled by the robust loss).
         if jac_func is not None:
@@ -334,6 +336,9 @@ def fit_model_multistart(
         else:
             plain_jac = numeric_jacobian(lambda p: w_sqrt * model_func(x, *full(p)), best.x)
         cov, cov_info = robust_covariance(plain_jac, best.fun, dof, loss=loss, f_scale=float(f_scale))
+        # A parameter held by its limit was not free to follow the data, so its direction is not a fitted one.
+        inside = ~np.asarray(bound_hit_flags(p_opt, lower_arr, upper_arr), dtype=bool)[free]
+        checked = residual_check(-best.fun, plain_jac[:, inside], x)  # best.fun is fit - data
         covariance[np.ix_(free, free)] = cov
         p_err[free] = np.sqrt(np.maximum(np.diag(cov), 0.0))  # NaN propagates for unidentifiable parameters
     else:
@@ -371,6 +376,7 @@ def fit_model_multistart(
         covariance=covariance,
         free_mask=free.tolist(),
         model_func=model_func,
+        residual_check=checked,
         uncertainty={
             **cov_info,
             "scale": "relative (estimated from the residuals)",

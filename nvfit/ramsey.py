@@ -285,6 +285,8 @@ def fit_ramsey_physics_first(
             continue
         if name == "RamseyExtended" and not locks:
             _order_components(candidate)
+        if np.any(x_ns > 2200):
+            candidate.extras["tail_weights"] = "0.7 beyond 2200 ns, 0.5 beyond 3200 ns"
         if sem is not None:
             nfree = sum(candidate.free_mask) if candidate.free_mask is not None else len(candidate.params)
             chi2 = reduced_chi2(y, candidate.y_fit, sem, nfree)

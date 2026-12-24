@@ -188,6 +188,7 @@ class PreparedFit:
             aic=aic(target, pred, nfree, weights),
             bic=bic(target, pred, nfree, weights),
             durbin_watson=durbin_watson(target - pred),
+            residual_check=None,  # it described the subset, not the full target
             extras=extras,
             message=best.message
             + f"\nRobust subset: {label}; candidates scored on the full prepared target with its weights.",

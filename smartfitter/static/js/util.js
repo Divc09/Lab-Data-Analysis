@@ -115,7 +115,16 @@ export const debounce = (fn, ms = 200) => { let t; return (...a) => { clearTimeo
 export const num = (v) => { if (v === '' || v === null || v === undefined) return null; const n = Number(String(v).replace(/[^\d.eE+\-−]/g, '').replace('−', '-')); return Number.isFinite(n) ? n : null; };
 
 // ---- feedback ----
+// Short "it worked" messages go to one line in the status bar, where they cover nothing. Everything else pops up.
+let okLine = null, okTimer = 0;
+export const statusLine = () => (okLine = okLine || h('span', { class: 'status-msg', role: 'status' }));
 export function toast(msg, kind = '', ms = 3800) {
+  if (kind === 'ok' && okLine?.isConnected && !document.querySelector('.modal-back') && String(msg).length <= 110 && !String(msg).includes('\n')) {
+    okLine.textContent = String(msg); okLine.title = String(msg);
+    okLine.classList.remove('show'); void okLine.offsetWidth; okLine.classList.add('show'); // restart the highlight
+    clearTimeout(okTimer); okTimer = setTimeout(() => { okLine.textContent = ''; okLine.classList.remove('show'); }, ms * 2);
+    return;
+  }
   let box = document.querySelector('.toasts');
   if (!box) { box = h('div', { class: 'toasts' }); document.body.appendChild(box); }
   // Repeats of a visible message refresh it (with a ×n count) instead of stacking; at most 3 non-error notices show.

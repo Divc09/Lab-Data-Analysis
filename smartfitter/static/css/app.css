@@ -37,6 +37,9 @@ a { color: #7DBBF5; }
 .body { flex: 1; display: flex; min-height: 0; }
 .status { height: 26px; flex: none; display: flex; align-items: center; gap: 14px; padding: 0 12px; border-top: 1px solid var(--line); background: var(--bar); font-size: 11.5px; color: var(--text3); }
 .status .busy { color: var(--accent); }
+.status-msg { color: var(--ok); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
+.status-msg.show { animation: okflash 1.2s ease-out; }
+@keyframes okflash { from { background: var(--okBg); box-shadow: 0 0 0 4px var(--okBg); } to { background: transparent; box-shadow: none; } }
 
 /* controls */
 .btn { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 10px; border-radius: 6px; border: 1px solid var(--line2); background: var(--panel2); color: var(--text); font-size: 12.5px; cursor: pointer; white-space: nowrap; text-decoration: none; }

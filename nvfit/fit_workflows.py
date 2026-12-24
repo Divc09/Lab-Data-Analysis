@@ -1496,6 +1496,7 @@ def _rescale_odmr_result(result: FitResult, y_scale: float, extras: dict[str, ob
         free_mask=result.free_mask,
         uncertainty=result.uncertainty,
         model_func=result.model_func,
+        residual_check=result.residual_check,
     )
 
 

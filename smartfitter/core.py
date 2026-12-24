@@ -1288,6 +1288,7 @@ def _fit_payload(tr, x, y, exp_type, result, candidates=None, elapsed=0.0, analy
             "aic": result.aic,
             "bic": result.bic,
             "dw": result.durbin_watson,
+            "residual_check": result.residual_check,
             "bound_hits": int(sum(result.bound_hits)),
             "params": params,
             "metrics": metrics,
