@@ -74,9 +74,10 @@ function newFileState(path, info, settings) {
   };
 }
 
-// Acquisition time (ms) for chronological ordering: the timestamp in the file name (acquisition start) when present,
-// otherwise the save time. Short "MMDD_HHMM" names take the year from the save time. NaN when neither is known.
+// Acquisition time (ms) for chronological ordering: the run start recorded in the file (info.started), else the
+// timestamp in the file name, otherwise the save time. Short "MMDD_HHMM" names take the year from the save time. NaN when neither is known.
 export function acquisitionTime(info = {}, path = '') {
+  if (Number.isFinite(info.started)) return info.started * 1000;
   const modified = Number.isFinite(info.mtime) ? info.mtime * 1000 : NaN;
   const name = info.name || String(path).split(/[\\/]/).pop() || '';
   const full = name.match(/(?:^|[^\d])(20\d{2})(\d{2})(\d{2})[_-]?(\d{2})(\d{2})(\d{2})(?!\d)/);

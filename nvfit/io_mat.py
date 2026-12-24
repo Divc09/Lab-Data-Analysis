@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 import re
 from types import SimpleNamespace
@@ -8,6 +9,8 @@ from typing import Any, Literal
 
 import numpy as np
 from scipy.io import loadmat
+
+from .matlab_objects import decode_loaded
 
 
 DataMode = Literal["contrast", "signal", "reference", "difference", "raw_signal"]
@@ -974,6 +977,10 @@ def _extract_snapshot_metadata(raw: dict[str, Any]) -> dict[str, object]:
         if detector2_avg_png:
             metadata["detector2_average_contrast_png"] = detector2_avg_png
         metadata.update(_stage_position(meta))
+        for attr_name, key in (("runStartTime", "run_started_at"), ("savedAt", "saved_at")):
+            when = getattr(meta, attr_name, None)
+            if isinstance(when, datetime):
+                metadata[key] = when.isoformat()  # the acquisition PC's clock
         error_info = getattr(meta, "errorInfo", None)
         error_identifier = _safe_text_attr(error_info, "identifier")
         error_message = _safe_text_attr(error_info, "message")
@@ -1193,7 +1200,9 @@ def _time_trace_numeric(obj: object, field: str) -> np.ndarray:
 
 
 def _time_trace_saved_value(value: object) -> object:
-    """Keep portable metadata without trying to decode MATLAB MCOS datetimes."""
+    """Keep portable metadata: datetimes as ISO text, MATLAB objects that cannot be decoded as a note."""
+    if isinstance(value, datetime):
+        return value.isoformat()
     if hasattr(value, "_fieldnames"):
         return {key: _time_trace_saved_value(getattr(value, key)) for key in value._fieldnames}
     if isinstance(value, np.ndarray):
@@ -1773,7 +1782,7 @@ def _detector_failure(
 
 
 class _V73Opaque:
-    """A MATLAB class object in a v7.3 file (datetime, string...), kept undecoded like scipy's MatlabOpaque."""
+    """A MATLAB class object in a v7.3 file that cannot be decoded (table...), like scipy's MatlabOpaque."""
 
     def __init__(self, matlab_class: str) -> None:
         self.matlab_class = matlab_class
@@ -1811,12 +1820,14 @@ def _as_loadmat_value(value: Any) -> Any:
 
 
 def load_mat_file(path: str | Path) -> dict[str, Any]:
-    """Read a .mat file of either format into loadmat's struct-object form; v7.3 uses the HDF5 reader."""
+    """Read a .mat file of either format into loadmat's struct-object form; v7.3 uses the HDF5 reader.
+
+    MATLAB datetimes, durations and strings arrive as Python ones (see matlab_objects)."""
     from .autofind import is_v73, read_mat
 
     if is_v73(path):
         return {key: _as_loadmat_value(value) for key, value in read_mat(path).items()}
-    return loadmat(Path(path), struct_as_record=False, squeeze_me=True)
+    return decode_loaded(loadmat(Path(path), struct_as_record=False, squeeze_me=True))
 
 
 def load_experiment_dataset(path: str | Path, mode: DataMode = "contrast", raw: dict[str, Any] | None = None) -> ExperimentDataset:

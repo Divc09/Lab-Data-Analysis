@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from . import core
 
+from datetime import datetime
 from pathlib import Path
 
 import numpy as np
@@ -23,6 +24,10 @@ def _is_struct(value) -> bool:
 
 
 def _fmt(value) -> str:
+    if value is None:  # a MATLAB NaT or <missing>
+        return "not set"
+    if isinstance(value, datetime):
+        return value.isoformat(sep=" ", timespec="milliseconds")
     if isinstance(value, (bytes, bytearray)):
         return value.decode(errors="replace")
     if isinstance(value, str):
@@ -42,7 +47,7 @@ def _flatten(value, prefix: str, out: list, depth: int, skip_numeric: bool) -> N
         for name in value._fieldnames:
             _flatten(getattr(value, name), f"{prefix}.{name}", out, depth + 1, skip_numeric)
         return
-    if isinstance(value, MatlabOpaque) or hasattr(value, "matlab_class"):  # MATLAB string/datetime objects cannot be decoded outside MATLAB
+    if isinstance(value, MatlabOpaque) or hasattr(value, "matlab_class"):  # tables, function handles...
         out.append([prefix, "(MATLAB object: open in MATLAB to read)"])
         return
     if isinstance(value, np.ndarray):
@@ -72,7 +77,7 @@ def _flatten(value, prefix: str, out: list, depth: int, skip_numeric: bool) -> N
                     )
                 return
             if value.size <= _MAX_ITEMS and all(
-                isinstance(v, (str, bytes, int, float, np.generic)) for v in value.ravel()
+                isinstance(v, (str, bytes, int, float, np.generic, datetime, type(None))) for v in value.ravel()
             ):
                 out.append([prefix, ", ".join(_fmt(v) for v in value.ravel())])
             elif value.size <= _MAX_ITEMS and depth < _MAX_DEPTH:

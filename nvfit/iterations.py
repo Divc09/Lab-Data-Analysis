@@ -179,6 +179,8 @@ def combine_datasets(load: Callable, recipe: dict, mode: str) -> ExperimentDatas
                         "appears in two runs (a checkpoint and its final file share them); no interpolation."},
                 "complete_iterations": len(provenance), "complete_iteration_indices": list(range(1, len(provenance) + 1)),
                 "target_iterations": len(provenance), "completed_iterations": len(provenance), "save_type": "combined", "run_status": "combined"}
+        for key in ("run_started_at", "saved_at"):  # one member's times, not the pool's
+            meta.pop(key, None)
         seed = replace(base, source_path=recipe["path"], file_name=recipe["name"], x_ns=common.copy(), raw_x=common.copy(),
                        y=np.zeros(len(common)), signal=np.zeros(len(common)), reference=np.zeros(len(common)),
                        y_sem=None, iteration_valid=None, metadata=meta, **matrices)

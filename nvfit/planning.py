@@ -9,6 +9,7 @@ validated predictions.
 from __future__ import annotations
 
 from dataclasses import replace
+from datetime import datetime
 import math
 import re
 
@@ -21,30 +22,35 @@ LORENTZIAN_SHOT_FACTOR = 4.0 / (3.0 * math.sqrt(3.0))  # CW-ODMR shot-noise pref
 HZ_PER_UNIT = {"Hz": 1.0, "kHz": 1e3, "MHz": 1e6, "GHz": 1e9}
 
 
-def acquisition_timing(source_path, iterations, points) -> dict:
-    """Wall-clock duration from the start stamp in the file name to the file's last save.
+def acquisition_timing(source_path, iterations, points, metadata=None) -> dict:
+    """Wall-clock duration from the run start to the last save: both as recorded in the file (``metadata``), else from
+    the start stamp in the file name to the file's modification time.
 
     The files record no per-iteration timestamps, so this is the only timing available. It includes every overhead
     (sweeps, RF switching, saves); a value derived from it is conservative. Returns nulls when no start stamp exists
     or the span is implausible (e.g. a copied file whose mtime is the copy time).
     """
     import os
-    from .scan_stack import parse_file_time
+    from .scan_stack import RECORDED_START, parse_file_time
 
     out = {"duration_s": None, "per_iteration_s": None, "per_point_s": None,
-           "source": "no start time in the file name; enter the time yourself"}
+           "source": "no start time in the file or its name; enter the time yourself"}
     try:
-        start, source = parse_file_time(source_path)
-        saved = os.path.getmtime(source_path)
+        saved = os.path.getmtime(source_path)  # also fails for combined runs, whose metadata is one member's
+        start, source = parse_file_time(source_path, metadata)
     except OSError:
         return out
-    if not source.startswith("filename") or not math.isfinite(start):
+    recorded = source == RECORDED_START
+    if not (recorded or source.startswith("filename")) or not math.isfinite(start):
         return out
+    if recorded and metadata.get("saved_at"):
+        saved = datetime.fromisoformat(metadata["saved_at"]).timestamp()
     duration = saved - start
     if not 0 < duration < 7 * 86400:
-        out["source"] = "file-name start and last save disagree (copied or edited file?); enter the time yourself"
+        out["source"] = "the start time and last save disagree (copied or edited file?); enter the time yourself"
         return out
-    out.update(duration_s=duration, source="estimated: last save minus the start time in the file name, includes overhead")
+    out.update(duration_s=duration, source=("measured: last save minus the start time, both recorded in the file" if recorded else
+                       "estimated: last save minus the start time in the file name") + ", includes overhead")
     if iterations and iterations > 0:
         out["per_iteration_s"] = duration / iterations
     if points and points > 0:

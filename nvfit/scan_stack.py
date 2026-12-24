@@ -30,6 +30,7 @@ from scipy.optimize import linear_sum_assignment
 from .scan_spots import detect_fluorescent_spots
 
 UNITS = "µm"
+RECORDED_START = "run start recorded in the file"
 FWHM_PER_SIGMA = 2.0 * math.sqrt(2.0 * math.log(2.0))
 
 
@@ -108,10 +109,13 @@ def metadata_axis_value(metadata: dict | None, axis: str) -> tuple[float | None,
     return None, ""
 
 
-def parse_file_time(path: str | Path) -> tuple[float, str]:
-    """Epoch seconds and source. Prefers a ``YYYYMMDD_HHMMSS`` stamp in the file name, then ``MMDD_HHMM``
-    at its start, else mtime."""
+def parse_file_time(path: str | Path, metadata: dict | None = None) -> tuple[float, str]:
+    """Epoch seconds and source. Prefers the run start recorded in the file (``metadata["run_started_at"]``), then a
+    ``YYYYMMDD_HHMMSS`` stamp in the file name, then ``MMDD_HHMM`` at its start, else mtime."""
     p = Path(path)
+    recorded = (metadata or {}).get("run_started_at")
+    if recorded:
+        return _dt.datetime.fromisoformat(str(recorded)).timestamp(), RECORDED_START
     try:
         mtime = p.stat().st_mtime
     except OSError:
@@ -323,7 +327,7 @@ def build_stack(
         third = next(iter(third_set)) if len(third_set) == 1 else ""
         file_name = Path(p).name
         tv, tsrc = _third_value(tr, file_name, third) if third else (None, "")
-        t, tsrc_time = parse_file_time(p)
+        t, tsrc_time = parse_file_time(p, getattr(tr, "metadata", None))
         slices.append(StackSlice(
             path=p, file_name=file_name, detector=getattr(tr, "detector_id", detector),
             axes=(str(axes[0]), str(axes[1])), axis_keys=keys,
@@ -612,7 +616,7 @@ def track_spots(
         if len(axes) != 2:
             warnings.append(f"{Path(p).name}: no two named scan axes; skipped.")
             continue
-        t, tsrc = parse_file_time(p)
+        t, tsrc = parse_file_time(p, getattr(tr, "metadata", None))
         files.append(StackSlice(p, Path(p).name, getattr(tr, "detector_id", detector), (str(axes[0]), str(axes[1])),
                                 (axis_key(axes[0]), axis_key(axes[1])), np.asarray(x, float), np.asarray(y, float),
                                 np.asarray(vals, float), "", None, "", t, tsrc))
@@ -635,7 +639,7 @@ def track_spots(
     keys = ref.axis_keys
     t0 = files[0].time
     if len({s.time_source for s in files}) > 1:
-        warnings.append("Mixed time sources (filename vs mtime); drift rate may be unreliable.")
+        warnings.append("Mixed time sources (recorded start, file name or save time); drift rate may be unreliable.")
     err_srcs = set()
 
     detections = [_detect_slice(s, kw) for s in files]

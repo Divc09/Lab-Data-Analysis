@@ -59,7 +59,7 @@ def fit_convergence(ws, path, detector, mode, proc=None, spec=None, target_perce
                              and {p["name"] for p in fit.get("params", [])} == names)
         rows.append(row)
     meta = tr.metadata or {}
-    timing = planning.acquisition_timing(tr.source_path, meta.get("completed_iterations") or matrix.shape[1], len(tr.x_ns))
+    timing = planning.acquisition_timing(tr.source_path, meta.get("completed_iterations") or matrix.shape[1], len(tr.x_ns), meta)
     return {
         "rows": rows, "summary": planning.convergence_summary(rows, target), "target_percent": float(target_percent),
         "selected": indices, "detector": tr.detector_id, "mode": mode, "model": baseline.get("model"),

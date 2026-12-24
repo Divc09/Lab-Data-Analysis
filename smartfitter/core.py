@@ -26,6 +26,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, replace
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -295,6 +296,12 @@ def stage_position(meta: dict) -> dict | None:
     return {a: float(v) for a, v in found.items() if v is not None} or None
 
 
+def run_started(meta: dict) -> float | None:
+    """Epoch seconds of the run start recorded in the file (the acquisition PC's clock); None in older files."""
+    when = meta.get("run_started_at")
+    return datetime.fromisoformat(when).timestamp() if when else None
+
+
 class Workspace:
     def __init__(self) -> None:
         self._lock = threading.RLock()
@@ -421,10 +428,10 @@ class Workspace:
         with self._lock:
             rec = self._disk_cache().get(key)
         if (rec and rec.get("mtime_ns") == mtime and rec.get("size") == size and rec.get("ino") == ino
-                and isinstance(rec.get("info"), dict) and "stage" in rec["info"]):  # older records lack the position
+                and isinstance(rec.get("info"), dict) and "started" in rec["info"]):  # older records lack the start time
             self._peek[key] = (stamp, rec["info"])
             return rec["info"]
-        info: dict[str, Any] = {"path": str(p), "name": p.name, "mtime": mtime / 1e9, "size": p.stat().st_size, "stage": None}
+        info: dict[str, Any] = {"path": str(p), "name": p.name, "mtime": mtime / 1e9, "size": p.stat().st_size, "stage": None, "started": None}
         try:
             ds = self.dataset(str(p), "contrast")
             tr = next(iter(ds.detectors.values()))
@@ -434,6 +441,7 @@ class Workspace:
                     "type": tr.experiment_type,
                     "tag": type_tag(tr),
                     "stage": stage_position(meta),
+                    "started": run_started(meta),
                     "dim": tr.scan_dim,
                     "detectors": len(ds.available_detectors),
                     "points": int(tr.z2d.size if tr.scan_dim == "scan2d" and tr.z2d is not None else len(tr.x_ns)),
@@ -576,6 +584,7 @@ def describe(ds: ExperimentDataset, tr: ExperimentTrace) -> dict:
             "type": tr.experiment_type,
             "tag": type_tag(tr),
             "stage": stage_position(meta),
+            "started": run_started(meta),
             "dim": tr.scan_dim,
             "fit_allowed": bool(tr.fit_allowed) or tr.experiment_type == "TimeTrace",
             "axes": list(tr.scan_axes),
@@ -1167,7 +1176,7 @@ def _rabi_calibration(tr, result, metrics: dict, x: np.ndarray, status: str, ana
                            "definition": RABI_DEFINITIONS[key]}
     from nvfit.scan_stack import parse_file_time
 
-    file_time, time_source = parse_file_time(tr.source_path) if Path(str(tr.source_path)).exists() else (float("nan"), "unavailable")
+    file_time, time_source = parse_file_time(tr.source_path, meta) if Path(str(tr.source_path)).exists() else (float("nan"), "unavailable")
     revision = (analysis or {}).get("source_revision") or {}
     return {
         "values": values,
@@ -1200,7 +1209,7 @@ def _odmr_sensitivity(tr, result, x, residuals) -> dict | None:
     except Exception as exc:
         return {"error": str(exc)}
     if out and "error" not in out:
-        out["timing"] = planning.acquisition_timing(tr.source_path, meta.get("completed_iterations"), len(np.asarray(tr.x_ns)))
+        out["timing"] = planning.acquisition_timing(tr.source_path, meta.get("completed_iterations"), len(np.asarray(tr.x_ns)), meta)
         out["rate_source"] = "mean reference counts/s of the file" if rate else "no count rate (file not saved per second)"
     return out
 

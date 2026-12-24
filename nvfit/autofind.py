@@ -2,7 +2,7 @@
 
 Raster rows follow the first loaded axis (MATLAB's slow x); columns follow the
 second. Positions are absolute stage micrometers. No regridding is performed.
-Opaque MATLAB objects are reported, not interpreted as numeric arrays.
+MATLAB datetimes and strings are decoded (matlab_objects); tables stay opaque and are only reported.
 """
 from __future__ import annotations
 
@@ -20,6 +20,7 @@ from scipy.io import loadmat
 from scipy.ndimage import convolve, label, maximum_filter
 
 from .map_comparison import axis_edges
+from .matlab_objects import CLASSES, UNREADABLE, decode_loaded, store_from_hdf5
 
 EPS = np.finfo(float).eps
 KINDS = ('coarse', 'confirm', 'refine', 'z', 'fine', 'patch', 'repeat', 'other')
@@ -64,16 +65,23 @@ def _read_mat(path: str | Path, names: list[str] | None = None) -> dict:
     """Load v5 structs/cells; v7.3 structs/cells use HDF5 references when available."""
     path = Path(path)
     if not is_v73(path):
-        raw = loadmat(path, struct_as_record=False, squeeze_me=True, variable_names=names)
+        wanted = None if names is None else [*names, '__function_workspace__']  # the values of datetimes and strings
+        raw = decode_loaded(loadmat(path, struct_as_record=False, squeeze_me=True, variable_names=wanted))
         return {k: _plain(v) for k, v in raw.items() if not k.startswith('__')}
     import h5py
 
     with h5py.File(path, 'r') as f:
+        objects = store_from_hdf5(f)
+
         def decode(obj):
             cls = obj.attrs.get('MATLAB_class', b'')
             if isinstance(cls, bytes):
                 cls = cls.decode()
-            # MATLAB class objects (datetime, string, table...) are references into MCOS storage, not data.
+            # MATLAB class objects are references into MCOS storage, not data; only some classes can be followed.
+            if cls in CLASSES and objects:
+                found = objects.decode(obj[()])
+                if found is not UNREADABLE:
+                    return found
             if cls in ('table', 'datetime', 'function_handle', 'string', 'duration', 'categorical') or 'MATLAB_object_decode' in obj.attrs:
                 return {'opaque': cls}
             if obj.attrs.get('MATLAB_empty', 0):
@@ -130,6 +138,8 @@ def number(value, default=None):
 
 
 def _timestamp(value):
+    if isinstance(value, datetime):
+        return value.timestamp()
     if isinstance(value, str):
         try:
             return datetime.fromisoformat(value.replace('Z', '+00:00')).timestamp()
@@ -451,7 +461,7 @@ class AutoFindStore:
         has_log = bool(l)
         warn = []
         if has_log:
-            warn.append('MATLAB object tables/datetimes are opaque. Visit geometry is reconstructed from coarse scans; candidate markers are recomputed detections or rejected pursuit-window centres, explicitly labelled by provenance.')
+            warn.append('MATLAB tables in the log cannot be read. Visit geometry is reconstructed from coarse scans; candidate markers are recomputed detections or rejected pursuit-window centres, explicitly labelled by provenance.')
         else:
             warn.append('no log: decisions unavailable; detector settings unknown, default metric is raw det1. Timeline intervals use scan metadata/save timestamps, not measured acquisition durations.')
         byname = {p.name.casefold(): p for p in files}
@@ -503,7 +513,10 @@ class AutoFindStore:
         if unlogged:
             times = [s['finished'] for s in unlogged]
             base = min(times)
-            if has_log and claimed:
+            log_start = _timestamp(l.get('startedAt'))  # L.scans.t counts from here
+            if log_start is not None:
+                base = log_start
+            elif has_log and claimed:
                 log_files = [Path(p) for p in claimed if p]
                 if log_files:
                     base = min(p.stat().st_mtime - s['t'] for s in scans if s['logged'] and s['path'] for p in [Path(s['path'])])
@@ -513,7 +526,7 @@ class AutoFindStore:
             for s in unlogged:
                 s['t'] = max(0, s['finished'] - base)
             if has_log:
-                warn.append(f'{len(unlogged)} unlogged saved scan(s), including interrupted/checkpoint evidence; times estimated from file mtime relative to logged saves.')
+                warn.append(f'{len(unlogged)} unlogged saved scan(s), including interrupted/checkpoint evidence; times estimated from when each was saved.')
         scans.sort(key=lambda s: s['t'])
         prev = 0.0
         diag = {str(d.get('scan')): d for d in records(l.get('diag'))}

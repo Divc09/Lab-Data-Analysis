@@ -150,17 +150,18 @@ function xValue(path, i) {
   return fileTime(path).ms;
 }
 
-// The .mat files store no acquisition timestamp. Prefer the YYYYMMDD_HHMMSS stamp in the file name (local
-// time the run was named), else the file modification (save) time, which copies and checkpoints change.
+// Prefer the run start recorded in the file, then the YYYYMMDD_HHMMSS stamp in the file name (local time the run was
+// named), else the file modification (save) time, which copies and checkpoints change.
 // A missing time stays NaN (the point is left out) instead of becoming the 1970 epoch.
 export function fileTime(path) {
+  const info = S.library.peeks[itemPath(path)] || compareFile(path)?.info || {};
+  if (Number.isFinite(info.started)) return { ms: info.started * 1000, source: 'recorded' };
   const m = basename(itemPath(path)).match(/(?:^|[^\d])(20\d{2})(\d{2})(\d{2})[_-]?(\d{2})(\d{2})(\d{2})(?!\d)/);
   if (m) {
     const [y, mo, d, hh, mi, ss] = m.slice(1).map(Number);
     const t = new Date(y, mo - 1, d, hh, mi, ss);
     if (t.getMonth() === mo - 1 && t.getDate() === d && hh < 24 && mi < 60 && ss < 60) return { ms: t.getTime(), source: 'name' };
   }
-  const info = S.library.peeks[itemPath(path)] || compareFile(path)?.info || {};
   // Short acquisition names (MMDD_HHMM...) use the same rule as the rest of the app (year from the save time).
   const saved = Number.isFinite(info.mtime) && info.mtime > 0 ? info.mtime * 1000 : NaN;
   const t = acquisitionTime({ mtime: info.mtime, name: basename(itemPath(path)) }, itemPath(path));
@@ -170,9 +171,11 @@ export function fileTime(path) {
 
 function timeAxisTitle(paths) {
   const sources = new Set(paths.map((p) => fileTime(p).source).filter((s) => s !== 'missing'));
+  if (sources.size === 1 && sources.has('recorded')) return 'Run start (local)';
   if (sources.size === 1 && sources.has('name')) return 'Time from file name (local)';
+  if (!sources.has('mtime') && sources.size) return 'Run start (recorded or from file name; local)';
   if (sources.size === 1) return 'File save time (modification time, local)';
-  return 'Time (file name where present, else save time; local)';
+  return 'Time (run start where known, else save time; local)';
 }
 
 // Switch source. Detaching keeps the current files and their fits as a custom set (fits re-checked against each

@@ -1,7 +1,7 @@
 // Day workspace: everything acquired in the current library folder, grouped by experiment type in order of
-// acquisition start (from the file name when it carries a time, else the save time), with batch fitting and a summary.
+// acquisition start (recorded in the file, else from its name, else the save time), with batch fitting and a summary.
 import { call } from './api.js';
-import { S, emit, openFile, acquisitionTime, byAcquisition, commitFigure } from './state.js';
+import { S, emit, openFile, acquisitionTime, commitFigure } from './state.js';
 import { h, mount, fmt, fmtPm, fmtDate, fmtTime, toast, basename, tag, TAG_COLORS } from './util.js';
 import { displayValue } from './unitdisplay.js';
 import { resultLines, openRange } from './plotstyle.js';
@@ -16,10 +16,13 @@ export const saveDaySummary = () => saveCsv(daySummaryRows());
 export const copyDaySummary = () => copyText(tableText(daySummaryRows()), 'Day summary copied');
 let stripEl;
 
-// Seconds. `fromName` tells whether this is the acquisition start or only the save time.
+const infoFor = (m) => S.library.peeks[m.path] || S.files[m.path]?.info || null;
+const timed = (m) => ({ mtime: m.mtime, started: infoFor(m)?.started });
+// Seconds. `from` says where the acquisition start was found; empty when only the save time is known.
 function startOf(m) {
-  const t = acquisitionTime({ mtime: m.mtime }, m.path) / 1000;
-  return { t: Number.isFinite(t) ? t : m.mtime, fromName: Number.isFinite(t) && t !== m.mtime };
+  const t = acquisitionTime(timed(m), m.path) / 1000;
+  const from = Number.isFinite(timed(m).started) ? 'recorded' : Number.isFinite(t) && t !== m.mtime ? 'file name' : '';
+  return { t: Number.isFinite(t) ? t : m.mtime, from };
 }
 const dayKey = (t) => new Date(t * 1000).toDateString();
 // "Oct 27 04:13 PM – 10:16 PM"; the second date appears only when it differs.
@@ -34,15 +37,15 @@ function dayFiles() {
   if (!lst) return [];
   // Rehone_* run scans (listed under their parent folder in the Library) belong to the same day's timeline.
   const runs = S.library.mergeRehone === false ? [] : (lst.groups || []).flatMap((g) => g.files);
-  return byAcquisition([...lst.files, ...runs], (m) => m, (m) => m.path ?? m)
-    .map((m) => ({ ...m, start: startOf(m), info: S.library.peeks[m.path] || S.files[m.path]?.info || null }));
+  return [...lst.files, ...runs].map((m) => ({ ...m, start: startOf(m), info: infoFor(m) }))
+    .sort((a, b) => a.start.t - b.start.t || a.name.localeCompare(b.name, undefined, { numeric: true }));
 }
 
 // Main fitted quantity for a file (first non-R² result line of its current detector's fit).
 function summaryOf(row) {
   const f = S.files[row.path];
   const info = row.info || {};
-  const out = { time: row.start.t, saved: row.mtime, fromName: row.start.fromName, path: row.path, name: basename(row.path), type: info.type || '…', tag: info.tag, qty: '', value: null, err: null, unit: '', r2: null, status: '', lines: [] };
+  const out = { time: row.start.t, saved: row.mtime, from: row.start.from, path: row.path, name: basename(row.path), type: info.type || '…', tag: info.tag, qty: '', value: null, err: null, unit: '', r2: null, status: '', lines: [] };
   if (info.error) { out.status = 'unreadable'; return out; }
   if (info.dim === 'scan2d') { out.status = '2D map (not fitted here)'; return out; }
   const fit = f?.fit?.[f.detector];
@@ -56,7 +59,7 @@ function summaryOf(row) {
 }
 
 // Readable value in an auto-scaled display unit (e.g. 160 ± 750 µs); CSV keeps native units.
-const timeTitle = (s) => (s.fromName ? `Started ${fmtDate(s.time)} ${fmtTime(s.time)} (file name) · saved ${fmtDate(s.saved)} ${fmtTime(s.saved)}` : `Saved ${fmtDate(s.saved)} ${fmtTime(s.saved)}; the file name carries no start time`);
+const timeTitle = (s) => (s.from ? `Started ${fmtDate(s.time)} ${fmtTime(s.time)} (${s.from === 'recorded' ? 'recorded in the file' : 'file name'}) · saved ${fmtDate(s.saved)} ${fmtTime(s.saved)}` : `Saved ${fmtDate(s.saved)} ${fmtTime(s.saved)}; neither the file nor its name gives a start time`);
 const valText = (v, e, u) => (v === null || v === undefined ? '–' : displayValue(v, e ?? null, u || '').withUnit);
 const lineText = (l) => openRange(l) || `${l.label} ${valText(l.value, l.err, l.unit)}`;
 const qtyText = (s) => (s.qty ? lineText(s.main) : '');
@@ -73,7 +76,7 @@ function tableText(rows, sep = '\t') {
     return sep === ',' && /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
   };
   const head = ['time', 'time_source', 'file', 'type', 'quantity', 'value', 'error', 'low_68', 'high_68', 'unit', 'R2', 'status'];
-  return [head.join(sep), ...rows.map((s) => [new Date(s.time * 1000).toLocaleString(), s.fromName ? 'file name (start)' : 'save time', s.name, s.type, s.qty, s.value, s.err, s.main?.ranges?.[0]?.low, s.main?.ranges?.[0]?.high, s.unit, s.r2, s.status].map(q).join(sep))].join('\n');
+  return [head.join(sep), ...rows.map((s) => [new Date(s.time * 1000).toLocaleString(), s.from ? `${s.from} (start)` : 'save time', s.name, s.type, s.qty, s.value, s.err, s.main?.ranges?.[0]?.low, s.main?.ranges?.[0]?.high, s.unit, s.r2, s.status].map(q).join(sep))].join('\n');
 }
 
 async function saveCsv(rows) {
@@ -130,9 +133,9 @@ export function renderDay(root) {
   const peeked = files.filter((r) => r.info).length;
   const fitted = sums.filter((s) => s.status !== '' && s.value !== null);
   const nFit = files.filter(fittable).length;
-  const unnamed = files.filter((r) => !r.start.fromName).length;
+  const unnamed = files.filter((r) => !r.start.from).length;
   const multiDay = new Set(files.map((r) => dayKey(r.start.t))).size > 1;
-  const when = (s) => `${s.fromName ? '' : '≈'}${multiDay ? `${fmtDate(s.time)} ` : ''}${fmtTime(s.time)}`;
+  const when = (s) => `${s.from ? '' : '≈'}${multiDay ? `${fmtDate(s.time)} ` : ''}${fmtTime(s.time)}`;
 
   const groups = [];
   sums.forEach((s) => {
@@ -151,7 +154,7 @@ export function renderDay(root) {
     h('div', { class: 'note' }, 'Each file is opened in the background and fitted with its current Fit settings (Auto model for its experiment type). 2D maps and plot-only scans are skipped.'),
     h('button', { class: 'btn block', disabled: !fitted.length || D.adding, onclick: () => addAllPlots(fitted) }, D.adding ? 'Adding…' : `Add all fitted plots to Figure composer (${fitted.length})`),
     h('label', { class: 'ck' }, h('input', { type: 'checkbox', checked: D.onlyFitted, onchange: (e) => { D.onlyFitted = e.target.checked; emit(); } }), 'Show fitted files only'),
-    h('div', { class: 'note' }, unnamed ? `Times are the acquisition start from the file name. ${unnamed} file${unnamed === 1 ? ' has' : 's have'} no time in the name, so ${unnamed === 1 ? 'its' : 'their'} save time is used (marked ≈).` : 'Times are the acquisition start from the file name.'));
+    h('div', { class: 'note' }, unnamed ? `Times are the acquisition start, recorded in the file or from its name. ${unnamed} file${unnamed === 1 ? ' has' : 's have'} neither, so ${unnamed === 1 ? 'its' : 'their'} save time is used (marked ≈).` : 'Times are the acquisition start, recorded in the file or from its name.'));
 
   stripEl = stripEl || h('div', { class: 'plot' });
   const main = h('main', { class: 'main' },
@@ -195,7 +198,7 @@ function drawStrip(sums) {
     text: sums.map((s) => `${s.name}<br>${s.status}${s.qty ? '<br>' + qtyText(s) : ''}`), hovertemplate: '%{text}<br>%{x|%H:%M:%S}<extra></extra>',
     marker: { size: 11, color: sums.map((s) => (s.value !== null ? '#2E8B57' : '#FFFFFF')), line: { color: sums.map((s) => (TAG_COLORS[s.tag] || ['', '#555'])[1]), width: 2 } } };
   // Start to last save, when that is a plausible run length (a copied file can carry a much later save time).
-  const runs = sums.filter((s) => s.fromName && s.saved > s.time && s.saved - s.time < 43200);
+  const runs = sums.filter((s) => s.from && s.saved > s.time && s.saved - s.time < 43200);
   const bars = { type: 'scatter', mode: 'lines', hoverinfo: 'skip', line: { color: '#B9C2D0', width: 5 },
     x: runs.flatMap((s) => [new Date(s.time * 1000), new Date(s.saved * 1000), null]), y: runs.flatMap((s) => [s.type, s.type, null]) };
   const layout = { separators: '.', margin: { l: 120, r: 16, t: 8, b: 40 }, font: { family: 'Arial', size: 12, color: '#1D2330' }, showlegend: false, paper_bgcolor: '#fff', plot_bgcolor: '#fff',
