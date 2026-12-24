@@ -1,9 +1,9 @@
 // 1D figure builder (pulse experiments, line scans) and time-trace figure builder.
 import { S, detLabel, plotFile } from './state.js';
-import { paletteColors, baseStyle, baseLayout, axisLayout, legendLayout, scatterTrace, resultsAnnotation, userDecorations, friendlyAxis, MODE_LABEL, seriesStyle } from './plotstyle.js';
+import { paletteColors, baseStyle, baseLayout, axisLayout, legendLayout, scatterTrace, resultsAnnotation, userDecorations, friendlyAxis, MODE_LABEL, seriesStyle, autoBoxes } from './plotstyle.js';
 
 import { displaySpace, displaySeries, isNormalizedT1, isDirectT1, toOriginal, toNormalized, normScale } from './fitdisplay.js';
-import { xDisplay, resolveXAxis } from './unitdisplay.js';
+import { xDisplay, resolveXAxis, prettyUnit } from './unitdisplay.js';
 import { comparisonFiles, filePresentation, legendLabel } from './seriescontrol.js';
 import { uniformSampling, magnitudeSpectrum } from './spectrum.js';
 import { cmapColor, ITER_SCALES, DEFAULT_ITER_SCALE } from './plot2d.js';
@@ -141,7 +141,7 @@ export function figure1D(f, { forExport = false } = {}) {
       traces.push({ type: 'scatter', mode: 'lines', x: TX(nonNull(r.dense?.x || r.x)), y: TY(fy),
         line: { color: iterCmap ? cmapColor(iterCmap, row.index / Math.max(1, nIt - 1)) : '#5B6474', width: 1.4, dash: ['dash', 'dot', 'dashdot'][row.index % 3] },
         name: `Individual fits${result.fit_spec.fit_smoothed ? ' · SMOOTHED' : ''}`, legendgroup: 'iterFits', showlegend: row === result.rows.find((r) => r.fit),
-        hovertemplate: `iteration ${row.iteration} · ${row.status}<br>%{x:.5g} ${xd.unit}, %{y:.5g}<extra></extra>`, meta: { key: 'iterFits', iteration: row.iteration } });
+        hovertemplate: `iteration ${row.iteration} · ${row.status}<br>%{x:.5g} ${prettyUnit(xd.unit)}, %{y:.5g}<extra></extra>`, meta: { key: 'iterFits', iteration: row.iteration } });
     }
   }
   // overlays (other files, same observable)
@@ -182,7 +182,7 @@ export function figure1D(f, { forExport = false } = {}) {
     traces.push(scatterTrace(st, `ov:${p}`, { name: label, color: cfg.color, mode: cfg.mode, marker: cfg.marker, dash: cfg.dash }, ox, oy,
       { visible: cfg.data, showlegend: cfg.legend && (cfg.data || !hasFit), legendgroup: p,
         ...(osem && cfg.err === 'bars' ? { error_y: { type: 'data', array: osem, visible: true, thickness: 1, width: 2, color: hexA(cfg.color, 0.65) } } : {}), ...yx,
-        hovertemplate: `${cfg.label} · ${detLabel(o, odet)} · ${o.mode}<br>${os.note}<br>%{x:.6g} ${xd.unit}, %{y:.6g}<extra></extra>` }));
+        hovertemplate: `${cfg.label} · ${detLabel(o, odet)} · ${o.mode}<br>${os.note}<br>%{x:.6g} ${prettyUnit(xd.unit)},%{y:.6g}<extra></extra>` }));
     if (ofit && os.fitY && f.display?.overlayFits !== false) traces.push(scatterTrace(st, `ovfit:${p}`,
       { name: label, color: cfg.color, mode: 'lines', dash: cfg.fitDash, width: 2 }, TX(nonNull(ofit.dense?.x || ofit.x), o.info.x_unit || ''), TY(os.fitY),
       { visible: !!hasFit, showlegend: cfg.legend && !cfg.data && !!hasFit, legendgroup: p, ...yx }));
@@ -219,7 +219,7 @@ export function figure1D(f, { forExport = false } = {}) {
         fill: 'toself', fillcolor: hexA(s.color, 0.18), line: { width: 0 }, name: s.name, hoverinfo: 'skip', showlegend: s.legend, visible: s.visible === false ? 'legendonly' : true, meta: { key: 'conf' } });
     }
     traces.push(scatterTrace(st, 'fit', { name: primaryName, color: primaryStyle.color, mode: 'lines', dash: primaryStyle.fitDash, width: Math.max(2, st.line + 0.4) }, fx, fy,
-      { visible: primaryStyle.fit, showlegend: primaryStyle.legend && !primaryStyle.data, legendgroup: f.path, hovertemplate: `fit %{x:.6g} ${xd.unit}, %{y:.6g}<extra>${fit.model}</extra>` }));
+      { visible: primaryStyle.fit, showlegend: primaryStyle.legend && !primaryStyle.data, legendgroup: f.path, hovertemplate: `fit %{x:.6g} ${prettyUnit(xd.unit)},%{y:.6g}<extra>${fit.model}</extra>` }));
     if (L.envelope && fit.envelope) {
       const s = seriesStyle(st, 'envelope', { name: 'Decay envelope', color: '#7A4FD6', dash: 'dash', width: 1.4 });
       traces.push({ type: 'scatter', mode: 'lines', x: TX(nonNull(fit.envelope.x)), y: TY(nonNull(fit.envelope.upper)), line: { color: s.color, dash: s.dash, width: s.width }, name: s.name, legendgroup: 'env', meta: { key: 'envelope' }, showlegend: s.legend });
@@ -283,7 +283,7 @@ export function figure1D(f, { forExport = false } = {}) {
     yaxis: { ...axisLayout(st, 'y', yTitle(f), { range: f.yrange }), domain: domainMain, ...(f.mode !== 'contrast' && !transformed ? { exponentformat: 'SI' } : {}) },
     legend: legendLayout(st),
     showlegend: L.legend,
-    annotations, shapes,
+    annotations, shapes, meta: { auto: autoBoxes(st) },
     uirevision: f.path + det + f.mode + space + xd.unit + !!st.x.log,
   });
   if (isNormalizedT1(fit) || decayView) layout.margin.t = Math.max(layout.margin.t, 38);
@@ -461,7 +461,7 @@ export function figureTT(f) {
   const n = layoutKind === 'stacked' ? dets.length : 1;
   const gap = 0.07;
   const h = (1 - gap * (n - 1)) / n;
-  const layout = baseLayout(st, { legend: legendLayout(st), showlegend: f.layers.legend, uirevision: f.path + tt.layout });
+  const layout = baseLayout(st, { legend: legendLayout(st), showlegend: f.layers.legend, uirevision: f.path + tt.layout, meta: { auto: tt.layout === 'stacked' && f.info.detectors.length > 1 ? {} : autoBoxes(st) } });
   const detColors = [pal[0], pal[2], pal[3]];
   dets.forEach((det, k) => {
     const d = f.data[det];

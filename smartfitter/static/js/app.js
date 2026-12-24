@@ -1,5 +1,5 @@
 // Application shell: top bar, library, routing, keyboard shortcuts, drag & drop, folder watching.
-import { call, onBusy } from './api.js';
+import { call, onBusy, busyState } from './api.js';
 import { S, emit, subscribe, active, openFile, reloadFile, followFinalFile, undo, redo, canUndo, canRedo, sessionDoc, applySession, detLabel, addOverlay, removeOverlay, addCompareItem, compareFile, isDirty, markClean, commit, byAcquisition, useCustomCompare } from './state.js';
 import { filePresentation, makePrimary } from './seriescontrol.js';
 import { h, mount, icon, toast, modal, contextMenu, fmt, fmtTime, fmtDate, basename, dirname, tag, debounce } from './util.js';
@@ -39,7 +39,7 @@ function buildShell() {
   els.full = h('div', { style: 'flex:1;display:flex;min-width:0;min-height:0' });
   els.status = h('footer', { class: 'status' });
   mount(app, els.top, h('div', { class: 'body' }, els.lib, els.main, els.inspHandle, els.insp, els.full), els.status);
-  onBusy((n, label) => renderStatus(n, label));
+  onBusy(() => renderStatus());
   subscribe((what) => (what === 'insp' ? renderInspectorOnly() : render()));
   // Closing the window with unsaved work asks first (where the host honours beforeunload).
   window.addEventListener('beforeunload', (e) => { if (isDirty()) { e.preventDefault(); e.returnValue = ''; } });
@@ -74,7 +74,7 @@ function render() {
     performance.mark('sf:chrome');
     renderTop();
     applyPanelWidths();
-    renderStatus(0, '');
+    renderStatus();
     performance.measure('sf:chrome', 'sf:chrome');
   });
 }
@@ -145,9 +145,10 @@ function renderTop() {
     h('button', { class: 'btn primary workspace-save', title: `${save.title} (Ctrl+S)`, disabled: !save.enabled, onclick: () => performWorkspaceAction('save') }, icon('save', 14), save.label));
 }
 
-function renderStatus(n, label) {
+function renderStatus() {
   const f = active();
-  const busy = n > 0 ? h('span', { class: 'row busy' }, h('span', { class: 'spinner' }), label || 'Working') : null;
+  const { count, label } = busyState();
+  const busy = count > 0 ? h('span', { class: 'row busy', role: 'status' }, h('span', { class: 'spinner' }), `${label || 'Working'}${count > 1 ? ` · ${count} running` : ''}`) : null;
   mount(els.status,
     h('span', {}, `${Object.keys(S.files).length} file${Object.keys(S.files).length === 1 ? '' : 's'} open${f ? ` · ${detLabel(f, f.detector)} · ${f.mode}` : ''}`),
     S.library.watching ? h('span', { class: 'row', style: 'gap:5px;color:var(--ok)' }, h('span', { class: 'watch-dot' }), 'Watching folder') : null,
@@ -274,19 +275,19 @@ function fileRow(p, meta, { checkpointOf = null, child = false } = {}) {
   canOverlay || (compared && isPrimary) ? compareToggle(p, prim, isPrimary) : null);
 }
 
-// Library compare toggle: a full-height pill (was a small checkbox). "+ Compare" adds the file to the plot,
-// "✓ Compared" (in the file's series colour) removes it. The main file of a comparison shows "Main".
+// Library compare toggle: a full-height button that is one glyph wide until its row is pointed at, so file names
+// stay readable. "+ Compare" adds the file to the plot, "✓ Compared" (in its series colour) removes it.
 function compareToggle(p, prim, isPrimary) {
   if (isPrimary) return h('span', { class: 'lib-compare is-main', title: 'Main file of this comparison: it drives the Fit and Process tabs' }, 'Main');
   const on = S.overlays.includes(p) && !!S.files[p];
   const color = on ? filePresentation(prim, S.files[p]).color : null;
   return h('button', { class: `lib-compare ${on ? 'on' : ''}`, style: color ? `--series:${color}` : null, 'aria-pressed': String(on), 'aria-label': `${on ? 'Remove' : 'Compare'} ${basename(p)}`,
-    title: on ? 'Remove from the comparison' : `Overlay on the ${basename(prim.path).replace(/\.mat$/i, '')} plot (keeps it as the main file)`,
+    title: on ? 'Compared on the plot · click to remove' : `Compare: overlay on the ${basename(prim.path).replace(/\.mat$/i, '')} plot (keeps it as the main file)`,
     onclick: async (e) => {
       e.stopPropagation(); e.currentTarget.disabled = true;
       try { commit(on ? 'remove comparison' : 'add comparison'); if (on) removeOverlay(p); else { await addOverlay(p); requestPeeks([p]); } }
       catch (err) { toast(`Cannot compare: ${err.message}`, 'err'); emit(); }
-    } }, on ? '✓ Compared' : '+ Compare');
+    } }, on ? '✓' : '+', h('span', { class: 'lc-text' }, on ? 'Compared' : 'Compare'));
 }
 
 function fileMenu(e, p) {

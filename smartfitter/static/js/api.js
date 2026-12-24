@@ -1,15 +1,18 @@
 // JSON API client. Every call shows in the status bar while it runs.
 import { reportError } from './util.js';
 
-let busy = 0;
+const running = []; // labels of the calls in flight, oldest first
 const listeners = new Set();
 export const onBusy = (fn) => listeners.add(fn);
-const notify = (label) => listeners.forEach((fn) => fn(busy, label));
+// The status bar reads this on every redraw, so a redraw never hides work that is still running.
+export const busyState = () => ({ count: running.length, label: [...running].reverse().find((l) => l.named)?.text || '' });
+const notify = () => listeners.forEach((fn) => fn());
 
 // A failed call is reported in the persistent error tray unless quiet; `retry` redoes the caller's whole action.
 export async function call(name, args = {}, { quiet = false, label = '', retry = null } = {}) {
-  busy++;
-  notify(label || name);
+  const entry = { text: label || name, named: !!label };
+  running.push(entry);
+  notify();
   try {
     const res = await fetch(`/api/${name}`, {
       method: 'POST',
@@ -28,7 +31,7 @@ export async function call(name, args = {}, { quiet = false, label = '', retry =
     console.error(name, err, err.trace || '');
     throw err;
   } finally {
-    busy--;
-    notify('');
+    running.splice(running.indexOf(entry), 1);
+    notify();
   }
 }

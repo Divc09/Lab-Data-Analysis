@@ -4,6 +4,7 @@ import { S, emit, active, sessionDoc } from './state.js';
 import { h, mount, icon, seg, select, input, field, check, toast, num, basename, dirname, stem, clone } from './util.js';
 import { currentFigure, kindOf } from './analyze.js';
 import { composeSvg, svgToPng, copyImage, renderImage } from './export.js';
+import { autoPlace } from './placement.js';
 
 const SIZES = {
   slide: { w: 13.33, h: 7.5, label: 'Slide 16:9' },
@@ -37,7 +38,7 @@ async function addOpenPlots() {
   } finally { S.primary = prev; emit(); }
 }
 
-function panelFigure(p, fontPx) {
+function panelFigure(p, fontPx, w, hgt) {
   // Linked panels follow the current analysis of their file; otherwise use the snapshot.
   const f = S.files[p.path];
   let fig = p.snapshot;
@@ -53,7 +54,10 @@ function panelFigure(p, fontPx) {
   for (const k of Object.keys(L)) if (/^(x|y)axis\d*$/.test(k)) { L[k] = { ...L[k], tickfont: { size: Math.round(fontPx * 0.9) } }; }
   if (L.legend) L.legend = { ...L.legend, font: { size: Math.round(fontPx * 0.85) } };
   for (const t of fig.data) if (t.type === 'heatmap' && t.colorbar) t.colorbar = { ...t.colorbar, tickfont: { size: Math.round(fontPx * 0.8) }, title: { ...(t.colorbar.title || {}), font: { size: Math.round(fontPx * 0.8) } } };
-  return fig;
+  // Text boxes and marks were sized for the full plot; scale them to the panel, then place them for its shape.
+  for (const a of L.annotations || []) a.font = { ...(a.font || {}), size: Math.round(fontPx * (a.name === 'results' ? 0.8 : 0.85)) };
+  if (L.meta?.auto) { L.margin.t = Math.max(L.margin.t, (L.annotations || []).some((a) => a.name === 'fit-space') ? Math.round(fontPx * 2) : 0); delete L.meta.auto.marginTop; }
+  return autoPlace(fig, w, hgt);
 }
 
 function geometry() {
@@ -130,7 +134,7 @@ export function renderFigure(root) {
       const div = h('div', { style: `position:absolute;left:${c.x}px;top:${c.y}px;width:${c.w}px;height:${c.h}px` });
       pageInner.append(div);
       if (label(i)) pageInner.append(h('div', { style: `position:absolute;left:${c.x + 2}px;top:${c.y}px;font:bold ${Math.round(fontPx * 1.15)}px ${F.font};color:#111;z-index:2` }, label(i)));
-      const fig = panelFigure(c.p, fontPx);
+      const fig = panelFigure(c.p, fontPx, c.w, c.h);
       Plotly.newPlot(div, fig.data, { ...fig.layout, width: c.w, height: c.h, uirevision: undefined }, { staticPlot: true }).then(() => import('./plot2d.js').then((m) => m.fitColorbars(div)));
     }
   });
@@ -142,7 +146,7 @@ export async function exportFigure(kind) {
   const fontPx = Math.round(((F.base || FONT_PT[F.preset] || 9) * 96) / 72);
   const parts = [];
   for (const [i, c] of cells(g).entries()) {
-    const fig = panelFigure(c.p, fontPx);
+    const fig = panelFigure(c.p, fontPx, c.w, c.h);
     const svg = await renderImage(fig, { width_in: c.w / 96, height_in: c.h / 96, format: 'svg' });
     parts.push({ svg, x: c.x, y: c.y, w: c.w, h: c.h, label: label(i), labelSize: Math.round(fontPx * 1.15) });
   }

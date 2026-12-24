@@ -126,7 +126,7 @@ export function toast(msg, kind = '', ms = 3800) {
     clearTimeout(same._timer); same._timer = setTimeout(() => same.remove(), kind === 'err' ? Math.max(ms, 8000) : ms);
     return;
   }
-  const t = h('div', { class: `toast ${kind}` }, msg);
+  const t = h('div', { class: `toast ${kind}`, role: kind === 'err' ? 'alert' : 'status', title: 'Click to dismiss', onclick: () => t.remove() }, msg);
   t.dataset.msg = String(msg); t.dataset.kind = kind;
   box.appendChild(t);
   const calm = [...box.children].filter((c) => c.dataset.kind !== 'err');

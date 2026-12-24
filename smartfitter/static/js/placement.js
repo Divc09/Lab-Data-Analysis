@@ -1,0 +1,147 @@
+// Automatic placement of the legend and the results box: the emptiest part of the plot for the size being drawn
+// (window, export or Figure panel). Only boxes the user has not positioned are moved; a figure opts in through
+// layout.meta.auto = { legend: true, results: true }. Data, axis ranges and fits are never touched.
+
+let ctx = null;
+export function textWidth(text, size, mono = false) {
+  const plain = String(text).replace(/<[^>]*>/g, '').replace(/&[a-z]+;/g, 'x');
+  if (typeof document !== 'undefined' && document.createElement) {
+    ctx ||= document.createElement('canvas').getContext?.('2d') || null;
+    if (ctx) { ctx.font = `${size}px ${mono ? "'IBM Plex Mono', Consolas, monospace" : 'Arial, Helvetica, sans-serif'}`; return ctx.measureText(plain).width; }
+  }
+  return plain.length * size * (mono ? 0.6 : 0.54);
+}
+
+const lines = (t) => String(t ?? '').split(/<br\s*\/?>/i);
+export function legendSize(data, layout) {
+  const L = layout.legend || {}, size = L.font?.size || layout.font?.size || 12;
+  const shown = data.filter((t) => t.showlegend !== false && t.visible !== false && t.name);
+  if (!shown.length) return null;
+  const width = Math.max(...shown.flatMap((t) => lines(t.name).map((s) => textWidth(s, size)))) + 52;
+  const height = shown.reduce((sum, t) => sum + Math.max(21, lines(t.name).length * size * 1.3 + 5), 0) + (L.title?.text ? size * 1.5 : 0) + 9;
+  return { w: width, h: height };
+}
+export function annotationSize(a) {
+  const size = a.font?.size || 12, rows = lines(a.text), pad = (a.borderpad ?? 1) * 2 + 2;
+  return { w: Math.max(...rows.map((s) => textWidth(s, size, /mono/i.test(a.font?.family || '')))) + pad, h: rows.length * size * 1.3 + pad };
+}
+
+// Plot-area fractions of everything drawn on the main axes, sampled along the curves (not only at the points).
+function occupancy(data, layout) {
+  const X = layout.xaxis || {}, Y = layout.yaxis || {}, dom = Y.domain || [0, 1], xdom = X.domain || [0, 1];
+  const lx = X.type === 'log', ly = Y.type === 'log';
+  const tx = (v) => (v === null ? NaN : lx ? Math.log10(v) : v), ty = (v) => (v === null ? NaN : ly ? Math.log10(v) : v);
+  const main = data.filter((t) => (!t.xaxis || t.xaxis === 'x') && (!t.yaxis || t.yaxis === 'y') && t.visible !== false && t.visible !== 'legendonly' && t.x?.length && t.y?.length && t.type !== 'heatmap');
+  let [x0, x1, y0, y1] = [Infinity, -Infinity, Infinity, -Infinity];
+  for (const t of main) for (let i = 0; i < t.x.length; i++) {
+    const a = tx(t.x[i]), b = ty(t.y[i]);
+    if (!Number.isFinite(a) || !Number.isFinite(b)) continue;
+    if (a < x0) x0 = a; if (a > x1) x1 = a; if (b < y0) y0 = b; if (b > y1) y1 = b;
+  }
+  if (!(x1 >= x0) || !(y1 >= y0)) return { points: [], dom };
+  // Same padding Plotly's autorange gives marker traces, roughly.
+  const pad = (lo, hi) => { const d = (hi - lo || Math.abs(hi) || 1) * 0.055; return [lo - d, hi + d]; };
+  const [rx0, rx1] = X.range && X.autorange === false ? X.range : pad(x0, x1);
+  const [ry0, ry1] = Y.range && Y.autorange === false ? Y.range : pad(y0, y1);
+  const points = [];
+  const put = (a, b, w) => {
+    const u = (a - rx0) / (rx1 - rx0), v = (b - ry0) / (ry1 - ry0);
+    if (u >= 0 && u <= 1 && v >= 0 && v <= 1) points.push([xdom[0] + u * (xdom[1] - xdom[0]), dom[0] + v * (dom[1] - dom[0]), w]);
+  };
+  for (const t of main) {
+    const w = t.fill ? 0.25 : t.opacity !== undefined && t.opacity < 0.5 ? 0.4 : 1, n = t.x.length, step = Math.max(1, Math.floor(n / 1500));
+    const joined = t.fill || (t.mode || '').includes('lines');
+    let prev = null;
+    for (let i = 0; i < n; i += step) {
+      const a = tx(t.x[i]), b = ty(t.y[i]);
+      if (!Number.isFinite(a) || !Number.isFinite(b)) { prev = null; continue; }
+      put(a, b, w);
+      if (joined && prev) {
+        const k = Math.min(60, Math.floor(Math.hypot((a - prev[0]) / (rx1 - rx0), (b - prev[1]) / (ry1 - ry0)) / 0.015));
+        for (let j = 1; j < k; j++) put(prev[0] + (a - prev[0]) * j / k, prev[1] + (b - prev[1]) * j / k, w * 0.6);
+      }
+      prev = [a, b];
+    }
+  }
+  return { points, dom };
+}
+
+// Corner order each box prefers when several are equally clear.
+const PREFERENCE = { legend: ['ur', 'ul', 'lr', 'll'], results: ['ul', 'ur', 'll', 'lr'] };
+const STEPS = 7;
+function candidates(kind, w, h, dom, points, mx, my) {
+  const span = dom[1] - dom[0], out = [];
+  if (w > 1 - 2 * mx || h > span - 2 * my) return out;
+  for (let i = 0; i < STEPS; i++) for (let j = 0; j < STEPS; j++) {
+    const x0 = mx + (1 - 2 * mx - w) * i / (STEPS - 1), y0 = dom[0] + my + (span - 2 * my - h) * j / (STEPS - 1);
+    const ex = i === 0 ? 'l' : i === STEPS - 1 ? 'r' : '', ey = j === 0 ? 'l' : j === STEPS - 1 ? 'u' : '';
+    // Corners read best, then the edges; the interior only when nothing else is clear.
+    const penalty = ex && ey ? PREFERENCE[kind].indexOf(ey + ex) * 0.35 : ex || ey ? 2.5 : 6;
+    let hits = 0;
+    for (const [u, v, k] of points) if (u > x0 - mx / 2 && u < x0 + w + mx / 2 && v > y0 - my / 2 && v < y0 + h + my / 2) hits += k;
+    out.push({ x0, y0, x1: x0 + w, y1: y0 + h, hits, cost: hits + penalty });
+  }
+  return out.sort((a, b) => a.cost - b.cost);
+}
+const overlap = (a, b, mx, my) => a.x0 < b.x1 + mx && b.x0 < a.x1 + mx && a.y0 < b.y1 + my && b.y0 < a.y1 + my;
+
+// A box that cannot avoid the data inside the axes goes in a strip above them (results as a single line).
+const CROWDED = 1.5;
+
+export function autoPlace(fig, width, height) {
+  const layout = fig?.layout, auto = layout?.meta?.auto;
+  if (!auto || !(width > 0) || !(height > 0)) return fig;
+  const results = auto.results ? layout.annotations?.find((a) => a.name === 'results') : null;
+  // Placing the same figure again for another size starts from the multi-line text.
+  if (results) { if (auto.text) results.text = auto.text; else auto.text = results.text; }
+  const legend = auto.legend && layout.showlegend !== false ? legendSize(fig.data, layout) : null;
+  if (auto.marginTop !== undefined) layout.margin = { ...layout.margin, t: auto.marginTop };
+  else auto.marginTop = layout.margin?.t ?? 18;
+  if (!results && !legend) return fig;
+  const m = layout.margin || {}, base = layout.font?.size || 12;
+  // Plotly's automargin widens the left margin to fit the tick labels; allow for it.
+  const pw = Math.max(80, width - Math.max(m.l ?? 70, base * 5.6) - Math.max(m.r ?? 24, layout.yaxis9 || layout.yaxis2?.overlaying ? 78 : 0)), ph = Math.max(60, height - (m.t ?? 18) - Math.max(m.b ?? 58, base * 4));
+  const { points, dom } = occupancy(fig.data, layout), mx = 8 / pw, my = 8 / ph;
+  const L = legend && candidates('legend', legend.w / pw, legend.h / ph, dom, points, mx, my);
+  const size = results && annotationSize(results);
+  const R = results && candidates('results', size.w / pw, size.h / ph, dom, points, mx, my);
+  let best = null;
+  const crowded = (list) => !list.length || Math.min(...list.map((c) => c.hits)) > CROWDED;
+  const above = legend && crowded(L) && legend.h < height * 0.3;
+  const oneLine = results && { ...results, text: lines(results.text).join('   ') };
+  const lineSize = results && annotationSize(oneLine), resultsAbove = results && crowded(R) && lineSize.w < pw;
+  if (above || resultsAbove) {
+    if (!above && legend) place(layout.legend, L[0]);
+    if (!resultsAbove && results) place(results, R[0]);
+    return strip(fig, { width, height, pw, m, base, points, legend: above ? legend : null, results: resultsAbove ? results : null, oneLine, lineSize });
+  }
+  if (L?.length && R?.length) {
+    for (const a of L.slice(0, 25)) for (const b of R.slice(0, 25)) {
+      const cost = a.cost + b.cost + (overlap(a, b, mx / 2, my / 2) ? 1000 : 0);
+      if (!best || cost < best.cost) best = { cost, legend: a, results: b };
+    }
+  } else best = { legend: L?.[0], results: R?.[0] };
+  if (legend) place(layout.legend, best.legend);
+  if (results) place(results, best.results);
+  return fig;
+}
+// Legend right-aligned and results left-aligned above the axes: side by side when they fit, otherwise stacked.
+function strip(fig, { width, height, pw, m, base, legend, results, oneLine, lineSize }) {
+  const layout = fig.layout;
+  const notes = (layout.annotations || []).filter((a) => a !== results && a.yref === 'paper' && a.y > 1 && a.yanchor === 'bottom');
+  const note = notes.length ? Math.max(...notes.map((a) => annotationSize(a).h)) + 8 : 0;
+  const sideBySide = legend && results && legend.w + lineSize.w + 12 < pw;
+  const gap = 5, tall = (legend?.h || 0), row = results ? lineSize.h : 0;
+  const total = sideBySide ? Math.max(tall, row) : tall + row + (legend && results ? gap : 0);
+  layout.margin = { ...m, t: Math.round(Math.max(layout.meta.auto.marginTop, note + (layout.title?.text ? base * 2 : 0) + total + gap + 6)) };
+  const ph = Math.max(60, height - layout.margin.t - Math.max(m.b ?? 58, base * 4)), at = (px) => 1 + (note + gap + px) / ph;
+  if (results) Object.assign(results, { text: oneLine.text, x: 0, xanchor: 'left', y: at(sideBySide ? (total - row) / 2 : 0), yanchor: 'bottom' });
+  if (legend) Object.assign(layout.legend, { x: 1, xanchor: 'right', y: at(sideBySide || !results ? 0 : row + gap), yanchor: 'bottom' });
+  return fig;
+}
+// Anchor to the nearest edge, so a small size error moves the box away from the frame, never across it.
+function place(target, box) {
+  if (!box) return;
+  const right = (box.x0 + box.x1) / 2 > 0.5, top = (box.y0 + box.y1) / 2 > 0.5;
+  Object.assign(target, { x: right ? box.x1 : box.x0, xanchor: right ? 'right' : 'left', y: top ? box.y1 : box.y0, yanchor: top ? 'top' : 'bottom' });
+}

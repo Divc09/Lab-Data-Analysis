@@ -54,9 +54,9 @@ export function baseStyle(s = {}) {
   return {
     preset: 'presentation', font: 'Arial', base: 14, width_in: 8.5, height_in: 5.5, dpi: 300, title: '',
     grid: true, mirror: true, ticks: 'outside', bg: 'white', palette: 'lab', line: 1.6, marker: 6,
-    legend: { pos: 'ur', frame: true, size: null, cols: 1, x: null, y: null },
+    legend: { pos: 'auto', frame: true, size: null, cols: 1, x: null, y: null },
     x: {}, y: {}, y2: {}, series: {},
-    results: { pos: 'ul', format: 'pm', lines: {}, x: null, y: null, mode: 'compact' },
+    results: { pos: 'auto', format: 'pm', lines: {}, x: null, y: null, mode: 'compact' },
     shapes: [],
     ...s,
     legendFix: undefined,
@@ -113,16 +113,22 @@ export function legendLayout(st) {
     ur: { x: 0.99, y: 0.99, xanchor: 'right', yanchor: 'top' }, ul: { x: 0.01, y: 0.99, xanchor: 'left', yanchor: 'top' },
     lr: { x: 0.99, y: 0.01, xanchor: 'right', yanchor: 'bottom' }, ll: { x: 0.01, y: 0.01, xanchor: 'left', yanchor: 'bottom' },
     outside: { x: 1.02, y: 1, xanchor: 'left', yanchor: 'top' }, below: { x: 0.5, y: -0.18, xanchor: 'center', yanchor: 'top', orientation: 'h' },
-  }[L.pos || 'ur'] || {};
+  }[L.pos === 'auto' || !L.pos ? 'ur' : L.pos] || {};
   const lay = {
     ...pos, bgcolor: L.bg || 'rgba(255,255,255,0.92)', bordercolor: L.edge || '#D9DDE4', borderwidth: L.frame === false ? 0 : (L.borderwidth ?? 1),
     title: L.title ? { text: L.title } : undefined,
-    font: { size: L.size || Math.round(st.base * 0.82), color: L.color || '#1D2330' }, itemclick: 'toggle', itemdoubleclick: false,
+    font: { size: L.size || Math.round(st.base * 0.82), color: L.color || '#1D2330' }, itemclick: 'toggle', itemdoubleclick: false, tracegroupgap: 2,
   };
   if (L.x !== null && L.x !== undefined) { lay.x = L.x; lay.y = L.y; lay.xanchor = L.xanchor || 'left'; lay.yanchor = L.yanchor || 'top'; }
   if (L.cols > 1) { lay.orientation = 'h'; lay.entrywidthmode = 'fraction'; lay.entrywidth = 1 / L.cols; }
   return lay;
 }
+
+// Which boxes placement.js may move to the emptiest part of the plot: the ones set to Auto and not dragged.
+export const autoBoxes = (st) => ({
+  legend: (st.legend?.pos || 'auto') === 'auto' && st.legend?.x == null && !(st.legend?.cols > 1),
+  results: (st.results?.pos || 'auto') === 'auto' && st.results?.x == null && st.results?.y == null,
+});
 
 export function baseLayout(st, extra = {}) {
   return {
@@ -223,11 +229,12 @@ export function resultsAnnotation(st, fit, info, color = '#1D2330') {
     const line = cfg.lines?.[l.key] || {}, label = line.label ?? l.label;
     if (l.static) return line.text ?? l.text ?? label;
     const d = displayValue(l.value, l.err, l.unit, { format: line.format || cfg.format || 'pm', precision: line.precision || cfg.precision || 2, units: line.units || 'auto' });
-    return (line.template || '{label} = {value} {unit}').replaceAll('{label}', label).replaceAll('{value}', d.text).replaceAll('{unit}', d.unit).trim();
+    return (line.template || '{label} = {value} {unit}').replaceAll('{label}', label).replaceAll('{value}', d.text).replaceAll('{unit}', prettyUnit(d.unit)).trim();
   }).join('<br>');
-  const pos = { ul: [0.01, 0.99, 'left', 'top'], ur: [0.99, 0.99, 'right', 'top'], ll: [0.01, 0.01, 'left', 'bottom'], lr: [0.99, 0.01, 'right', 'bottom'] }[cfg.pos || 'ul'];
+  const pos = { ul: [0.01, 0.99, 'left', 'top'], ur: [0.99, 0.99, 'right', 'top'], ll: [0.01, 0.01, 'left', 'bottom'], lr: [0.99, 0.01, 'right', 'bottom'] }[cfg.pos] || [0.01, 0.99, 'left', 'top'];
   return {
-    xref: 'paper', yref: 'paper', x: cfg.x ?? pos[0], y: cfg.y ?? pos[1], xanchor: cfg.x != null ? 'left' : pos[2], yanchor: cfg.y != null ? 'top' : pos[3],
+    // A dragged box keeps the anchor it had during the drag (older saved styles: always its upper-left corner).
+    xref: 'paper', yref: 'paper', x: cfg.x ?? pos[0], y: cfg.y ?? pos[1], xanchor: cfg.x != null ? cfg.xanchor || 'left' : pos[2], yanchor: cfg.y != null ? cfg.yanchor || 'top' : pos[3],
     text: txt, showarrow: false, align: cfg.align || 'left', bgcolor: cfg.bg || 'rgba(255,255,255,0.92)', bordercolor: cfg.edge || '#D9DDE4', borderwidth: cfg.frame === false ? 0 : 1, borderpad: cfg.padding ?? 6,
     font: { family: 'IBM Plex Mono, Consolas, monospace', size: cfg.size || Math.round(st.base * 0.8), color: cfg.color || color }, name: 'results',
   };

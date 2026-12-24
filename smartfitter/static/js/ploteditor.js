@@ -108,7 +108,7 @@ export function applyPlotlyEdit(f, ev, el, kind = 'relayout') {
     }
     else if ((m = k.match(/^annotations\[(\d+)\]\.(x|y|ax|ay)$/))) {
       const a = lay.annotations?.[Number(m[1])];
-      if (a?.name === 'results') { st.results = { ...(st.results || {}), [m[2]]: v }; }
+      if (a?.name === 'results') { st.results = { ...(st.results || {}), x: a.x, y: a.y, [m[2]]: v, xanchor: a.xanchor, yanchor: a.yanchor }; }
       else if (a?.name?.startsWith('u')) { const d = st.shapes[Number(a.name.slice(1))]; if (d) d[m[2]] = v; }
       handled = true;
     } else if ((m = k.match(/^shapes\[(\d+)\]\.(x0|x1|y0|y1)$/))) {
@@ -175,7 +175,7 @@ export function portableStyle(style) {
   for (const k of ['title', 'series', 'shapes', 'comparison', 'fileOrder', 'inset', 'xbreak', 'legendFix']) delete s[k];
   for (const ax of ['x', 'y', 'y2']) if (s[ax]) for (const k of AXIS_LOCAL) delete s[ax][k];
   if (s.legend) { delete s.legend.x; delete s.legend.y; delete s.legend.xanchor; delete s.legend.yanchor; }
-  if (s.results) { delete s.results.x; delete s.results.y; }
+  if (s.results) { delete s.results.x; delete s.results.y; delete s.results.xanchor; delete s.results.yanchor; }
   return s;
 }
 export function applyStyle(files, style, label = 'paste style') {
@@ -324,7 +324,7 @@ function legendTab(f) {
   return h('div', { style: 'display:flex;flex-direction:column;gap:10px' },
     check('Show legend', f.layers.legend, (v) => { commit('legend'); f.layers.legend = v; emit(); }),
     // Common choices first; exact anchors only when needed (dragging the legend on the plot sets them too).
-    field('Position', seg([['ul', 'Upper left'], ['ur', 'Upper right'], ['ll', 'Lower left'], ['lr', 'Lower right'], ['outside', 'Outside'], ['below', 'Below']], custom ? '' : L.pos, (v) => set({ pos: v, x: null, y: null }))),
+    field('Position', seg([['auto', 'Auto'], ['ul', 'Upper left'], ['ur', 'Upper right'], ['ll', 'Lower left'], ['lr', 'Lower right'], ['outside', 'Outside'], ['below', 'Below']], custom ? '' : L.pos, (v) => set({ pos: v, x: null, y: null }))),
     h('div', { class: 'g2' }, field('Columns', input(L.cols || 1, (v) => set({ cols: Math.max(1, num(v) || 1) }), { numeric: true })), field('Font size (px)', input(L.size || '', (v) => set({ size: num(v) }), { numeric: true, placeholder: 'auto' }))),
     field('Legend title', input(L.title || '', (title) => set({ title }), { placeholder: 'none' })),
     h('details', { open: custom || !!f.display.editorDetails?.legendBox, ontoggle: (e) => { f.display.editorDetails ||= {}; f.display.editorDetails.legendBox = e.target.open; } },
@@ -448,7 +448,7 @@ function textTab(f) {
     kindOf(f) === '1d' ? field('While comparing files', select([['hide', 'Hide the results box'], ['show', 'Keep the main file’s results box']], cfg.whenComparing || 'hide',
       (v) => setCfg({ whenComparing: v }), { title: 'Saved with “Use as default for new files”. Compared files can list their results in the legend instead (Legend tab).' })) : null,
     comparing && f.layers.results && (cfg.whenComparing || 'hide') === 'hide' ? h('div', { class: 'note' }, 'Hidden now because other files are compared.') : null,
-    h('div', { class: 'g2' }, field('Box position', select([['ul', 'Upper left'], ['ur', 'Upper right'], ['ll', 'Lower left'], ['lr', 'Lower right']], cfg.pos, (v) => { commit('results position'); f.style.results = { ...(f.style.results || {}), pos: v, x: null, y: null }; emit(); })),
+    h('div', { class: 'g2' }, field('Box position', select([['auto', 'Auto (clear of the data)'], ['ul', 'Upper left'], ['ur', 'Upper right'], ['ll', 'Lower left'], ['lr', 'Lower right']], cfg.pos, (v) => { commit('results position'); f.style.results = { ...(f.style.results || {}), pos: v, x: null, y: null }; emit(); })),
       field('Number format', select([['pm', 'Value ± error'], ['sig4', '4 significant']], cfg.format, (v) => { commit('format'); f.style.results = { ...(f.style.results || {}), format: v }; emit(); }))));
   if (all.length) out.append(h('div', { class: 'card', style: 'padding:4px 10px' }, all.map((l, i) => {
     const line = cfg.lines?.[l.key] || {};

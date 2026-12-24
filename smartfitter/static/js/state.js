@@ -58,7 +58,11 @@ function newFileState(path, info, settings) {
     compareDetectors: false,
     pins: [], tab: info.dim === 'scan2d' ? 'spots' : (info.type === 'TimeTrace' ? 'stats' : 'fit'),
     // Older saved defaults carried per-plot content (compared-file series, order, title); new files take only the look.
-    style: (({ series, comparison, fileOrder, seriesOrder, title, shapes, legendFix, ...look }) => look)(clone(st.plot_style || {}) || {}),
+    // A box position dragged on some earlier plot is per-plot content too (it landed on top of other files' data).
+    style: (({ series, comparison, fileOrder, seriesOrder, title, shapes, legendFix, ...look }) => {
+      for (const k of ['legend', 'results']) if (look[k]) for (const p of ['x', 'y', 'xanchor', 'yanchor']) delete look[k][p];
+      return look;
+    })(clone(st.plot_style || {}) || {}),
     xrange: null, yrange: null,
     map: { cmap: st.colormap || 'viridis', reverse: false, log: false, limits: 'robust', plo: 1, phi: 99.5, manual: {}, scale: 'independent',
       geometry: st.pixel_geometry || 'physical', swap: st.swap_2d_axes !== false, layout: info.detectors.length > 1 ? 'side' : 'single',

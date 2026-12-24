@@ -173,7 +173,8 @@ export function figureMaps(f, overlay) {
         type: 'heatmap', x: disp.x, y: disp.y, z, zmin, zmax, colorscale: cs, reversescale: !!(M.reverse ^ !!NEEDS_FLIP[M.cmap]),
         xaxis: `x${ax}`, yaxis: `y${ax}`, zsmooth: false, hoverongaps: false,
         colorbar: { x: dom[1] + 0.012, len: 0.9, thickness: 12, outlinewidth: 1, outlinecolor: '#2A2F3A', tickfont: { size: Math.round(st.base * 0.75) },
-          title: { text: vlabel, side: 'top', font: { size: Math.round(st.base * 0.72) } }, tickvals, ticktext, exponentformat: 'SI' },
+          // Neighbouring maps of the same quantity: name it once, on the last colour bar.
+          title: { text: panels[i + 1]?.kind === 'map' && mapValueLabel(sourceFile(f, panels[i + 1])) === vlabel ? '' : vlabel, side: 'right', font: { size: Math.round(st.base * 0.72) } }, tickvals, ticktext, exponentformat: 'SI' },
         ...(M.log ? { customdata: raw } : {}),
         hovertemplate: `${disp.xl} %{x:.6g}<br>${disp.yl} %{y:.6g}<br>${zText}<extra>${title}</extra>`, meta: { det: p.det, path: p.path },
       });

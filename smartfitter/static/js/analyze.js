@@ -12,14 +12,15 @@ import { figureMaps, linecuts, CMAP_GRADIENT, visibleSpots, peakCell, displayMap
 const mapUnitSuffix = (f) => ((f.map?.source || 'value') === 'value' && f.mode === 'contrast' ? '' : f.info.unit ? ` ${f.info.unit}` : '');
 import { plotConfig, resultLines, baseStyle, MODE_LABEL, friendlyAxis } from './plotstyle.js';
 import { renderImage, copyImage, copyText } from './export.js';
+import { autoPlace } from './placement.js';
 import { openSeriesEditor, editorPanel, applyPlotlyEdit, inlinePlotEditor, styleTools as styleToolsBox } from './ploteditor.js';
 import * as sci from './science.js';
 import { seriesPanel, comparisonRows, comparisonCSV, comparisonFiles, filePresentation, fileKeys, setFileVisible, fitSeries, fitAllSeries, fitFamily, fitPlan, freezeFollowers } from './seriescontrol.js';
-import { xDisplay, displayValue, unitOptions, parameterUnit, unitScale } from './unitdisplay.js';
+import { xDisplay, displayValue, displayUnit, unitOptions, parameterUnit, unitScale, prettyUnit } from './unitdisplay.js';
 import { iterationCard, iterationFitActions, iterationProvenance, iterationCSV, openCombineDialog, fitTargetLabel } from './iterations.js';
 import { planningCard } from './planning.js';
 
-let legendTimer = null;
+let legendTimer = null, resizeTimer = null;
 let lastMapHover = null; // last heatmap cell under the mouse (for the right-click menu)
 let plotEl = null, plotBound = false, cutEl = null, plotPending = false, drawToken = 0;
 const roomy = (el) => el.clientWidth >= 40 && el.clientHeight >= 40;
@@ -34,7 +35,12 @@ export function plotDiv() {
     new ResizeObserver(() => {
       if (!roomy(plotEl)) return;
       if (plotPending) { plotPending = false; const f = active(); if (f) drawPlot(f); }
-      else if (plotEl.data) Plotly.Plots.resize(plotEl);
+      else if (plotEl.data) {
+        Plotly.Plots.resize(plotEl);
+        // Once the size settles, place the legend and results box again for the new shape.
+        clearTimeout(resizeTimer);
+        resizeTimer = setTimeout(() => { const f = active(); if (f && kindOf(f) !== '2d' && plotEl.isConnected && S.view === 'analyze') drawPlot(f); }, 180);
+      }
     }).observe(plotEl);
   }
   return plotEl;
@@ -226,7 +232,12 @@ function header(f) {
     if (m) bits.push(`${m.x.length} × ${m.y.length} · ${friendlyAxis(m.x_label).split(' [')[0]} ${fmt(finiteExtent(m.x)[0], 6)}–${fmt(finiteExtent(m.x)[1], 6)}, ${friendlyAxis(m.y_label).split(' [')[0]} ${fmt(finiteExtent(m.y)[0], 6)}–${fmt(finiteExtent(m.y)[1], 6)}`);
   } else {
     const x = f.data[f.detector]?.raw?.x || [];
-    if (x.length) bits.push(`${x.length} points · ${fmt(x[0], 5)}–${fmt(x[x.length - 1], 5)}${i.type === 'TimeTrace' ? ' s' : ''}`);
+    if (x.length && i.type === 'TimeTrace') bits.push(`${x.length} points · ${fmt(x[0], 5)}–${fmt(x[x.length - 1], 5)} s`);
+    else if (x.length) {
+      // Same unit as the plot axis, measured values (no display calibration).
+      const u = displayUnit(finiteExtent(x.map((v) => (v === null ? NaN : Math.abs(v))))[1], i.x_unit || '', f.display?.xunit || 'auto');
+      bits.push(`${x.length} points · ${fmt(x[0] * u.scale, 5)}–${fmt(x[x.length - 1] * u.scale, 5)}${u.unit ? ` ${prettyUnit(u.unit)}` : ''}`);
+    }
   }
   if (meta.save_type === 'checkpoint' || meta.run_status === 'checkpoint') bits.push(`Checkpoint, ${meta.completed_iterations}/${meta.target_iterations} iterations`);
   else if (meta.target_iterations) bits.push(`${meta.completed_iterations}/${meta.target_iterations} iterations`);
@@ -287,14 +298,14 @@ function moreLayers(f, fit) {
       const r = e.currentTarget.getBoundingClientRect();
       contextMenu(r.left, r.bottom + 4, items.map(([k, label, off]) => ({ disabled: off, label: `${isOn(k) && !off ? '✓ ' : '   '}${label}${off ? ' (n/a)' : ''}`,
         run: () => { if (off) return; if (k === '__both') f.compareDetectors = !f.compareDetectors; else if (k === 'picked') f.layers.picked = !isOn('picked'); else { f.layers[k] = !f.layers[k]; f.layersTouched = true; } emit(); } })));
-    } }, `More layers${on ? ` · ${on}` : ''} ▾`);
+    } }, `More${on ? ` · ${on}` : ''} ▾`);
 }
 
 function toolbar(f) {
   const d = f.data[f.detector];
   const fit = f.fit[f.detector];
   const tt = kindOf(f) === 'tt';
-  const chips = h('div', { class: 'row wrap', style: 'gap:6px' });
+  const chips = h('div', { class: 'grow' });
   if (tt) {
     chips.append(seg([['stacked', 'Stacked'], ['shared', 'Shared axis'], ['right', 'Right axis'], ['percent', '% of A'], ['single', 'Active only']].filter(([k]) => f.info.detectors.length > 1 || k === 'single' || k === 'percent'),
       f.info.detectors.length > 1 ? f.tt.layout : (f.tt.layout === 'percent' ? 'percent' : 'single'), (v) => { f.tt.layout = v; emit(); }));
@@ -316,13 +327,13 @@ function toolbar(f) {
         onclick: (e) => { sharedLayerClick(f, e); f.layers.iter = !f.layers.iter; emit(); } }, 'Iterations ', h('span', { class: 'mono dim' }, its.selected.length)) : null,
       layerChip(f, 'legend', 'Legend'),
       fit ? (() => { const hidden = f.layers.results && comparisonFiles(f).length > 1 && baseStyle(f.style).results?.whenComparing !== 'show';
-        return layerChip(f, 'results', hidden ? 'Results box · off while comparing' : 'Results box', null,
-          { title: hidden ? 'The main file’s results box is hidden while other files are compared. To keep it: Edit plot → Text & results → While comparing files.' : '' }); })() : null,
+        return layerChip(f, 'results', hidden ? 'Results · off' : 'Results', null,
+          { title: hidden ? 'The main file’s results box is hidden while other files are compared. To keep it: Edit plot → Text & results → While comparing files.' : 'Fitted values in a box on the plot. Drag it to move it.' }); })() : null,
       moreLayers(f, fit));
   }
-  const tools = h('div', { class: 'row wrap', style: 'gap:2px' },
+  const tools = h('div', { class: 'grow' },
     !tt ? (() => { const n = kindOf(f) === '1d' ? comparisonFiles(f).length - 1 : 0;
-      return h('frag', {}, h('button', { class: `btn ${n ? 'primary' : ''}`, title: 'Overlay other files on this plot (independent data/fit/style per file). Also: “+ Compare” on any Library row, or drag files onto the plot.', onclick: () => openOverlayPicker(f) }, n ? `Comparing ${n + 1} files…` : 'Compare files…'),
+      return h('frag', {}, h('button', { class: `btn ${n ? 'primary' : ''}`, title: 'Overlay other files on this plot (independent data/fit/style per file). Also: “+ Compare” on any Library row, or drag files onto the plot.', onclick: () => openOverlayPicker(f) }, n ? `Comparing ${n + 1} files…` : 'Compare…'),
         n ? h('button', { class: 'btn', title: 'Remove every compared file and keep only the main file (one Ctrl+Z brings them all back). Files stay open.', 'aria-label': 'Clear comparison', onclick: () => { commit('clear comparison'); S.overlays = []; emit(); toast(`Removed ${n} compared file${n > 1 ? 's' : ''}. Ctrl+Z to bring them back.`); } }, '✕ Main only') : null); })() : null,
     !tt ? h('button', { class: 'btn', title: 'Choose iterations, fit each iteration, or pool runs', onclick: (e) => {
       const r = e.currentTarget.getBoundingClientRect();
@@ -336,7 +347,8 @@ function toolbar(f) {
       select(unitOptions(f.info.x_unit), f.display.xunit || 'auto', (xunit) => { commit('x display units'); f.display.xunit = xunit; emit(); }, { style: 'width:78px', 'aria-label': 'X unit' })) : null,
     tt ? seg([['both', 'Line + points'], ['pts', 'Points'], ['line', 'Line']], f.styleMode, (v) => { f.styleMode = v; emit(); })
       : select([['both', 'Line + points'], ['pts', 'Points'], ['line', 'Line']], f.styleMode, (v) => { f.styleMode = v; emit(); }, { style: 'width:108px', title: 'Data drawing style', 'aria-label': 'Data drawing style' }),
-    h('span', { class: 'sep' }),
+    kindOf(f) === '1d' ? logXChip(f) : null);
+  const pointer = h('div', { class: 'end' },
     h('button', { class: 'ibtn', title: 'Reset view (Ctrl+Home)', onclick: () => resetView(f) }, icon('home')),
     h('button', { class: `ibtn ${f.tool === 'zoom' || !f.tool ? 'on' : ''}`, title: 'Box zoom (scroll also zooms)', onclick: () => setTool(f, 'zoom') }, icon('zoom')),
     h('button', { class: `ibtn ${f.tool === 'pan' ? 'on' : ''}`, title: 'Pan', onclick: () => setTool(f, 'pan') }, icon('pan')),
@@ -346,8 +358,7 @@ function toolbar(f) {
       ? h('button', { class: 'btn sm primary', title: 'Drag a box around points to exclude them. Click again or press Esc to cancel.', onclick: () => setTool(f, 'zoom') }, icon('edit', 13), 'Drag to exclude · cancel')
       : h('button', { class: 'ibtn', title: 'Exclude points: drag a box around them (one-shot)', onclick: () => setTool(f, 'select') }, icon('edit'))),
     h('button', { class: `ibtn ${f.tool === 'measure' ? 'on' : ''}`, title: 'Measure: click two points', onclick: () => { setTool(f, f.tool === 'measure' ? 'zoom' : 'measure'); f.measure = []; } }, icon('measure')));
-  // Figure actions sit at the right end of the layer row, which has room, so the tools fit on one line.
-  const figure = h('div', { class: 'row', style: 'gap:2px;margin-left:auto' },
+  const figure = h('div', { class: 'end' },
     h('button', { class: `btn ${S.editor.open ? 'on' : ''}`, title: 'Open the plot editor (series, legend, axes, text, style). Tip: double-click titles/legend on the plot to edit in place.', onclick: () => { S.editor.open = !S.editor.open; emit(); } }, icon('edit', 14), S.editor.open ? 'Close editor' : 'Edit plot'),
     !tt ? h('button', { class: 'btn sm', title: 'Jump to an editor section', 'aria-label': 'Editor sections', onclick: (e) => {
       const r = e.currentTarget.getBoundingClientRect();
@@ -355,9 +366,16 @@ function toolbar(f) {
         .map(([tab, label]) => ({ label, run: () => { S.editor.open = true; S.editor.tab = tab; emit(); } })));
     } }, '▾') : null,
     h('button', { class: 'ibtn', title: 'Copy figure to the clipboard (Ctrl+Shift+C)', 'aria-label': 'Copy figure', onclick: () => copyFigure(f) }, icon('copy', 15)));
-  chips.style.flex = '1 1 100%';
-  chips.append(figure);
-  return h('div', { class: 'toolbar', style: 'flex:none' }, chips, tools);
+  return h('div', { class: 'toolbar', style: 'flex:none' }, h('div', { class: 'toolrow' }, chips, figure), h('div', { class: 'toolrow' }, tools, pointer));
+}
+
+// Log x in one click for scans spaced over decades (T1, long echoes). Offered when every plotted x is above zero.
+function logXChip(f) {
+  const x = f.data[f.detector]?.proc?.x || [], on = !!f.style.x?.log;
+  const positive = x.length > 2 && x.every((v) => v === null || v > 0);
+  if (!on && !positive) return null;
+  return h('button', { class: `chip ${on ? 'on' : ''}`, title: 'Logarithmic x axis (display only; the fit is unchanged)', 'aria-pressed': String(on),
+    onclick: () => { commit('x axis scale'); f.style.x = { ...(f.style.x || {}), log: !on }; f.xrange = null; emit(); } }, 'Log x');
 }
 
 function setTool(f, tool) {
@@ -408,6 +426,7 @@ function drawPlot(f) {
       return;
     }
     plotPending = false;
+    if (k !== '2d') autoPlace(fig, el.clientWidth, el.clientHeight);
     // The 1D double-click editor owns text; native single-click editing steals its second click.
     Plotly.react(el, fig.data, fig.layout, plotConfig({ edits: { ...plotConfig().edits, titleText: k !== '1d' && !!f.style.title, axisTitleText: k !== '1d', legendText: k !== '1d' } }));
     bindPlot(el);
@@ -884,8 +903,9 @@ function resultHeader(f) {
   const identity = [detLabel(f, f.detector), MODE_LABEL[f.mode] || f.mode, proc.length ? proc.join(', ') : 'unprocessed'].join(' · ');
   if (!fit) return h('div', { class: 'result-head', role: 'status' }, h('div', { class: 'ellip', title: f.path }, h('b', {}, f.info?.name || f.path)), h('div', { class: 'dim ellip' }, `${identity} · not fitted`));
   const status = f.fitStale ? 'STALE' : fit.status;
-  const key = (fit.params || []).filter((q) => /^(T1|T2|T2_star|T|tau|tau_s|f0|freq|center_1|x0|pi_time)/.test(q.name)).slice(0, 2)
-    .map((q) => { const d = displayValue(q.value, q.error, parameterUnit(q, f.info), filePresentation(f, f)); return `${q.name} ${d.text}${d.unit && d.unit !== '-' ? ` ${d.unit}` : ''}`; });
+  // The same headline values as the results box and tiles (π for Rabi, T1, T2*, line centre and width).
+  const key = resultLines(fit, f.info).filter((l) => !l.defaultOff && l.key !== 'r2').slice(0, 2)
+    .map((l) => `${l.label} ${displayValue(l.value, l.err, l.unit === '-' ? '' : l.unit, filePresentation(f, f)).withUnit}`);
   return h('div', { class: 'result-head', role: 'status', 'aria-label': 'Shown result' },
     h('div', { class: 'row', style: 'gap:6px' }, h('b', { class: 'ellip', style: 'flex:1', title: f.path }, f.info.name), h('span', { class: `pill ${status}`, title: f.fitStale ? 'Processing or fit settings changed since this fit; refit to update it' : fit.reason || '' }, status)),
     h('div', { class: 'dim ellip', title: identity }, `${identity} · ${fit.model}`),
@@ -1039,7 +1059,14 @@ function fitTab(f) {
   const series = kindOf(f) === '1d' ? comparisonFiles(f) : [f], all = fitScopeAll(f), busy = f.fitting || f.compareFitting;
   if (series.length > 1) out.append(h('div', { class: 'card pad fit-scope', style: 'display:flex;flex-direction:column;gap:6px' },
     field('Run fit applies to', seg([['all', `All ${series.length} series`], ['primary', 'This file only']], all ? 'all' : 'primary', (v) => { f.display.fitScope = v; emit('insp'); })),
-    all ? h('div', { class: 'note', style: 'white-space:pre-line' }, series.map((o) => { const p = fitPlan(f, o); return `${o === f ? '★ ' : ''}${o.info.name.replace(/\.mat$/i, '')}: ${p.model} (${p.source})`; }).join('\n')) : null));
+    // One model for every file is the usual case: say it once. Otherwise list each file with its own model.
+    all ? (() => {
+      const plans = series.map((o) => ({ o, name: `${o === f ? '★ ' : ''}${o.info.name.replace(/\.mat$/i, '')}`, ...fitPlan(f, o) }));
+      const same = plans.every((p) => p.model === plans[0].model && !p.source.startsWith('own'));
+      return h('div', { class: 'fit-plan', title: plans.map((p) => `${p.name}: ${p.model} (${p.source})`).join('\n') },
+        same ? h('span', { style: 'grid-column:1/-1' }, `Every file: ${plans[0].model}`)
+          : plans.flatMap((p) => [h('span', { title: p.name }, p.name), h('span', { title: p.source }, p.model + (p.source.startsWith('own') ? ' · own settings' : ''))]));
+    })() : null));
   out.append(h('div', { class: 'row fit-run' },
     h('button', { class: 'btn primary', style: 'flex:1;justify-content:center', disabled: busy, onclick: () => runFitScoped(f) }, busy ? h('span', { class: 'spinner' }) : null, all ? `Run fit · ${series.length} files` : 'Run fit', h('span', { class: 'kbd' }, 'Ctrl F')),
     h('button', { class: 'btn', style: 'flex:1;justify-content:center', disabled: busy, title: 'Fits subsets of the data and keeps the candidate that best describes the full trace', onclick: () => runFitScoped(f, { robust: true }) }, 'Robust fit', h('span', { class: 'kbd' }, 'Ctrl Shift F'))));
@@ -1063,10 +1090,13 @@ function fitTab(f) {
 function resultCard(f, fit) {
   const lines = resultLines(fit, f.info).filter((l) => l.key !== 'r2');
   const tiles = lines.slice(0, 6).map((l) => {
-    const d = displayValue(l.value, l.err, l.unit, filePresentation(f, f)), parts = d.text.split(' ± ');
-    return h('div', { class: 'metric' }, h('div', { class: 'lbl' }, l.label),
-      h('div', { class: 'val' }, parts[0], d.unit ? h('small', {}, ' ' + d.unit) : null),
-      d.error ? h('div', { class: 'sub' }, `± ${parts[1]} ${d.unit}`) : (l.key === 'pi_time_ns' && fit.metrics.programmed_pi_time_ns ? h('div', { class: 'sub' }, `programmed ${fmt(fit.metrics.programmed_pi_time_ns, 4)} ns`) : l.key === 'pi_over_2_time_ns' && fit.metrics.programmed_pi_over_2_time_ns ? h('div', { class: 'sub' }, `programmed ${fmt(fit.metrics.programmed_pi_over_2_time_ns, 4)} ns`) : null));
+    const d = displayValue(l.value, l.err, l.unit, filePresentation(f, f));
+    // "(1.23 ± 0.12) × 10^6" is one number: give both halves the shared power of ten.
+    const sci10 = /^\((.*) ± (.*)\) × 10\^(-?\d+)$/.exec(d.text), parts = sci10 ? [`${sci10[1]}e${sci10[3]}`, `${sci10[2]}e${sci10[3]}`] : d.text.split(' ± ');
+    const unit = d.unit === 'dimensionless contrast' ? '' : prettyUnit(d.unit);
+    return h('div', { class: 'metric', title: unit !== prettyUnit(d.unit) ? `${l.label}: ${d.unit}` : '' }, h('div', { class: 'lbl' }, l.label),
+      h('div', { class: 'val' }, parts[0], unit ? h('small', {}, ' ' + unit) : null),
+      d.error && parts[1] ? h('div', { class: 'sub' }, `± ${parts[1]} ${unit}`) : (l.key === 'pi_time_ns' && fit.metrics.programmed_pi_time_ns ? h('div', { class: 'sub' }, `programmed ${fmt(fit.metrics.programmed_pi_time_ns, 4)} ns`) : l.key === 'pi_over_2_time_ns' && fit.metrics.programmed_pi_over_2_time_ns ? h('div', { class: 'sub' }, `programmed ${fmt(fit.metrics.programmed_pi_over_2_time_ns, 4)} ns`) : null));
   });
   const card = h('div', { class: 'card pad', style: 'display:flex;flex-direction:column;gap:10px' },
     h('div', { class: 'row' }, h('span', { style: 'font-weight:600' }, `Result${f.info.detectors.length > 1 ? ' · ' + detLabel(f, f.detector) : ''}`), h('span', { class: 'sp' }), h('span', { class: `pill ${fit.status}`, title: fit.reason }, fit.status)),
@@ -1335,7 +1365,7 @@ function plotTab(f) {
       field('Y range', input(st.y?.min != null ? `${st.y.min}, ${st.y.max}` : 'auto', (v) => { const p = v.split(/[,;\s]+/).map(num); set({ y: { ...(st.y || {}), min: p[0] ?? null, max: p[1] ?? null } }); }))),
     field('Style preset', seg([['presentation', 'Presentation'], ['paper', 'Paper'], ['dense', 'Dense']], s.preset, (v) => import('./ploteditor.js').then((m) => m.applyPreset(f, v)))),
     styleToolsBox(f),
-    field('Legend', seg([['ul', 'Upper left'], ['ur', 'Upper right'], ['lr', 'Lower right'], ['outside', 'Outside'], ['hidden', 'Hidden']], f.layers.legend ? s.legend.pos : 'hidden',
+    field('Legend', seg([['auto', 'Auto'], ['ul', 'Upper left'], ['ur', 'Upper right'], ['lr', 'Lower right'], ['outside', 'Outside'], ['hidden', 'Hidden']], !f.layers.legend ? 'hidden' : s.legend.x != null ? '' : s.legend.pos || 'auto',
       (v) => { commit('legend'); if (v === 'hidden') f.layers.legend = false; else { f.layers.legend = true; st.legend = { ...(st.legend || {}), pos: v, x: null, y: null }; } emit(); })),
     kindOf(f) === '1d' ? field('Results box', seg([['off', 'Off'], ['compact', 'Compact'], ['pm', 'With errors']], !f.layers.results ? 'off' : (s.results.format === 'pm' ? 'pm' : 'compact'),
       (v) => { commit('results box'); f.layers.results = v !== 'off'; st.results = { ...(st.results || {}), format: v === 'pm' ? 'pm' : 'sig4' }; emit(); })) : null,

@@ -2,6 +2,7 @@
 // configured physical size so the exported image matches what is on screen.
 import { call } from './api.js';
 import { toast } from './util.js';
+import { autoPlace } from './placement.js';
 
 export async function renderImage(fig, { width_in = 8.5, height_in = 5.5, dpi = 300, format = 'png' } = {}) {
   const div = document.createElement('div');
@@ -9,6 +10,7 @@ export async function renderImage(fig, { width_in = 8.5, height_in = 5.5, dpi = 
   document.body.append(div);
   const w = Math.round(width_in * 96), hgt = Math.round(height_in * 96);
   try {
+    autoPlace(fig, w, hgt);
     const layout = { ...fig.layout, width: w, height: hgt, uirevision: undefined };
     await Plotly.newPlot(div, fig.data, layout, { staticPlot: true });
     if (fig.data.some((t) => t.type === 'heatmap')) await (await import('./plot2d.js')).fitColorbars(div);

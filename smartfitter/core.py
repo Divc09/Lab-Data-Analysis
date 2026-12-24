@@ -645,6 +645,18 @@ def load_info(ws: Workspace, path: str, mode: str = "contrast") -> dict:
     return clean({"info": info, "detector": tr.detector_id, "mode": mode})
 
 
+def _map_axis_label(tr, index: int, fallback: str) -> str:
+    """Map axis name with the unit the loader resolved, e.g. "x" on the PI stage -> "Stage X [µm]"."""
+    name = tr.scan_axes[index] if len(tr.scan_axes) > index else fallback
+    units = (tr.metadata or {}).get("axis_units")
+    unit = units.get(name) if isinstance(units, dict) else None
+    if not unit or "[" in name or "(" in name:
+        return name
+    if unit == "µm" and name.strip().lower() in ("x", "y", "z"):
+        name = f"Stage {name.strip().upper()}"  # the loader assigns µm only to stage axes
+    return f"{name} [{unit}]"
+
+
 def trace_payload(ws: Workspace, path: str, detector: str | None, mode: str, proc: dict | None = None) -> dict:
     ds = ws.dataset(path, mode)
     tr = ws.trace(path, detector, mode)
@@ -662,8 +674,8 @@ def trace_payload(ws: Workspace, path: str, detector: str | None, mode: str, pro
         out["map"] = {
             "x": arr(x2d[0, :]),
             "y": arr(y2d[:, 0]),
-            "x_label": tr.scan_axes[0] if len(tr.scan_axes) > 0 else "X",
-            "y_label": tr.scan_axes[1] if len(tr.scan_axes) > 1 else "Y",
+            "x_label": _map_axis_label(tr, 0, "X"),
+            "y_label": _map_axis_label(tr, 1, "Y"),
             "z": {k: arr(v) for k, v in maps.items()},
             "label": tr.y_label,
         }
@@ -1471,8 +1483,8 @@ def map_overlay(ws: Workspace, first: dict, second: dict, opts: dict) -> dict:
             "analysis": analysis,
             "analyses": [first_analysis, second_analysis],
             "units": {"x": map_unit(t1, t1.scan_axes[0]), "y": map_unit(t1, t1.scan_axes[1]), "value": value_unit(t1)},
-            "x_label": t1.scan_axes[0],
-            "y_label": t1.scan_axes[1],
+            "x_label": _map_axis_label(t1, 0, "X"),
+            "y_label": _map_axis_label(t1, 1, "Y"),
             "cells": {"primary": arr(ov.primary), "secondary": arr(ov.secondary), "rgba": arr(ov.rgba)},
         }
     )
