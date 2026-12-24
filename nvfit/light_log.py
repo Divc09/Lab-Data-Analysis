@@ -132,41 +132,63 @@ def segments(log: dict | None, x, y) -> list[dict]:
     return out
 
 
+OFF_MOVED = 5.0  # sigma between the levels before and after the light from which each end of the trace gets its own
+LIGHT_SEEN = 3.0  # sigma above the 488-off level a trace needs before a change of its light means anything
+
+
 def off_level(log: dict | None, x, y) -> dict | None:
-    """Mean of the samples taken with the 488 off."""
+    """Mean of the samples taken with the 488 off.
+
+    ``start`` and ``end`` are the levels that belong to the start and the end of the light. They are this same mean,
+    unless the level before the light and the level after it clearly differ (``moved``), as when a room light changes.
+    """
     if not log or log["state"] is None:
         return None
-    y = np.asarray(y, float)
-    values = y[(np.asarray(log["state"]) == 0) & np.isfinite(y)]
-    if values.size < 2:
+    x, y = np.asarray(x, float), np.asarray(y, float)
+    dark = (np.asarray(log["state"]) == 0) & np.isfinite(y)
+
+    def level(values):
+        sd = float(np.std(values, ddof=1))
+        return {"mean": float(np.mean(values)), "sd": sd, "n": int(values.size), "sem": sd / float(np.sqrt(values.size))}
+
+    if np.count_nonzero(dark) < 2:
         return None
-    return {"mean": float(np.mean(values)), "sd": float(np.std(values, ddof=1)), "n": int(values.size)}
+    out = level(y[dark])
+    out.update(start=dict(out), end=dict(out), moved=False)
+    if log["spans"]:
+        before, after = y[dark & (x < log["spans"][0][0])], y[dark & (x > log["spans"][-1][1])]
+        if min(before.size, after.size) >= 5:
+            a, b = level(before), level(after)
+            if abs(a["mean"] - b["mean"]) > OFF_MOVED * np.hypot(a["sem"], b["sem"]):
+                out.update(start=a, end=b, moved=True)
+    return out
 
 
-def fitted_drop(result, x, off: float | None = None) -> dict:
+def fitted_drop(result, x, off: dict | None = None) -> dict:
     """How far the fitted decay falls between the first and the last fitted sample, with its error.
 
-    Measured above ``off`` (the level with the 488 off) when that is known, else as a share of the whole level.
+    Measured above ``off`` (off_level) when that is known, else as a share of the whole level.
     """
     index = {n: i for i, n in enumerate(result.param_names)}
     if not {"background", "amplitude", "tau_s"} <= set(index) or not len(x):
         return {}
     ends = np.array([np.min(x), np.max(x)], float)
+    dark = np.array([off["start"]["mean"], off["end"]["mean"]]) if off else np.zeros(2)
 
     def levels(p):
         return p[index["background"]] + p[index["amplitude"]] * np.exp(-ends / p[index["tau_s"]])
 
     def drop(p):
-        a, b = levels(p) - (off or 0.0)
+        a, b = levels(p) - dark
         return 100.0 * (1.0 - b / a)
 
     p = np.asarray(result.params, float)
     start, end = levels(p)
-    if not np.isfinite(start) or start - (off or 0.0) <= 0:
+    if not np.isfinite(start) or start <= dark[0]:
         return {}
     out = {"start_level": float(start), "end_level": float(end), "drop_percent": float(drop(p))}
     if off is not None:
-        out["off_level"] = float(off)
+        out["off_level"] = float(off["mean"])
     if result.covariance is not None:
         cov = np.asarray(result.covariance, float)
         free = np.ones(len(p), bool) if result.free_mask is None else np.asarray(result.free_mask, bool)
@@ -230,25 +252,46 @@ def window_mean(x, y, window) -> dict | None:
 def end_levels(x, y, windows: dict, off: dict | None = None) -> dict:
     """Level at the start (window A) and the end (B) of a trace and the change between them, in %.
 
-    ``net_change`` is the same change above ``off``, the level measured with the 488 off. Errors are one sigma, from
-    the scatter within the windows; a sample that moved out of focus is not in them.
+    ``net_change`` is the same change above ``off``, the level measured with the 488 off (off_level); ``dark`` says that
+    the start does not stand out from it, so that there is no light whose change could be given. Errors are one sigma,
+    from the scatter within the windows; a sample that moved out of focus is not in them.
     """
     a, b = window_mean(x, y, windows["a"]), window_mean(x, y, windows["b"])
-    out = {"start": a, "end": b, "change": None, "net_change": None}
+    out = {"start": a, "end": b, "change": None, "net_change": None, "dark": False}
     if not a or not b:
         return out
 
-    def change(dark, dark_sem):
-        above = a["mean"] - dark
+    def change(first, last, moved=False):
+        above = a["mean"] - first["mean"]
         if not above > 0:
             return None
-        left = (b["mean"] - dark) / above
+        left = (b["mean"] - last["mean"]) / above
         sem = None
         if a["sem"] is not None and b["sem"] is not None:
-            sem = float(np.sqrt(b["sem"] ** 2 + (left * a["sem"]) ** 2 + ((1 - left) * dark_sem) ** 2) / above)
+            # One level subtracted from both ends partly cancels; two levels do not.
+            dark = np.hypot(last["sem"], left * first["sem"]) if moved else (1 - left) * first["sem"]
+            sem = float(np.sqrt(b["sem"] ** 2 + (left * a["sem"]) ** 2 + dark**2) / above)
         return {"value": 100 * (left - 1), "error": None if sem is None else 100 * sem}
 
-    out["change"] = change(0.0, 0.0)
+    nothing = {"mean": 0.0, "sem": 0.0}
+    out["change"] = change(nothing, nothing)
     if off:
-        out["net_change"] = change(off["mean"], off["sd"] / np.sqrt(off["n"]))
+        first = off["start"]
+        out["dark"] = bool(a["mean"] - first["mean"] < LIGHT_SEEN * np.hypot(a["sem"] or 0.0, first["sem"]))
+        if not out["dark"]:
+            out["net_change"] = change(first, off["end"], off["moved"])
     return out
+
+
+def trace_ends(log: dict | None, x, y, kept=None, seconds: float | None = None, above_off: bool = True) -> dict | None:
+    """``end_levels`` of a recorded trace: the samples ``kept`` (indices; all by default) that were taken with the 488
+    steadily on, where the switch log says so. The level with the 488 off is used only when ``above_off``."""
+    x, y = np.asarray(x, float), np.asarray(y, float)
+    kept = np.arange(len(x)) if kept is None else np.asarray(kept, int)
+    lit = lit_samples(log, x)
+    use = kept if lit is None else kept[lit[kept]]
+    windows = end_windows(log, x[use], seconds)
+    if windows is None:
+        return None
+    off = off_level({**log, "state": np.asarray(log["state"])[kept]}, x[kept], y[kept]) if above_off and log and log["state"] is not None else None
+    return {**end_levels(x[use], y[use], windows, off), "off": off, "windows": windows}

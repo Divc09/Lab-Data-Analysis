@@ -12,10 +12,10 @@ from scipy.signal import find_peaks
 
 from .diagnostics import aic, bic, durbin_watson, r_squared, residual_warning, rmse
 from .analysis_tools import process_series
-from .light_log import light_log, lit_samples
+from .light_log import light_log, lit_samples, trace_ends
 from .fit_engine import FitResult, fit_model_multistart
 from .fit_workflows import FitWorkflowConfig, fit_non_ramsey
-from .headline import COLUMNS as HEADLINE_COLUMNS, headline
+from .headline import COLUMNS as HEADLINE_COLUMNS, headline, trace_headline
 from .io_mat import DETECTOR_LABELS, ExperimentTrace, load_experiment_dataset
 from .models import (
     MODEL_REGISTRY,
@@ -1251,6 +1251,10 @@ def _run_batch_locked(
                     y_label=trace.y_label,
                     dpi=dpi,
                 )
+                ends = None
+                if time_plot_only:  # the unbinned samples, so the errors do not depend on the bin size
+                    log = light_log((trace.metadata or {}).get("time_trace") or {}, trace.x_ns)
+                    ends = trace_ends(log, trace.x_ns, trace.y, above_off=trace.mode in ("signal", "reference"))
                 rj, sr, vr = _build_result_row(
                     mat_file,
                     exp_type,
@@ -1276,6 +1280,10 @@ def _run_batch_locked(
                     scan_dim=trace.scan_dim,
                     fit_allowed=trace.fit_allowed,
                 )
+                if ends:
+                    head = trace_headline(ends)
+                    sr.update(head)
+                    rj.update(headline=head, trace_levels=ends)
                 with (output_dir / f"{stem}_result.json").open("w", encoding="utf-8") as f:
                     json.dump(rj, f, indent=2, default=_json_default)
                 if write_origin_bundles:

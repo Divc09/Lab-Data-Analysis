@@ -8,7 +8,7 @@ import { resultLines, openRange } from './plotstyle.js';
 import { runFit, kindOf } from './analyze.js';
 import { addCurrentPlot } from './figure.js';
 import { copyText } from './export.js';
-import { followPlaces } from './places.js';
+import { followPlaces, placeNames } from './places.js';
 import { span } from './runhistory.js';
 import { driftOf, openDrift } from './drift.js';
 
@@ -102,7 +102,11 @@ const lineText = (l) => openRange(l) || `${l.label} ${valText(l.value, l.err, l.
 // What an unfitted pulsed scan (a pulse check, a phase sweep) says without a fit.
 const levelText = (s) => (Number.isFinite(s.level?.mean) ? `mean contrast ${valText(s.level.mean, s.level.sem, '')}` : changeText(s.change));
 // What a time trace says without a fit: "D1 −10.8 ± 1.1 %, D2 −31.2 ± 1.6 % over 59 s".
-export const changeText = (rows) => (rows?.length ? `${rows.map((c) => `${rows.length > 1 ? `${c.detector.replace('detector', 'D')} ` : ''}${c.value > 0 ? '+' : ''}${valText(c.value, c.error, '%').replace('-', '−')}`).join(', ')} over ${span(Math.round(rows[0].seconds))}` : '');
+export function changeText(rows) {
+  const seen = (rows || []).filter((c) => !c.dark), name = (c) => (rows.length > 1 ? `${c.detector.replace('detector', 'D')} ` : '');
+  if (!seen.length) return rows?.length ? 'no light above the 488-off level' : '';
+  return `${rows.map((c) => name(c) + (c.dark ? 'no light above 488 off' : `${c.value > 0 ? '+' : ''}${valText(c.value, c.error, '%').replace('-', '−')}`)).join(', ')} over ${span(Math.round(seen[0].seconds))}`;
+}
 const qtyText = (s) => (s.qty ? lineText(s.main) : s.nothing || '');
 // Compact status chip; the full status stays in the tooltip.
 function statusChip(s) {
@@ -168,6 +172,14 @@ async function addAllPlots(rows) {
   toast(`Added ${fitted.length} panel${fitted.length === 1 ? '' : 's'} to the figure.`, 'ok');
 }
 
+// The runs of a group that can share one plot: those of its most frequent kind.
+export function comparableRuns(rows) {
+  const kinds = new Map();
+  rows.filter((s) => s.kind && !s.status.startsWith('2D map') && !['no data', 'unreadable'].includes(s.status)).forEach((s) => kinds.set(s.kind, [...(kinds.get(s.kind) || []), s.path]));
+  return [...kinds.values()].sort((a, b) => b.length - a.length)[0] || [];
+}
+const COMPARE_AT_ONCE = 24;
+
 // ------------------------------------------------------------------ view
 export function renderDay(root) {
   const all = folderFiles(), ofDay = shownDay(all), files = withoutSteps(ofDay), steps = ofDay.filter(isStep).length;
@@ -182,10 +194,11 @@ export function renderDay(root) {
 
   // Followed through the whole folder, so a particle keeps its number and its place from day to day.
   const places = D.by === 'place' ? followPlaces(all) : null;
+  const called = places && placeNames(places, new Map(all.map((r) => [r.path, r.name])));
   const groups = [];
   sums.forEach((s) => {
     const p = places?.get(s.path);
-    const key = !places ? s.type : p ? `Particle ${p.n}` : 'Maps, line scans and files without a stage position';
+    const key = !places ? s.type : p ? `Particle ${p.n}${called.get(p) ? ` · ${called.get(p)}` : ''}` : 'Maps, line scans and files without a stage position';
     let g = groups.find((x) => x.type === key);
     if (!g) { g = { type: key, tag: places ? null : s.tag, place: p, rows: [] }; groups.push(g); }
     g.rows.push(s); s.group = p ? key : places ? 'Other files' : s.type;
@@ -212,13 +225,14 @@ export function renderDay(root) {
     h('div', { class: 'row wrap' }, h('h1', { style: 'margin:0;font-size:17px;font-weight:600;margin-right:auto' }, places ? 'Timeline by particle' : 'Timeline by experiment type'),
       seg([['type', 'By type'], ['place', 'By particle']], D.by, (v) => { D.by = v; emit(); }),
       h('span', { class: 'note' }, 'green = fitted · grey bar = until the last save · click a row to open it')),
-    files.length ? h('section', { class: 'plotcard', style: `flex:none;height:${Math.max(150, 46 + 34 * groups.length)}px;min-height:150px` }, stripEl) : null,
+    files.length ? h('section', { class: 'plotcard', style: `flex:none;height:${Math.max(150, 46 + (groups.length > 12 ? 20 : 34) * groups.length)}px;min-height:150px` }, stripEl) : null,
     groups.length ? groups.map((g) => {
       const rows = g.rows.filter((s) => !D.onlyFitted || s.value !== null);
       if (!rows.length) return null;
       const [bg, fg] = TAG_COLORS[g.tag] || ['#2A2F3A', '#C9D1DD'];
       return h('section', { class: 'card', style: 'padding:10px 12px;display:flex;flex-direction:column;gap:4px;flex:none' },
-        h('div', { class: 'row' }, g.tag ? tag(g.tag) : null, h('span', { style: 'font-weight:600' }, g.type), g.place ? h('span', { class: 'note', title: 'Stage position of its last run. Runs within 1 µm of the one before count as the same particle.' }, `x ${g.place.x.toFixed(2)}, y ${g.place.y.toFixed(2)} µm`) : null, h('span', { class: 'note' }, `${rows.length} file${rows.length === 1 ? '' : 's'} · ${rangeText(g.rows[0].time, g.rows[g.rows.length - 1].time)}`)),
+        h('div', { class: 'row' }, g.tag ? tag(g.tag) : null, h('span', { style: 'font-weight:600' }, g.type), g.place ? h('span', { class: 'note', title: 'Stage position of its last run. Runs within 1 µm of the one before count as the same particle.' }, `x ${g.place.x.toFixed(2)}, y ${g.place.y.toFixed(2)} µm`) : null, h('span', { class: 'note', style: 'margin-right:auto' }, `${rows.length} file${rows.length === 1 ? '' : 's'} · ${rangeText(g.rows[0].time, g.rows[g.rows.length - 1].time)}`),
+          (() => { const runs = comparableRuns(rows); return runs.length > 1 && runs.length <= COMPARE_AT_ONCE ? h('button', { class: 'btn sm', title: 'Open these runs over each other on the Analyze plot; the Compare view then shows them as a trend', onclick: async () => (await import('./app.js')).compareRuns(runs) }, `Compare ${runs.length}`) : null; })()),
         rows.map((s) => h('div', { class: 'frow', style: `border-left:3px solid ${fg}`, title: s.path, onclick: () => openFile(s.path).catch(() => {}) },
           h('span', { class: 'mono dim', style: 'flex:none;white-space:nowrap;min-width:64px', title: timeTitle(s) }, when(s)),
           places ? tag(s.tag) : null,

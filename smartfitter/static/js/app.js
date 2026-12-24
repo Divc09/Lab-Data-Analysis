@@ -329,7 +329,12 @@ function particleEntry(p, info) {
   const infos = Object.fromEntries([...(S.library.listing?.files || []), ...groupFiles(S.library.listing)].map((f) => f.path).map((q) => [q, S.library.peeks[q]]).filter(([, i]) => i));
   const runs = infos[p] ? sameParticle(p, infos) : [];
   if (runs.length < 2) return null;
-  return { label: `Compare all ${runs.length} ${tagName(info.tag)} runs of this particle`, run: async () => { await openPath(runs[0]); S.overlays = []; await compareTogether(runs.slice(1)); } };
+  return { label: `Compare all ${runs.length} ${tagName(info.tag)} runs of this particle`, run: () => compareRuns(runs) };
+}
+// The first run becomes the main file, the others are laid over it.
+export async function compareRuns(runs) {
+  await openPath(runs[0]); S.overlays = [];
+  await compareTogether(runs.slice(1));
 }
 
 function fileMenu(e, p) {

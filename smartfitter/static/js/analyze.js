@@ -1757,7 +1757,7 @@ function statsTab(f) {
     h('div', { class: 'card pad' }, h('table', { class: 'tbl' }, h('tr', {}, h('th', {}, ''), f.info.detectors.map((det) => h('th', {}, detLabel(f, det)))),
       statRow('Mean', (r) => fmtCounts(r.mean)), statRow('SD', (r) => fmtCounts(r.sd)), statRow('CV', (r) => share(r.cv), 'SD divided by the mean'),
       statRow('Mean in A', (r) => fmtCounts(r.a_mean)), statRow('Mean in B', (r) => fmtCounts(r.b_mean)), statRow('A→B', (r) => change(r.change)),
-      hasOff ? statRow('488 off', (r) => fmtCounts(r.off?.mean), 'Mean with the 488 off, measured in this trace') : null,
+      hasOff ? statRow('488 off', (r) => (r.off?.moved ? `${fmtCounts(r.off.start.mean)} → ${fmtCounts(r.off.end.mean)}` : fmtCounts(r.off?.mean)), 'Mean with the 488 off, measured in this trace. Two values: the level before the light and the level after it clearly differ, so each is subtracted from its own end of the trace.') : null,
       hasOff ? statRow('A→B above 488 off', (r) => change(r.net_change), 'The same change after subtracting the level with the 488 off') : null),
     h('div', { class: 'note', style: 'margin-top:6px' }, picked ? 'Without the samples you excluded or left out of the data range. A→B compares window means.' : selection.lit_only ? 'Only while the 488 was on. A→B compares window means.' : 'Whole trace; A→B compares window means.',
       ['a', 'b'].filter((k) => Object.values(st).some((r) => r?.[`${k}_n`] === 0)).map((k) => ` Window ${k.toUpperCase()} holds no samples${picked ? ' of this selection' : ''}.`)),

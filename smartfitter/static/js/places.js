@@ -20,6 +20,18 @@ export function followPlaces(files) {
   return out;
 }
 
+// What the operator called each place, where its file names say so: the parts found in every name of that place and in
+// no name of another ("M5s1"). Only a hint beside the measured position. names: Map path -> file name.
+export function placeNames(places, names) {
+  const parts = new Map(), owners = new Map();
+  for (const place of new Set(places.values())) {
+    const lists = place.paths.map((p) => new Set((names.get(p) || '').replace(/\.mat$/i, '').split(/[_\s]+/).filter((w) => /[a-z]/i.test(w))));
+    const all = new Set(lists.flatMap((s) => [...s])); all.forEach((w) => owners.set(w, (owners.get(w) || 0) + 1));
+    parts.set(place, [...(lists[0] || [])].filter((w) => lists.every((s) => s.has(w))));
+  }
+  return new Map([...parts].map(([place, words]) => [place, words.filter((w) => owners.get(w) === 1).slice(0, 2).join(' ')]));
+}
+
 // The runs of one kind at the place of `path`, oldest first; a checkpoint only while it has no finished file.
 export function sameParticle(path, infos) {
   const all = Object.entries(infos).map(([p, info]) => ({ path: p, info })), tag = infos[path]?.tag;

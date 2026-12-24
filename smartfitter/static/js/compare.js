@@ -434,6 +434,8 @@ export function describeWindows(rows) {
   const [lo, hi] = finiteExtent(all), lit = rows.some((r) => r.off), span = finiteExtent(rows.filter((r) => r.windows).map((r) => r.windows.b[1] - r.windows.a[0]));
   return [`Start and end are the means of the first and last ${hi - lo > 0.05 * hi ? `${fmt(lo, 3)}–${fmt(hi, 3)}` : fmt(hi, 3)} s${lit ? ' with the 488 on' : ''}.`,
     span[1] - span[0] > 0.1 * span[1] ? `The traces last ${fmt(span[0], 3)} to ${fmt(span[1], 3)} s, so their changes are not over the same time.` : '',
+    rows.some((r) => r.dark) ? `${rows.filter((r) => r.dark).length} of them do not rise above the level with the 488 off, so they have no change of light.` : '',
+    rows.some((r) => r.off?.moved) ? 'Where the level with the 488 off differed before and after the light, each end has its own subtracted.' : '',
     'Errors come from the scatter within each window; a change of focus is not in them.'].filter(Boolean).join(' ');
 }
 const windowNote = (pts) => describeWindows(pts.map((q) => levelsOf(q.p)).filter(Boolean));

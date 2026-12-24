@@ -50,7 +50,7 @@ from nvfit.iterations import (
     matrix_stats,
     combine_datasets,
 )
-from nvfit.light_log import end_levels, end_windows, fitted_drop, light_log, lit_samples, off_level, segments
+from nvfit.light_log import fitted_drop, light_log, lit_samples, off_level, segments, trace_ends as nv_trace_ends
 from nvfit.map_comparison import axis_edges, axis_key, build_map_overlay, compatible_axes
 from nvfit.models import MODEL_REGISTRY
 from nvfit.preprocess import smooth_trace
@@ -171,7 +171,7 @@ SETTINGS_DIR = (Path.home() / "Library" / "Application Support" / "SmartFitter" 
 SETTINGS_PATH = SETTINGS_DIR / "settings.json"
 PEEK_CACHE_NAME = "peek_cache.json"
 PEEK_CACHE_MAX = 20000
-PEEK_VERSION = 11  # raise it when a file's description changes, so stored ones are read again
+PEEK_VERSION = 12  # raise it when a file's description changes, so stored ones are read again
 MODES = ("contrast", "signal", "reference", "difference")
 FWHM_PER_SIGMA = 2.0 * math.sqrt(2.0 * math.log(2.0))
 
@@ -991,20 +991,9 @@ def light_given(meta: dict, tr: ExperimentTrace | None = None) -> dict | None:
 
 
 def trace_ends(tr: ExperimentTrace, proc: dict | None = None, seconds: float | None = None) -> dict | None:
-    """Level at the start and the end of a time trace and the change between them (nvfit.light_log.end_levels).
-
-    Uses the samples the processing keeps, taken with the 488 steadily on where the switch log says so.
-    """
-    proc = proc or {}
+    """Level at the start and the end of a time trace and the change between them, from the samples the processing keeps."""
     x, y = np.asarray(tr.x_ns, float), np.asarray(tr.y, float)
-    light, kept, use = light_of(tr), selected_samples(x, y, proc), trace_samples(tr, {**proc, "lit_only": True})
-    windows = end_windows(light, x[use], seconds)
-    if windows is None:
-        return None
-    off = None
-    if light and light["state"] is not None and tr.mode in ("signal", "reference"):
-        off = off_level({**light, "state": np.asarray(light["state"])[kept]}, x[kept], y[kept])
-    return {**end_levels(x[use], y[use], windows, off), "off": off, "windows": windows}
+    return nv_trace_ends(light_of(tr), x, y, selected_samples(x, y, proc), seconds, tr.mode in ("signal", "reference"))
 
 
 def trace_changes(ds) -> list[dict] | None:
@@ -1014,7 +1003,9 @@ def trace_changes(ds) -> list[dict] | None:
     for det, tr in ds.detectors.items():
         ends = trace_ends(tr) if tr.experiment_type == "TimeTrace" else None
         change = ends and (ends["net_change"] or ends["change"])
-        if change:
+        if ends and ends["dark"]:
+            out.append({"detector": det, "dark": True})
+        elif change:
             a, b = ends["windows"]["a"], ends["windows"]["b"]
             out.append({"detector": det, **change, "above_off": bool(ends["net_change"]), "seconds": b[1] - a[0]})
     return out or None
@@ -1501,7 +1492,7 @@ def _fit_payload(tr, x, y, exp_type, result, candidates=None, elapsed=0.0, analy
         metrics = {"metrics_error": str(exc)}
     if result.model_name == "TimeTraceDecay" and mode in ("signal", "reference"):
         dark = off_level(light_of(ws_trace), ws_trace.x_ns, ws_trace.y) if ws_trace is not None else None
-        metrics.update(fitted_drop(result, x, dark["mean"] if dark else None))
+        metrics.update(fitted_drop(result, x, dark))
 
     dense_x = curve_axis(x, dict(zip(result.param_names, np.asarray(result.params, float))))
     dense_y = _evaluate(result, dense_x, x)
@@ -1927,9 +1918,9 @@ def time_stats(ws: Workspace, path: str, mode: str, windows: dict, proc: dict | 
                 row[f"{key}_n"] = int(sel.sum())
         if row.get("a_mean") and row.get("b_mean") is not None:
             row["change"] = row["b_mean"] / row["a_mean"] - 1.0
-            above = row["a_mean"] - row["off"]["mean"] if row["off"] and mode in ("signal", "reference") else 0.0
+            above = row["a_mean"] - row["off"]["start"]["mean"] if row["off"] and mode in ("signal", "reference") else 0.0
             if above > 0:
-                row["net_change"] = (row["b_mean"] - row["off"]["mean"]) / above - 1.0
+                row["net_change"] = (row["b_mean"] - row["off"]["end"]["mean"]) / above - 1.0
         out[det] = row
     return clean(out)
 

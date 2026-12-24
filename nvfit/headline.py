@@ -22,6 +22,18 @@ def _number(value):
     return float(value) if isinstance(value, (int, float)) and math.isfinite(value) else None
 
 
+def trace_headline(ends: dict | None) -> dict:
+    """COLUMNS for a time trace that was not fitted: how far its level moved from start to end (light_log.trace_ends)."""
+    out = dict.fromkeys(COLUMNS, "")
+    change = ends and (ends["net_change"] or ends["change"])
+    if ends and ends["dark"]:
+        out.update(result="No light above the 488-off level")
+    elif change:
+        error = change["error"] if change["error"] is not None else ""
+        out.update(result="Change above 488 off" if ends["net_change"] else "Change", value=change["value"], error=error, unit="%")
+    return out
+
+
 def headline(exp_type: str, result, metrics: dict, x_unit: str = "", intervals: dict | None = None) -> dict:
     """COLUMNS for one fit; all blank when the model has no single headline value. An open end of a range is blank."""
     out = dict.fromkeys(COLUMNS, "")
