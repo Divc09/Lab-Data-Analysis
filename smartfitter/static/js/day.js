@@ -11,6 +11,7 @@ import { copyText } from './export.js';
 import { followPlaces, placeNames, runLabel } from './places.js';
 import { span } from './runhistory.js';
 import { driftOf, openDrift } from './drift.js';
+import { overviewPanel } from './dayoverview.js';
 import { comparableKinds, openRepeats, repeatsOf } from './repeats.js';
 
 const D = { fitting: '', adding: false, onlyFitted: false, steps: false, by: 'type', day: null, folder: null }; // day: a dayKey, 'all', or null for the newest
@@ -109,13 +110,6 @@ export function changeText(rows) {
   return `${rows.map((c) => name(c) + (c.dark ? 'no light above 488 off' : `${c.value > 0 ? '+' : ''}${valText(c.value, c.error, '%').replace('-', '−')}`)).join(', ')} over ${span(Math.round(seen[0].seconds))}`;
 }
 const qtyText = (s) => (s.qty ? lineText(s.main) : s.nothing || '');
-// Compact status chip; the full status stays in the tooltip.
-function statusChip(s) {
-  const st = s.status || '';
-  const [txt, cls] = st === 'unreadable' ? ['Error', 'FAIL'] : st === 'no data' ? ['Empty', ''] : st.startsWith('2D map') ? ['Map', ''] : st === 'plot-only' ? ['Plot', ''] : st === 'not fitted' ? [s.change ? 'Trace' : 'Unfit', ''] : [st.toUpperCase() === 'FIT' ? 'Fit' : st, st];
-  return h('span', { class: `pill ${cls}`, title: st }, txt);
-}
-
 function tableText(rows, sep = '\t') {
   const q = (v) => {
     const s = v === null || v === undefined ? '' : String(v);
@@ -249,12 +243,10 @@ export function renderDay(root) {
 
   const rows = sums.filter((s) => !D.onlyFitted || s.value !== null);
   const right = h('aside', { class: 'inspector' }, h('div', { class: 'insp-body' },
-    h('div', { class: 'row' }, h('span', { class: 'lbl' }, 'Summary'), h('span', { class: 'sp' }),
-      h('button', { class: 'btn sm', disabled: !rows.length, onclick: () => copyText(tableText(rows), 'Day summary copied') }, 'Copy'),
+    h('div', { class: 'row' }, h('span', { class: 'lbl' }, 'Overview'), h('span', { class: 'sp' }),
+      h('button', { class: 'btn sm', disabled: !rows.length, title: 'Copy one line per file, with every value', onclick: () => copyText(tableText(rows), 'Day summary copied') }, 'Copy table'),
       h('button', { class: 'btn sm', disabled: !rows.length, onclick: () => saveCsv(rows).catch(() => {}) }, 'Save CSV')),
-    rows.length ? h('div', { class: 'day-sum' }, rows.map((s) => h('div', { class: 'day-sum-row', title: `${s.path}\n${s.status}`, onclick: () => openFile(s.path).catch(() => {}) },
-      h('div', { class: 'row', style: 'gap:6px' }, h('span', { class: 'mono dim', title: timeTitle(s) }, when(s)), fileLabel(s.name, { style: 'flex:1;min-width:0' }), statusChip(s)),
-      h('div', { class: 'sub ellip' }, `${s.type}${qtyText(s) ? ` · ${qtyText(s)}` : levelText(s) ? ` · ${levelText(s)}` : ''}${s.r2 === null ? '' : ` · R² ${fmt(s.r2, 3)}`}`))))
+    rows.length ? overviewPanel(rows, { open: (p) => openFile(p).catch(() => {}), clock: fmtTime, span })
       : h('div', { class: 'note' }, 'Nothing to summarize yet.')));
 
   mount(root, left, main, right);

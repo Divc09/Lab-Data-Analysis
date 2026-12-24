@@ -444,11 +444,6 @@ body.resizing { cursor: col-resize; user-select: none; }
 .library.rail .ibtn { height: auto; min-height: 30px; flex-direction: column; gap: 1px; padding: 3px 2px; width: 46px; }
 .rail-id { font-size: 9.5px; color: var(--text3); line-height: 1; max-width: 44px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* Day summary: two-line rows instead of a squeezed 6-column table */
-.day-sum { display: flex; flex-direction: column; gap: 2px; }
-.day-sum-row { padding: 5px 6px; border-radius: 5px; cursor: pointer; display: flex; flex-direction: column; gap: 2px; }
-.day-sum-row:hover { background: var(--hover); }
-.day-sum-row .sub { font-size: 11px; color: var(--text2); }
-.day-sum-row .pill { flex: none; }
 
 /* Compare analysis identity stays readable beside its independent actions. */
 .compare-analysis-row { padding: 9px 7px; border-bottom: 1px solid var(--line); flex: none; min-width: 0; }
@@ -588,3 +583,7 @@ input[type=range]:disabled { opacity: .45; cursor: default; }
 @media (max-width: 1100px) { .library.side:not([style*="width"]) { flex-basis: 236px; width: 236px; } .inspector:not([style*="width"]) { flex-basis: 268px; width: 268px; } }
 @media (max-width: 1100px) { .toolrow .chip { padding: 0 5px; } .toolrow > .grow { gap: 4px 0; } .prow { padding: 8px; gap: 6px; } .prow .thumb { width: 48px; height: 34px; } }
 .prow .fname { overflow: hidden; }
+.day-over { display: flex; flex-direction: column; gap: 16px; } .over-types { display: flex; flex-direction: column; gap: 7px; font-size: 12.5px; }
+.over-q { display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; } .over-q .dim, .over-q .sub { font-size: 11.5px; } .over-q .sub { color: var(--text2); } .over-q .link-btn { align-self: flex-start; font-size: 14px; }
+.over-dots { background: var(--well); border-radius: 8px; line-height: 0; } .over-dots circle { cursor: pointer; } .over-dots circle:hover { stroke: var(--text); stroke-width: 2; } .over-dots .zero { stroke: var(--line2); stroke-dasharray: 3 3; }
+.over-look > summary { font-weight: 600; cursor: pointer; margin-bottom: 4px; } .look-row { display: flex; flex-direction: column; gap: 1px; width: 100%; padding: 6px 8px; border: 0; border-radius: 7px; background: transparent; color: var(--text); text-align: left; font-size: 12px; cursor: pointer; } .look-row:hover { background: var(--hover); } .look-row .ellip { max-width: 100%; } .look-row .dim { font-size: 11.5px; }
