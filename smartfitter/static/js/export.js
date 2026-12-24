@@ -12,7 +12,7 @@ export async function renderImage(fig, { width_in = 8.5, height_in = 5.5, dpi = 
   try {
     autoPlace(fig, w, hgt);
     const maps = fig.data.some((t) => t.type === 'heatmap') ? await import('./plot2d.js') : null;
-    maps?.placePanels(fig, w);
+    maps?.placePanels(fig, w, hgt);
     const layout = { ...fig.layout, width: w, height: hgt, uirevision: undefined };
     await Plotly.newPlot(div, fig.data, layout, { staticPlot: true });
     if (maps) await maps.fitColorbars(div);

@@ -76,6 +76,13 @@ const ICONS = {
   batch: '<path d="M10 6h10M10 12h10M10 18h10"/><path d="M4 6l1.200 1.200L7.500 5M4 12l1.200 1.200L7.500 11M4 18l1.200 1.200L7.500 17"/>',
   sun: '<circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.600 5.600L7 7M17 17l1.400 1.400M5.600 18.400L7 17M17 7l1.400-1.400"/>',
   moon: '<path d="M20 14.500A8 8 0 119.500 4a6.500 6.500 0 0010.500 10.500z"/>',
+  model: '<path d="M3 19C8 19 8 6 20 5"/>', result: '<path d="M4 18h16M7 13l3-5 3 3 4-7"/>', start: '<path d="M6 4v16M18 4v16M6 12h12"/><path d="M9 9l-3 3 3 3M15 9l3 3-3 3"/>',
+  checks: '<path d="M5 12.500l4.500 4.500L19 7"/>', plan: '<circle cx="12" cy="13" r="7.500"/><path d="M12 9v4.500l3 1.500M9 2.500h6"/>', iters: '<path d="M4 6h16M4 10h16M4 14h16M4 18h10"/>',
+  process: '<path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.500"/><circle cx="8" cy="17" r="2.500"/>', look: '<path d="M5 4v15h15"/><path d="M9.500 15v-4M13.500 15V8M17.500 15v-6"/>', layers: '<path d="M12 4l8.500 4.500L12 13 3.500 8.500z"/><path d="M4 13l8 4.200 8-4.200"/>',
+  exclude: '<path stroke-dasharray="3 2.5" d="M4 5h16v14H4z"/><path d="M9.500 9.500l5 5M14.500 9.500l-5 5"/>', table: '<rect x="4" y="5" width="16" height="14" rx="2"/><path d="M4 10h16M4 14.500h16M10 5v14"/>',
+  export: '<path d="M12 15V4M8 8l4-4 4 4M5 14v5h14v-5"/>', info: '<circle cx="12" cy="12" r="8.500"/><path d="M12 11.500V16M12 8v.01"/>', windows: '<path d="M4 5h5v14H4zM15 5h5v14h-5z"/>', steps: '<path d="M3 7h6v5h6v5h6"/>',
+  mapshow: '<rect x="4" y="4" width="16" height="16" rx="1.500"/><path d="M4 12h16M12 4v16"/>', cuts: '<path d="M4 9h16M9 4v16"/>', customize: '<path d="M4 20l9-9"/><path d="M14.500 4.500l1 2.500 2.500 1-2.500 1-1 2.500-1-2.500-2.500-1 2.500-1z"/><path d="M19.500 13v3M18 14.500h3"/>',
+  paneL: '<rect x="3.500" y="5" width="17" height="14" rx="3"/><path d="M9.500 5v14"/>', paneR: '<rect x="3.500" y="5" width="17" height="14" rx="3"/><path d="M14.500 5v14"/>', paneB: '<rect x="3.500" y="5" width="17" height="14" rx="3"/><path d="M3.500 13.500h17"/>', popout: '<path d="M10 5H5v14h14v-5"/><path d="M14 4h6v6M20 4l-9 9"/>', flip: '<path d="M7 7h13M17 4l3 3-3 3M17 17H4M7 14l-3 3 3 3"/>',
   drag: '<path d="M9 5h.01M15 5h.01M9 12h.01M15 12h.01M9 19h.01M15 19h.01"/>',
 };
 export function icon(name, size = 16, stroke = 'currentColor') {
@@ -375,7 +382,7 @@ export function mapSize(info) {
 export const typeName = (t) => TYPE_NAMES[t] || t;
 // A file name that keeps its end when there is no room: runs of one evening mostly differ there.
 export function fileLabel(name, props = {}) {
-  const text = String(name).replace(/\.mat$/i, ''), cut = text.length > 26 ? text.length - 12 : text.length;
+  const text = String(name).replace(/\.mat$/i, ''), cut = text.length > 22 ? text.length - Math.min(12, Math.round(text.length * 0.3)) : text.length;
   return h('div', { ...props, class: `fname split ${props.class || ''}` }, h('span', { class: 'ellip' }, text.slice(0, cut)), cut < text.length ? h('span', {}, text.slice(cut)) : null);
 }
 export function tag(t) {

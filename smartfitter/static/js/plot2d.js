@@ -148,25 +148,50 @@ export function mapPanels(f) {
 
 // Widths for the drawn size: every panel gets the same plot width, after the room (in pixels) that its colour bar and
 // tick labels need. Fractions of the figure alone made them collide in a narrow one.
-export function placePanels(fig, width) {
+export function placePanels(fig, width, height = 0) {
   const room = fig.layout.meta?.panelRoom;
   if (!room) return fig;
-  const avail = Math.max(width - fig.layout.margin.l - fig.layout.margin.r, 1), taken = room.reduce((s, r) => s + r.before + r.after, 0);
+  if (stackPanels(fig, width, height)) return fig;
+  const cut = fig.layout.meta.cutRoom || 0;
+  const avail = Math.max(width - fig.layout.margin.l - fig.layout.margin.r, 1), taken = room.reduce((s, r) => s + r.before + r.after + cut, 0);
   const w = Math.max((avail - taken) / room.length, 0.12 * avail), whole = Math.max(avail, taken + w * room.length);
   let at = 0;
   room.forEach((r, i) => {
     const ax = i ? String(i + 1) : '', from = at + r.before, to = from + w;
-    at = to + r.after;
+    at = to + r.after + cut;
     if (fig.layout[`xaxis${ax}`]) fig.layout[`xaxis${ax}`].domain = [from / whole, to / whole];
-    for (const t of fig.data) if (t.type === 'heatmap' && t.xaxis === `x${ax}`) t.colorbar.x = (to + 2) / whole;
+    for (const t of fig.data) if (t.type === 'heatmap' && t.xaxis === `x${ax}`) t.colorbar.x = (to + 2 + cut) / whole;
   });
+  fitHeadings(fig, w * (avail / whole));
+  return fig;
+}
+function fitHeadings(fig, w) {
   // Headings and the blend note are centred on their panel: in a narrow one they shrink or wrap instead of being cut off.
-  const base = fig.layout.meta.base, fits = w * (avail / whole) + 1.5 * base, wide = (text, size) => text.replace(/<[^>]*>/g, '').length * size * 0.56;
+  const base = fig.layout.meta.base, fits = w + 1.5 * base, wide = (text, size) => text.replace(/<[^>]*>/g, '').length * size * 0.56;
   for (const a of fig.layout.annotations || []) {
     if (a.name === 'panel-title') { const full = Math.round(base * 0.9); a.font = { ...a.font, size: Math.max(Math.min(full, Math.floor((full * fits) / wide(a.text, full))), Math.round(base * 0.6)) }; }
     if (a.name === 'blend-note') { const one = a.text.replace('<br>', ' · '); a.text = wide(one, a.font.size) > fits ? one.replace(' · ', '<br>') : one; }
   }
-  return fig;
+}
+// Several maps go on top of each other when that draws them clearly larger (wide maps in a tall space).
+function stackPanels(fig, width, height) {
+  const L = fig.layout, { panelRoom: room, spans, arrange = 'auto', cutRoom: cut = 0, cutTop = 0, base, linked } = L.meta, n = room.length, axis = (k, i) => L[`${k}axis${i ? i + 1 : ''}`];
+  if (n < 2 || !height || arrange === 'row' || spans?.length !== n || spans.some((s) => !s || !s.every((v) => v > 0))) return false;
+  const W = Math.max(1, width - L.margin.l - L.margin.r), H = Math.max(1, height - L.margin.t - L.margin.b), size = (w, h) => Math.min(...spans.map(([x, y]) => Math.min(w / x, h / y)));
+  const side = Math.max(...room.map((r, i) => (i === n - 1 ? r.after : Math.max(r.after, room[n - 1].after)))) + cut, gap = cutTop + Math.round(1.9 * base) + (linked ? 6 : Math.round(3.2 * base));
+  const wide = W - side, high = (H - gap * (n - 1)) / n;
+  if (wide < 60 || high < 60 || (arrange !== 'column' && size(wide, high) < 1.12 * size((W - room.reduce((s, r) => s + r.before + r.after + cut, 0)) / n, H))) return false;
+  const bars = fig.data.filter((t) => t.type === 'heatmap'), named = bars.map((t) => t.colorbar.title.text).filter(Boolean).at(-1);
+  bars.forEach((t) => { t.colorbar.x = (wide + 2 + cut) / W; if (!t.colorbar.title.text && named) t.colorbar.title.text = named; });
+  for (let i = 0; i < n; i++) {
+    const top = 1 - i * (high + gap) / H, x = axis('x', i), y = axis('y', i);
+    x.domain = [0, wide / W]; y.domain = [Math.max(0, top - high / H), top];
+    y.title.text = axis('y', 0).title.text; if (L.meta.axes) y.showticklabels = true;
+    if (linked && i < n - 1) { x.title.text = ''; x.showticklabels = false; }
+  }
+  L.meta.stacked = true;
+  fitHeadings(fig, wide);
+  return true;
 }
 
 // Length for a scale bar: the largest 1, 2 or 5 × 10ⁿ within a quarter of the shown width.
@@ -199,7 +224,7 @@ export function figureMaps(f, overlay) {
   const M = f.map;
   const panels = mapPanels(f);
   const n = panels.length;
-  const panelRoom = panels.map(() => ({ before: 0, after: 16 }));
+  const panelRoom = panels.map(() => ({ before: 0, after: 16 })), spans = [];
   const traces = [], shapes = [], annotations = [], images = [];
   const axes = M.axes !== false, bar = M.bar || {};
   const ticksFor = (ax) => Object.fromEntries(Object.entries(axisLayout(st, ax, '')).filter(([k]) => ['ticks', 'tickformat', 'dtick', 'tickmode', 'tickvals', 'ticktext', 'tick0', 'minor'].includes(k)));
@@ -289,6 +314,7 @@ export function figureMaps(f, overlay) {
     const own = M.bounds && (i === 0 || M.link !== false) ? M.bounds : null;
     // The whole map and nothing more: left to Plotly, the outline of a spot at the edge would widen the axes.
     const bounds = own || (p.kind === 'overlay' ? { x: [xs[0], xs[xs.length - 1]], y: [ys[0], ys[ys.length - 1]] } : { x: axisExtent(xs), y: axisExtent(ys) });
+    spans[i] = [Math.abs(bounds.x?.[1] - bounds.x?.[0]), Math.abs(bounds.y?.[1] - bounds.y?.[0]) * ratio];
     const okRange = (r) => Array.isArray(r) && r.length === 2 && r.every(Number.isFinite) && r[0] !== r[1];
     layout[`xaxis${ax}`] = { domain: dom, anchor: `y${ax}`, title: { text: axes ? st.x.title || friendlyAxis(disp.xl) : '', standoff: 6 }, showline: true, mirror: true, linecolor: '#2A2F3A', tickangle: 0, nticks: 4, showgrid: false, zeroline: false, constrain: 'domain', ...ticksFor('x'), ...(axes ? {} : { ticks: '', showticklabels: false }),
       range: okRange(bounds.x) ? bounds.x : undefined, autorange: !okRange(bounds.x) };
@@ -312,7 +338,7 @@ export function figureMaps(f, overlay) {
       const [cx, cy] = M.cursor;
       if (M.linecut === 'h' || M.linecut === 'cross') shapes.push({ name: 'cut-h', type: 'line', xref: `x${ax}`, yref: `y${ax}`, x0: xs[0], x1: xs[xs.length - 1], y0: cy, y1: cy, line: { color: '#E0A400', width: 1.2, dash: 'dot' } });
       if (M.linecut === 'v' || M.linecut === 'cross') shapes.push({ name: 'cut-v', type: 'line', xref: `x${ax}`, yref: `y${ax}`, x0: cx, x1: cx, y0: ys[0], y1: ys[ys.length - 1], line: { color: '#E0A400', width: 1.2, dash: 'dot' } });
-      traces.push({ type: 'scatter', mode: 'markers', x: [cx], y: [cy], xaxis: `x${ax}`, yaxis: `y${ax}`, marker: { symbol: 'circle-open', size: 12, line: { color: '#E0A400', width: 2 } }, hoverinfo: 'skip', showlegend: false });
+      traces.push({ name: 'cut-at', type: 'scatter', mode: 'markers', x: [cx], y: [cy], xaxis: `x${ax}`, yaxis: `y${ax}`, marker: { symbol: 'circle-open', size: 12, line: { color: '#E0A400', width: 2 } }, hoverinfo: 'skip', showlegend: false });
     }
     if (M.linecut === 'line' && M.line?.length) {
       if (M.line.length >= 2) shapes.push({ type: 'line', xref: `x${ax}`, yref: `y${ax}`, x0: M.line[0][0], y0: M.line[0][1], x1: M.line[1][0], y1: M.line[1][1], line: { color: '#E0A400', width: 1.6, dash: 'dot' } });
@@ -321,7 +347,7 @@ export function figureMaps(f, overlay) {
   });
   if (axes) layout.margin.l = Math.max(layout.margin.l, yLabelMargin(layout.yaxis?.range || yShown, st.base));
   if (panels.some((p) => p.kind === 'overlay')) layout.margin.b = Math.max(layout.margin.b, Math.round(axes ? 24 + 4.4 * st.base : 12 + 2 * st.base));
-  layout.meta = { ...(layout.meta || {}), panelRoom, base: st.base, axes };
+  layout.meta = { ...(layout.meta || {}), panelRoom, spans, arrange: M.arrange || 'auto', linked: M.link !== false, base: st.base, axes };
   if (layout.title) Object.assign(layout.title, { yref: 'container', y: 1, yanchor: 'top', pad: { t: 8 } });
   layout.shapes = shapes; layout.annotations = annotations; layout.images = images;
   return placePanels({ data: traces, layout, panels }, 900);
@@ -468,13 +494,13 @@ export function mapRelayoutView(gd, ev) {
 export function fitColorbars(gd) {
   const fl = gd._fullLayout;
   if (!fl) return Promise.resolve();
-  const idx = [], xs = [], ys = [], lens = [];
+  const idx = [], xs = [], ys = [], lens = [], cut = gd.layout?.meta?.cutRoom || 0;
   gd.data.forEach((t, i) => {
     if (t.type !== 'heatmap') return;
     const ax = fl[`yaxis${(t.yaxis || 'y').slice(1)}`];
     const across = fl[`xaxis${(t.xaxis || 'x').slice(1)}`];
     if (!ax?.domain || !across?.domain) return;
-    idx.push(i); xs.push(across.domain[1] + 2 / Math.max(fl._size.w, 1)); ys.push((ax.domain[0] + ax.domain[1]) / 2); lens.push(ax.domain[1] - ax.domain[0]);
+    idx.push(i); xs.push(across.domain[1] + (2 + cut) / Math.max(fl._size.w, 1)); ys.push((ax.domain[0] + ax.domain[1]) / 2); lens.push(ax.domain[1] - ax.domain[0]);
   });
   if (!idx.length) return Promise.resolve();
   return Plotly.restyle(gd, { 'colorbar.x': xs, 'colorbar.y': ys, 'colorbar.len': lens, 'colorbar.yanchor': idx.map(() => 'middle') }, idx);

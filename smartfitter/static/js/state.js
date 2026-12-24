@@ -7,6 +7,7 @@ import { canonical, scientificRevision, sourcePath, analysisDescriptor, analysis
 export const S = {
   version: '', desktop: false, settings: {},
   view: 'home',
+  ui: null, // the arrangement of the window (layout.js)
   libCollapsed: null, // null: folded away by itself while a small window shows a plot; true/false: as the user chose
   library: { folder: null, listing: null, peeks: {}, filter: '', chip: 'all', extra: [], seen: {}, newSince: {} },
   files: {},
@@ -68,7 +69,7 @@ function newFileState(path, info, settings) {
     xrange: null, yrange: null,
     map: { cmap: st.colormap || 'viridis', reverse: false, log: false, limits: 'robust', plo: 1, phi: 99.5, manual: {}, scale: 'independent',
       geometry: st.pixel_geometry || 'physical', swap: st.swap_2d_axes !== false, layout: info.detectors.length > 1 ? 'side' : 'single',
-      linecut: 'none', cutSource: 'value', cursor: null, bounds: null, compareWith: null, palette: 'Pink / teal', overlayScale: 'independent', background: 10,
+      linecut: 'cross', cutSource: 'value', cursor: null, bounds: null, compareWith: null, palette: 'Pink / teal', overlayScale: 'independent', background: 10,
       showShapes: true, showCenters: true, showNumbers: false, showSource: false, showMeasured: false },
     spotOpts: { source: 'auto', polarity: 'Auto', threshold: 3, min_pixels: 4, bg_window: 0, scope: 'both' },
     spots: {}, spotRemoved: {}, spotSel: [],

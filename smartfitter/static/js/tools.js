@@ -63,9 +63,11 @@ export function rank(query, label, words = '') {
 }
 
 // Opens the section with the tool in the drawn inspector, scrolls to it and marks it for a moment; false when it is not there.
+export const locate = (body, at) => [...body.querySelectorAll('summary, .lbl, button')].find((e) => e.textContent.trim().startsWith(at) && !e.closest('[data-sec=dup]')) || [...body.querySelectorAll('summary, .lbl, button')].find((e) => e.textContent.trim().startsWith(at));
 export function reveal(body, at) {
-  const el = [...body.querySelectorAll('summary, .lbl, button')].find((e) => e.textContent.trim().startsWith(at));
+  const el = locate(body, at);
   if (!el) return false;
+  const shut = el.closest('.sect:not(.open)'); if (shut) shut.classList.add('open');
   if (el.tagName === 'SUMMARY') el.parentElement.open = true;
   for (let d = el.closest('details'); d; d = d.parentElement.closest('details')) d.open = true;
   el.scrollIntoView({ block: 'center' });

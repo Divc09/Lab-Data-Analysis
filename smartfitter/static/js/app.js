@@ -3,7 +3,7 @@ import { call, onBusy, busyState } from './api.js';
 import { S, emit, subscribe, active, comparable, openFile, reloadFile, followFinalFile, undo, redo, canUndo, canRedo, sessionDoc, applySession, detLabel, addOverlay, removeOverlay, addCompareItem, compareFile, isDirty, markClean, commit, commitFigure, byAcquisition, acquisitionTime, useCustomCompare } from './state.js';
 import { filePresentation, makePrimary } from './seriescontrol.js';
 import { h, mount, icon, toast, modal, dialogHead, confirmBox, contextMenu, fmt, fmtTime, fmtDate, basename, dirname, tag, typeName, debounce, statusLine, reportError, isCheckpoint, runFamily, mapSize, fileLabel } from './util.js';
-import { renderAnalyze, renderInspector, runFit, runFitScoped, saveResults, copyFigure, resetView, ALT_TABS, tabLabel, kindOf, currentFigure } from './analyze.js';
+import { renderAnalyze, renderInspector, runFit, runFitScoped, saveResults, copyFigure, resetView, ALT_TABS, tabLabel, kindOf, currentFigure, showSection, shownSection } from './analyze.js';
 import { renderCompare, hasCompareTrend, hasCompareOverlay, saveCompareTrend, copyCompareOverlay } from './compare.js';
 import { renderFigure, exportFigure } from './figure.js';
 import { renderBatch, saveBatchSummary, copyBatchSummary } from './batch.js';
@@ -14,10 +14,15 @@ import { workspaceActions } from './workspaceactions.js';
 import { matches, settingsText, SEARCH_HELP } from './libsearch.js';
 import { sameParticle } from './places.js';
 import { modelName } from './modelinfo.js';
-import { toolsFor, rank, reveal } from './tools.js';
+import { toolsFor, rank, reveal, locate } from './tools.js';
 import { tagName } from './mapmarks.js';
+import { sectionOf } from './sections.js';
 import { comeIn, rememberMarks, slideMarks } from './motion.js';
 import { startTooltips } from './tooltip.js';
+import { readUi, setUi, applyUi } from './layout.js';
+import { renderDock, renderPops, popLayer, refreshViews, follow } from './dock.js';
+import { thumb, forgetPreview } from './previews.js';
+import { openCustomize } from './customize.js';
 
 const app = document.getElementById('app');
 const els = {};
@@ -30,6 +35,7 @@ async function boot() {
   document.documentElement.dataset.theme = S.settings.theme === 'light' ? 'light' : 'dark';
   startTooltips();
   if (S.desktop && S.settings.zoom && S.settings.zoom !== 1) call('zoom', { factor: S.settings.zoom }, { quiet: true }).catch(() => {});
+  S.ui = readUi(S.settings.ui);
   Object.assign(S.library, { sort: 'date', type: 'all', ...S.settings.library_nav });
   S.library.folder = S.settings.recent_folders?.[0] || null;
   buildShell();
@@ -46,9 +52,13 @@ function buildShell() {
   els.main = h('main', { class: 'main' });
   els.insp = h('aside', { class: 'inspector' });
   els.inspHandle = h('div', { class: 'resize-handle insp-resize hidden', title: 'Drag to resize · double-click to reset', onmousedown: (e) => startResize(e, 'inspector'), ondblclick: () => setPanelWidth('inspector', window.innerWidth < 1500 ? 300 : 350, true) });
-  els.full = h('div', { style: 'flex:1;display:flex;min-width:0;min-height:0' });
+  els.dock = h('section', { class: 'dock', 'aria-label': 'Live pictures' });
+  els.dockHandle = h('div', { class: 'resize-handle dock-resize', title: 'Drag to resize, all the way to hide · double-click to reset', onpointerdown: resizeDock, ondblclick: () => setUi({ dockH: 218 }) });
+  els.center = h('div', { class: 'center' }, els.main, els.dockHandle, els.dock);
+  els.full = h('div', { class: 'full' });
   els.status = h('footer', { class: 'status' });
-  mount(app, els.top, h('div', { class: 'body' }, els.lib, els.main, els.inspHandle, els.insp, els.full), els.status);
+  els.body = h('div', { class: 'body' }, els.lib, els.center, els.inspHandle, els.insp, els.full);
+  mount(app, els.top, els.body, els.status, popLayer());
   onBusy(() => renderStatus());
   subscribe((what) => (what === 'insp' ? renderInspectorOnly() : render()));
   // Closing the window with unsaved work asks first (where the host honours beforeunload).
@@ -65,16 +75,18 @@ function render() {
     // performance.measure entries (sf:library, sf:view, sf:chrome) make slow redraws visible in DevTools.
     performance.mark('sf:render');
     rememberMarks();
+    applyUi(app, els.body);
     renderLibrary();
     performance.measure('sf:library', 'sf:render');
     performance.mark('sf:view');
     const v = S.view;
     const analyze = v === 'analyze' || v === 'home';
-    els.main.classList.toggle('hidden', !analyze);
+    els.center.classList.toggle('hidden', !analyze);
+    els.center.classList.toggle('no-dock', !S.ui.showDock || v !== 'analyze' || !active());
     els.insp.classList.toggle('hidden', !(v === 'analyze' && active()));
     els.full.classList.toggle('hidden', analyze);
     if (v === 'home' || (v === 'analyze' && !active())) renderHome(els.main);
-    else if (v === 'analyze') renderAnalyze(els.main, els.insp);
+    else if (v === 'analyze') { renderAnalyze(els.main, els.insp); }
     else if (v === 'compare') renderCompare(els.full);
     else if (v === 'figure') renderFigure(els.full);
     else if (v === 'batch') renderBatch(els.full);
@@ -83,11 +95,12 @@ function render() {
     else if (v === 'autofind') renderAutoFind(els.full);
     performance.measure('sf:view', 'sf:view');
     performance.mark('sf:chrome');
+    renderDock(els.dock); renderPops(); refreshViews();
     renderTop();
     applyPanelWidths();
     renderStatus();
     slideMarks();
-    if (shownView !== v) { if (shownView !== null) comeIn(analyze ? els.main : els.full); shownView = v; }
+    if (shownView !== v) { if (shownView !== null) comeIn(analyze ? els.center : els.full); shownView = v; }
     performance.measure('sf:chrome', 'sf:chrome');
   });
 }
@@ -95,14 +108,13 @@ function render() {
 function renderInspectorOnly() {
   const f = active();
   if (S.view === 'analyze' && f) {
-    if (S.editor.open) render();
-    else { rememberMarks(); renderInspector(f, els.insp); slideMarks(); }
+    rememberMarks(); renderInspector(f, els.insp); slideMarks(); applyPanelWidths(); renderPops();
   } else render();
 }
 
 // Shared list for the Start-screen card and the "?" overlay.
 const SHORTCUTS = [['Open files', 'Ctrl O'], ['Add files', 'Ctrl Shift O'], ['Search files / commands', 'Ctrl K'], ['Command palette', 'Ctrl Shift P'], ['Run fit · robust fit', 'Ctrl F · Ctrl Shift F'], ['Save/export workspace · save session', 'Ctrl S · Ctrl Shift S'],
-  ['Open session', 'Ctrl Alt O'], ['Undo · redo', 'Ctrl Z · Ctrl Y'], ['Copy workspace figure/table', 'Ctrl Shift C'], ['Reset plot view', 'Ctrl Home'], ['Interface larger · smaller · normal', 'Ctrl + · Ctrl − · Ctrl 0'], ['Inspector tabs', 'Alt 1–7'], ['Next · previous library file', 'Alt Down · Alt Up'], ['Clear selection / search', 'Esc'], ['This shortcut list', '?']];
+  ['Open session', 'Ctrl Alt O'], ['Undo · redo', 'Ctrl Z · Ctrl Y'], ['Copy workspace figure/table', 'Ctrl Shift C'], ['Reset plot view', 'Ctrl Home'], ['Interface larger · smaller · normal', 'Ctrl + · Ctrl − · Ctrl 0'], ['Runs · pictures · tools on or off', 'Ctrl B · Ctrl J · Ctrl I'], ['Only the plot', 'Ctrl .'], ['Inspector tabs', 'Alt 1–7'], ['Next · previous library file', 'Alt Down · Alt Up'], ['Clear selection / search', 'Esc'], ['This shortcut list', '?']];
 // Mouse and modifier gestures with no visible button; listed so they can be discovered.
 const MOUSE_TIPS = [['Compare a file on the plot', 'Drag it from the Library onto the plot'], ['Select several Library files', 'Ctrl/Shift-click'],
   ['File menu (Compare set, baseline, show in folder)', 'Right-click a Library file'], ['Library: open · parent folder', 'Enter · Backspace'], ['Plot menu (edit, copy, cuts, exclude pins)', 'Right-click the plot'],
@@ -143,12 +155,13 @@ async function performWorkspaceAction(kind) {
 
 // ------------------------------------------------------------------ top bar
 function renderTop() {
+  const pane = (k, ic, words, keys) => h('button', { class: `ibtn ${S.ui[k] ? 'lit' : ''}`, title: `${words} (${keys})`, 'aria-label': words, 'aria-pressed': String(S.ui[k]), onclick: () => togglePane(k) }, icon(ic, 17));
   const nav = [['analyze', 'Analyze'], ['compare', 'Compare'], ['figure', 'Figure'], ['day', 'Day'], ['stack', 'Stacks'], ['autofind', 'AutoFind'], ['batch', 'Batch']];
   const save = currentWorkspaceActions().save;
   mount(els.top,
     h('div', { class: 'brand', title: isDirty() ? 'Start screen · unsaved changes since the last session save (Ctrl+Shift+S)' : 'Start screen', onclick: () => { S.view = 'home'; emit(); } }, icon('logo', 21), h('span', { class: 'brand-name' }, 'SmartFitter'),
       h('span', { class: `dirty-dot ${isDirty() ? '' : 'off'}`, ...(isDirty() ? { role: 'img', 'aria-label': 'Unsaved changes' } : { 'aria-hidden': 'true' }) })),
-    h('nav', { class: 'nav', 'aria-label': 'Workspaces' }, nav.map(([k, l]) => h('button', { class: S.view === k || (k === 'analyze' && S.view === 'home' && active()) ? 'on' : '', onclick: () => { S.view = k; emit(); } }, icon(k, 15), l))),
+    h('nav', { class: 'nav', 'aria-label': 'Workspaces' }, nav.map(([k, l]) => h('button', { class: S.view === k || (k === 'analyze' && S.view === 'home' && active()) ? 'on' : '', onclick: () => { S.view = k; emit(); } }, l))),
     h('div', { class: 'sp' }),
     h('button', { class: 'search-btn', title: 'Files, commands and tools. Ctrl+Shift+P opens this from anywhere; Ctrl+K too, or goes to the Library’s filter first when that is on the screen.', onclick: () => openPalette() }, icon('search', 13), h('span', {}, 'Search'), h('span', { class: 'kbd' }, S.view === 'analyze' && !S.libCollapsed ? 'Ctrl Shift P' : 'Ctrl K')),
     h('div', { class: 'tgroup' },
@@ -156,8 +169,22 @@ function renderTop() {
       h('button', { class: 'ibtn', title: 'Redo (Ctrl+Y)', 'aria-label': 'Redo', disabled: !canRedo(), onclick: redo }, icon('redo', 15)),
       h('button', { class: 'ibtn', title: isLight() ? 'Dark theme' : 'Light theme', 'aria-label': isLight() ? 'Dark theme' : 'Light theme', onclick: toggleTheme }, icon(isLight() ? 'moon' : 'sun', 15)),
       h('button', { class: 'ibtn', title: 'Keyboard shortcuts (?)', 'aria-label': 'Keyboard shortcuts', onclick: openShortcuts }, '?')),
+    h('div', { class: 'tgroup' }, pane('showLib', S.ui.libSide === 'left' ? 'paneL' : 'paneR', 'Runs', 'Ctrl+B'), pane('showDock', 'paneB', 'Pictures', 'Ctrl+J'), pane('showTools', S.ui.toolSide === 'left' ? 'paneL' : 'paneR', 'Tools', 'Ctrl+I'),
+      h('button', { class: 'ibtn', title: 'Customize the window: arrangement, panels, look, motion', 'aria-label': 'Customize', onclick: openCustomize }, icon('customize', 17))),
     h('button', { class: 'btn', title: 'Open files (Ctrl+O) · add files (Ctrl+Shift+O)', onclick: openFilesDialog }, icon('open', 14), 'Open'),
     h('button', { class: 'btn primary workspace-save', title: `${save.title} (Ctrl+S)`, disabled: !save.enabled, onclick: () => performWorkspaceAction('save') }, icon('save', 14), save.label));
+}
+
+// Shows or hides one side. On the other pages the panels belong to the page, so only Analyze has them.
+let before = null;
+export function togglePane(k) {
+  if (k === 'showLib' && S.ui.showLib && libFolded()) { S.libCollapsed = false; emit(); return; }
+  setUi({ [k]: !S.ui[k] });
+}
+export function toggleAll() {
+  const keys = ['showLib', 'showDock', 'showTools', 'showStatus'];
+  if (keys.some((k) => S.ui[k])) { before = Object.fromEntries(keys.map((k) => [k, S.ui[k]])); setUi(Object.fromEntries(keys.map((k) => [k, false]))); }
+  else setUi(before || Object.fromEntries(keys.map((k) => [k, true])));
 }
 
 // Size of the interface. The app window has no zoom of its own, so it is set there; a browser keeps its own Ctrl + and −.
@@ -275,6 +302,11 @@ function statusChips(p, info, f, checkpointOf) {
   return chips.map(([kind, text, title]) => h('span', { class: `chip-s ${kind}`, title }, text));
 }
 
+// The date and time in front of a name are left out when the row already says them (the name's time may be a minute or two off).
+function rowName(p, meta) {
+  const name = basename(p), m = /^(\d\d)(\d\d)_(\d\d)(\d\d)_(?=.)/.exec(name), d = m && meta?.mtime ? new Date(rowTime(meta) * 1000) : null;
+  return d && d.getMonth() + 1 === +m[1] && d.getDate() === +m[2] && Math.abs(d.getHours() * 60 + d.getMinutes() - (+m[3] * 60 + +m[4])) <= 3 ? name.slice(m[0].length).replace(/_checkpoint(?=\.mat$|$)/i, '') : name;
+}
 const stamp = (sec) => `${fmtDate(sec)} ${new Date(sec * 1000).toLocaleTimeString('en-GB')}`;
 function fileRow(p, meta, { checkpointOf = null, child = false } = {}) {
   const info = S.files[p]?.info || S.library.peeks[p] || {};
@@ -321,8 +353,8 @@ function fileRow(p, meta, { checkpointOf = null, child = false } = {}) {
     },
     oncontextmenu: (e) => { e.preventDefault(); fileMenu(e, p); },
   },
-  tag(info.tag),
-  h('div', { style: 'min-width:0;flex:1' }, fileLabel(basename(p)),
+  S.ui.libView === 'text' ? tag(info.tag) : h('div', { class: 'pic-tag' }, thumb(p, ...(S.ui.libView === 'grid' ? [150, 88] : [62, 40])), tag(info.tag)),
+  h('div', { class: 'ftext' }, fileLabel(rowName(p, meta)),
     h('div', { class: 'sub ellip', title: when }, [isPrimary ? (compared ? '' : 'Primary') : f && !inComparison ? 'Open' : '', newer ? 'New' : '', ...sub].filter(Boolean).join(' · ')),
     chips.length ? h('div', { class: 'chips-s' }, chips) : null),
   canOverlay || (compared && isPrimary) ? compareToggle(p, prim, isPrimary) : null);
@@ -486,13 +518,13 @@ function renderLibrary() {
   const folderTop = els.lib.querySelector('.lib-folders-list')?.scrollTop || 0;
   const lib = S.library;
   if (libFolded() || !['analyze', 'home'].includes(S.view)) {
-    els.lib.className = 'library rail';
+    els.lib.className = `library rail`;
     mount(els.lib, h('button', { class: 'ibtn', title: 'Show library', 'aria-label': 'Show library', onclick: () => { S.libCollapsed = false; if (!['analyze', 'home'].includes(S.view)) S.view = 'analyze'; emit(); } }, icon('folder', 18)),
       Object.keys(S.files).slice(0, 14).map((p) => h('button', { class: 'ibtn', title: `${basename(p)}
-Click to open · drag onto the Compare set, Figure panels or the plot`, style: S.primary === p ? 'background:var(--sel)' : '', draggable: 'true', ondragstart: (e) => { e.dataTransfer.setData(SF_PATHS, JSON.stringify([p])); e.dataTransfer.effectAllowed = 'copy'; }, onclick: () => openPath(p) }, tag((lib.peeks[p] || S.files[p]?.info || {}).tag), h('span', { class: 'rail-id' }, railId(p)))));
+Click to open · drag onto the Compare set, Figure panels or the plot`, style: S.primary === p ? 'background:var(--sel)' : '', draggable: 'true', ondragstart: (e) => { e.dataTransfer.setData(SF_PATHS, JSON.stringify([p])); e.dataTransfer.effectAllowed = 'copy'; }, onclick: () => openPath(p) }, thumb(p, 48, 32, 'rail'), h('span', { class: 'rail-id' }, railId(p)))));
     return;
   }
-  els.lib.className = 'library';
+  els.lib.className = `library view-${S.ui.libView}`;
   const listing = lib.listing;
   const chips = [['all', 'All'], ['1d', '1D'], ['2d', '2D'], ['tt', 'Trace'], ['fitted', 'Fitted']];
   const filterEl = h('input', { class: 'field', type: 'text', id: 'lib-filter', placeholder: 'Name, notes, date, 488>50', title: SEARCH_HELP, value: lib.filter, 'aria-label': 'Filter files' });
@@ -565,7 +597,7 @@ Click to open · drag onto the Compare set, Figure panels or the plot`, style: S
 }
 
 // ------------------------------------------------------------------ resizable panels
-const PANEL_LIMITS = { library: [280, 600, 340], inspector: [300, 560, 350] };
+const PANEL_LIMITS = { library: [210, 760, 300], inspector: [286, 760, 340] };
 function panelWidth(name) {
   const [lo, hi, def] = PANEL_LIMITS[name];
   const w = Number(S.settings.panel_widths?.[name]);
@@ -590,12 +622,20 @@ window.addEventListener('unhandledrejection', (e) => reportUncaught(e.reason, ty
 window.addEventListener('error', (e) => reportUncaught(e.error, e.message));
 function applyPanelWidths() {
   const lib = els.lib, insp = els.insp;
-  if (lib && !lib.classList.contains('rail')) { const w = `${panelWidth('library')}px`; lib.style.width = w; lib.style.flexBasis = w; }
-  else if (lib) { lib.style.width = ''; lib.style.flexBasis = ''; }
+  if (lib && !lib.classList.contains('rail')) { const w = `${panelWidth('library')}px`; lib.style.width = w; lib.style.flexBasis = w; lib.style.setProperty('--own', w); }
+  else if (lib) { lib.style.width = ''; lib.style.flexBasis = ''; lib.style.setProperty('--own', '64px'); }
+  if (S.ui) els.dock.style.setProperty('--own', `${S.ui.dockH}px`);
   if (insp) {
-    const w = `${panelWidth('inspector')}px`; insp.style.width = w; insp.style.flexBasis = w;
+    const u = S.ui, column = u.panel === 'tools' ? (u.names ? 66 : 48) : 0, w = `${column && !u.panelOpen ? column : panelWidth('inspector') + column}px`; insp.style.width = w; insp.style.flexBasis = w; insp.style.setProperty('--own', w);
     els.inspHandle?.classList.toggle('hidden', insp.classList.contains('hidden'));
   }
+}
+function resizeDock(e) {
+  const y0 = e.clientY, h0 = S.ui.dockH, sign = S.ui.dockSide === 'bottom' ? -1 : 1;
+  document.body.classList.add('resizing', 'rows');
+  let show = true;
+  follow(e, (q) => { const w = h0 + sign * (q.clientY - y0); show = w > 70; S.ui.dockH = Math.round(Math.min(620, Math.max(110, w))); els.dock.style.setProperty('--own', `${show ? S.ui.dockH : 24}px`); },
+    () => { document.body.classList.remove('resizing', 'rows'); setUi({ showDock: show, dockH: show ? S.ui.dockH : h0 }); });
 }
 function setPanelWidth(name, w, save) {
   const [lo, hi] = PANEL_LIMITS[name];
@@ -606,9 +646,15 @@ function setPanelWidth(name, w, save) {
 }
 function startResize(e, name) {
   e.preventDefault();
-  const startX = e.clientX, start = panelWidth(name), sign = name === 'library' ? 1 : -1;
+  const startX = e.clientX, start = panelWidth(name), sign = S.ui[name === 'library' ? 'libSide' : 'toolSide'] === 'left' ? 1 : -1;
   document.body.classList.add('resizing');
-  const move = (ev) => setPanelWidth(name, start + sign * (ev.clientX - startX), false);
+  // Pulled far below its least width a panel folds away; pulling the other way brings it back.
+  const move = (ev) => {
+    const w = start + sign * (ev.clientX - startX), low = PANEL_LIMITS[name][0] * .55;
+    if (name === 'library') { const fold = w < low; if (fold !== libFolded()) { S.libCollapsed = fold; emit(); } }
+    else if (S.ui.panel === 'tools') { const open = w >= low; if (open !== S.ui.panelOpen) setUi({ panelOpen: open }); }
+    if (w >= low) setPanelWidth(name, w, false);
+  };
   const up = () => {
     document.removeEventListener('mousemove', move); document.removeEventListener('mouseup', up);
     document.body.classList.remove('resizing');
@@ -833,19 +879,19 @@ function renderHome(main) {
     h('button', { class: `ibtn sm ${isFavorite(p) ? 'on' : 'quiet'}`, title: isFavorite(p) ? 'Remove from favorites' : 'Add to favorites', 'aria-pressed': String(isFavorite(p)), onclick: (e) => { e.stopPropagation(); toggleFavorite(p); } }, icon(isFavorite(p) ? 'starred' : 'star', 14)));
   const list = (title, rows, empty) => h('section', { class: 'card home-list' }, h('h2', {}, title), rows.length ? rows : h('div', { class: 'note' }, empty));
   mount(main, h('div', { class: 'home' },
-    h('header', {}, h('h1', {}, 'Open data'),
-      h('p', { class: 'muted' }, 'MATLAB .mat files from the acquisition code: snapshots, checkpoints, legacy savedData, time traces, 1D and 2D scans.')),
-    h('section', { class: 'dropzone' }, h('div', { class: 'drop-mark' }, icon('up', 24)), h('div', { class: 'drop-text' }, 'Drop .mat files or a folder anywhere on this window'),
-      h('div', { class: 'row wrap', style: 'justify-content:center' }, h('button', { class: 'btn primary', onclick: () => openFilesDialog() }, 'Open files', h('span', { class: 'kbd' }, 'Ctrl O')),
+    h('header', { class: 'home-head' }, h('div', {}, h('h1', {}, recentFiles.length ? 'Pick up where you left off' : 'Open data'),
+      h('p', { class: 'muted' }, 'Drop .mat files or a folder anywhere on this window, or open them here.')),
+      h('div', { class: 'row wrap' }, h('button', { class: 'btn primary', onclick: () => openFilesDialog() }, 'Open files', h('span', { class: 'kbd' }, 'Ctrl O')),
         h('button', { class: 'btn', onclick: chooseFolder }, 'Open folder'), h('button', { class: 'btn', onclick: openSessionDialog }, 'Open session', h('span', { class: 'kbd' }, 'Ctrl Alt O')))),
+    recentFiles.length ? h('div', { class: 'home-cards' }, recentFiles.map((p) => { const session = /\.json$/i.test(p); return h('button', { class: 'home-card', title: p, onclick: () => openPath(p) },
+      session ? h('div', { class: 'preview session' }, icon('save', 30, 'var(--text3)')) : thumb(p, 252, 132, 'home'), fileLabel(basename(p)), h('span', { class: 'sub ellip' }, session ? 'Session' : basename(dirname(p)))); })) : null,
     h('div', { class: 'home-row' },
       favFolders.length ? list('Favorite folders', favFolders.map(folderRow)) : null,
       list('Recent folders', recentFolders.map(folderRow), 'Folders you open appear here.'),
-      list('Recent files and sessions', recentFiles.map((p) => h('div', { class: 'frow', title: p, onclick: () => openPath(p) }, icon(/\.json$/i.test(p) ? 'save' : 'analyze', 15, 'var(--text3)'), fileLabel(basename(p), { class: 'home-name' }), h('span', { class: 'dim ellip home-place' }, basename(dirname(p))))), 'Nothing yet.')),
-    h('div', { class: 'home-row' },
       h('section', { class: 'card home-help' }, h('h2', {}, 'Watch a folder while acquiring'),
         h('p', { class: 'muted' }, 'Open the folder MATLAB saves into and press Watch in the Library. New files appear as they are written, and the open plot refreshes when its checkpoint file updates.'),
-        h('div', { class: 'row wrap' }, h('button', { class: 'btn', title: watchedFolder(), onclick: () => watchFolder(watchedFolder()) }, `Watch ${basename(watchedFolder())}`), h('button', { class: 'btn', onclick: () => watchFolder() }, 'Choose folder…'))),
+        h('div', { class: 'row wrap' }, h('button', { class: 'btn', title: watchedFolder(), onclick: () => watchFolder(watchedFolder()) }, `Watch ${basename(watchedFolder())}`), h('button', { class: 'btn', onclick: () => watchFolder() }, 'Choose folder…')))),
+    h('div', { class: 'home-row' },
       h('section', { class: 'card home-help' }, h('h2', {}, 'Keyboard shortcuts'),
         h('div', { class: 'kv' }, SHORTCUTS.flatMap(([a, b]) => [h('span', { class: 'k' }, a), keyCaps(b)]))),
       h('section', { class: 'card home-help' }, h('h2', {}, 'Mouse and modifier tricks'),
@@ -869,6 +915,7 @@ function commands() {
     ['Close all open files', '', closeAllFiles],
     ['Switch between dark and light theme', '', toggleTheme],
     ['Larger interface', 'Ctrl +', () => zoomBy(1)], ['Smaller interface', 'Ctrl −', () => zoomBy(-1)], ['Normal interface size', 'Ctrl 0', () => zoomBy(0)],
+    ['Show or hide the runs', 'Ctrl B', () => togglePane('showLib')], ['Show or hide the pictures', 'Ctrl J', () => togglePane('showDock')], ['Show or hide the tools', 'Ctrl I', () => togglePane('showTools')], ['Only the plot', 'Ctrl .', toggleAll], ['Customize the window…', '', openCustomize],
     ['Toggle library', '', () => { S.libCollapsed = !libFolded(); emit(); }],
     ['Watch current folder', '', () => { S.library.watching = !S.library.watching; emit(); }],
     ['Show file in folder', '', () => f && call('reveal', { path: f.path })],
@@ -880,10 +927,12 @@ function commands() {
 
 // Go to a tool of the inspector. Some sections are filled in a moment after the tab is drawn.
 function showTool(f, t) {
-  f.tab = t.tab; emit();
+  f.tab = t.tab; S.editor.open = false; setUi({ showTools: true, panelOpen: true });
   let left = 12;
   const look = () => {
     const body = els.insp.querySelector('.insp-body');
+    const found = body && locate(body, t.at)?.closest('[data-sec]')?.dataset.sec;
+    if (found && S.ui.panel === 'tools' && shownSection(f) !== found && sectionOf(kindOf(f), found)) { showSection(f, found); emit('insp'); setTimeout(look, 60); return; }
     if (active() !== f || (body && reveal(body, t.at))) return;
     if (left--) setTimeout(look, 120);
     else toast(t.tab === 'fit' && !f.fit?.[f.detector] ? `${t.label} needs a fit; run it first (Ctrl+F).` : `${t.label} is not available for this file.`);
@@ -963,6 +1012,7 @@ document.addEventListener('keydown', (e) => {
   const ctrl = e.ctrlKey || e.metaKey;
   if (ctrl && k === 'k') { e.preventDefault(); if (S.view === 'analyze' && !libFolded()) document.getElementById('lib-filter')?.focus(); else openPalette(); return; }
   if (S.desktop && ctrl && !e.altKey && ['+', '=', '-', '_', '0'].includes(k)) { e.preventDefault(); zoomBy(k === '0' ? 0 : k === '-' || k === '_' ? -1 : 1); return; }
+  if (ctrl && !e.shiftKey && !e.altKey && { b: 1, j: 1, i: 1, '.': 1 }[k]) { e.preventDefault(); k === '.' ? toggleAll() : togglePane({ b: 'showLib', j: 'showDock', i: 'showTools' }[k]); return; }
   if (ctrl && e.shiftKey && k === 'p') { e.preventDefault(); openPalette(); return; }
   if (ctrl && e.altKey && k === 'o') { e.preventDefault(); openSessionDialog(); return; }
   if (ctrl && e.shiftKey && k === 'o') { e.preventDefault(); openFilesDialog(true); return; }
@@ -984,6 +1034,7 @@ document.addEventListener('keydown', (e) => {
     const map2d = { fit: 'map', proc: 'map', plot: 'map', map: 'map', export: 'export', info: 'info' };
     const mapTT = { fit: 'fit', proc: 'proc', plot: 'plot', map: 'stats', export: 'export', info: 'info' };
     S.editor.open = false;
+    f.sect = { 2: 'start', 5: 'result' }[e.key] || null; S.ui.showTools = true; S.ui.panelOpen = true;
     f.tab = kindOf(f) === '2d' ? (e.key === '6' ? 'spots' : map2d[want]) : kindOf(f) === 'tt' ? mapTT[want] : (want === 'map' ? 'fit' : want);
     S.view = 'analyze';
     emit();

@@ -101,7 +101,7 @@ function panelFigure(p, fontPx, w, hgt) {
     const note = (L.annotations || []).find((a) => a.name === 'blend-note');
     if (note) { note.yshift = -Math.round(axes ? 14 + 2.7 * fontPx : 6); L.margin.b = Math.max(L.margin.b, Math.round(axes ? 24 + 4.4 * fontPx : 12 + 2 * fontPx)); }
     if (L.title?.text) L.margin.t = Math.round(fontPx * 3.4);
-    return placePanels(fig, w);
+    return placePanels(fig, w, hgt);
   }
   return autoPlace(fig, w, hgt);
 }
