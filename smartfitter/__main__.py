@@ -108,7 +108,7 @@ def main() -> None:
             width=1500,
             height=940,
             min_size=(1000, 640),
-            background_color="#0E1014",
+            background_color="#E9EDF2" if core.load_settings().get("theme") == "light" else "#0B0D11",
             text_select=True,
         )
 

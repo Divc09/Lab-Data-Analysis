@@ -343,7 +343,7 @@ function toolbar(f) {
     chips.append(seg([['stacked', 'Stacked'], ['shared', 'Shared axis'], ['right', 'Right axis'], ['percent', '% of A'], ['single', 'Active only']].filter(([k]) => f.info.detectors.length > 1 || k === 'single' || k === 'percent'),
       f.info.detectors.length > 1 ? f.tt.layout : (f.tt.layout === 'percent' ? 'percent' : 'single'), (v) => { f.tt.layout = v; emit(); }));
     chips.append(layerChip(f, 'fit', 'Decay fit', '#F08A3C', { disabled: !fit }),
-      h('button', { class: `chip ${f.tt.showRolling ? 'on' : ''}`, onclick: () => { f.tt.showRolling = !f.tt.showRolling; emit(); } }, h('span', { class: 'sw', style: 'background:#E6E8EC' }), `Rolling mean ${f.tt.rolling} s`),
+      h('button', { class: `chip ${f.tt.showRolling ? 'on' : ''}`, onclick: () => { f.tt.showRolling = !f.tt.showRolling; emit(); } }, h('span', { class: 'sw', style: 'background:var(--text)' }), `Rolling mean ${f.tt.rolling} s`),
       h('button', { class: `chip ${f.tt.showWindows ? 'on' : ''}`, onclick: () => { f.tt.showWindows = !f.tt.showWindows; emit(); } }, h('span', { class: 'sw', style: 'background:#9B7BEA;height:8px' }), 'Windows A / B'),
       d?.time?.retries?.length ? h('button', { class: `chip ${f.tt.showRetries ? 'on' : ''}`, onclick: () => { f.tt.showRetries = !f.tt.showRetries; emit(); } }, `Retries ${d.time.retries.length}`) : '',
       comparisonFiles(f).length > 1 && comparisonFiles(f).every((o) => lightStart(o) !== null) ? h('button', { class: `chip ${f.tt.align !== false ? 'on' : ''}`, 'aria-pressed': String(f.tt.align !== false), title: 'Moves each compared trace so that its 488 comes on when the main trace’s does (from the saved switch log). Off: every trace on its own clock.',
@@ -358,7 +358,7 @@ function toolbar(f) {
     chips.append(
       layerChip(f, 'data', 'Data', '#5A9BEA'), fit ? layerChip(f, 'fit', 'Fit', '#F08A3C') : null,
       bars ? layerChip(f, 'band', `± ${bars.name}${f.errorMode === 'bars' ? ' bars' : ''}`, '#3D5E8C', { tall: true, title: bars.kind === 'shot' ? 'Shot noise of the photon counts saved with every point: the least error the measurement can have. Plot tab: band or bars, and which error.' : 'Standard error of the mean across iterations. Plot tab: band or bars, and which error.' }) : null,
-      fit ? layerChip(f, 'res', 'Residuals') : null, layerChip(f, 'smooth', 'Smoothed', '#222'),
+      fit ? layerChip(f, 'res', 'Residuals') : null, layerChip(f, 'smooth', 'Smoothed', 'var(--text2)'),
       its?.count > 1 ? h('button', { class: `chip ${f.layers.iter ? 'on' : ''}`, title: sharedLayerTitle(f, 'Show individual iterations (choose which in Process)'),
         onclick: (e) => { sharedLayerClick(f, e); f.layers.iter = !f.layers.iter; emit(); } }, 'Iterations ', h('span', { class: 'mono dim' }, its.selected.length)) : null,
       layerChip(f, 'legend', 'Legend'),
@@ -395,7 +395,7 @@ function toolbar(f) {
       : h('button', { class: 'ibtn', title: 'Exclude points: drag a box around them (one-shot)', onclick: () => setTool(f, 'select') }, icon('edit'))),
     h('button', { class: `ibtn ${f.tool === 'measure' ? 'on' : ''}`, title: 'Measure: click two points', onclick: () => { setTool(f, f.tool === 'measure' ? 'zoom' : 'measure'); f.measure = []; } }, icon('measure')));
   const figure = h('div', { class: 'end' },
-    h('button', { class: `btn ${S.editor.open ? 'on' : ''}`, title: 'Open the plot editor (series, legend, axes, text, style). Tip: double-click titles/legend on the plot to edit in place.', onclick: () => { S.editor.open = !S.editor.open; emit(); } }, icon('edit', 14), S.editor.open ? 'Close editor' : 'Edit plot'),
+    h('button', { class: `btn ${S.editor.open ? 'on' : ''}`, title: 'Open the plot editor (series, legend, axes, text, style). Tip: double-click titles/legend on the plot to edit in place.', onclick: () => { S.editor.open = !S.editor.open; emit(); } }, icon('edit', 14), h('span', { class: 'compact-hide' }, S.editor.open ? 'Close editor' : 'Edit plot')),
     !tt ? h('button', { class: 'btn sm', title: 'Jump to an editor section', 'aria-label': 'Editor sections', onclick: (e) => {
       const r = e.currentTarget.getBoundingClientRect();
       contextMenu(r.left, r.bottom + 4, editorTabs(f)
@@ -983,7 +983,7 @@ function resultHeader(f) {
   const proc = [p.bin > 1 ? `bin ${p.bin}` : '', p.roi_min != null || p.roi_max != null ? 'ROI' : '', p.excluded?.length ? `${p.excluded.length} excluded` : '',
     p.steps?.length ? `${p.steps.length} transform${p.steps.length > 1 ? 's' : ''}` : '', p.iterations ? 'iteration subset' : ''].filter(Boolean);
   const identity = [detLabel(f, f.detector), MODE_LABEL[f.mode] || f.mode, proc.length ? proc.join(', ') : 'unprocessed'].join(' · ');
-  if (!fit) return h('div', { class: 'result-head', role: 'status' }, h('div', { class: 'ellip', title: f.path }, h('b', {}, f.info?.name || f.path)), h('div', { class: 'dim ellip' }, `${identity} · not fitted`));
+  if (!fit) return h('div', { class: 'result-head', role: 'status', title: f.path }, h('div', { class: 'result-main none' }, 'Not fitted'), h('div', { class: 'dim ellip' }, identity));
   const status = f.fitStale ? 'STALE' : fit.status;
   // The same headline values as the results box and tiles (π for Rabi, T1, T2*, line centre and width).
   const key = fit.nothing_found ? [`No ${fit.nothing_found} found`] : resultLines(fit, f.info).filter((l) => !l.defaultOff && l.key !== 'r2').slice(0, 2)
@@ -992,9 +992,9 @@ function resultHeader(f) {
       return openRange(l, show.units)?.replace(' = ', ' ') || `${l.label} ${displayValue(l.value, l.err, l.unit === '-' ? '' : l.unit, show).withUnit}`;
     });
   return h('div', { class: 'result-head', role: 'status', 'aria-label': 'Shown result' },
-    h('div', { class: 'row', style: 'gap:6px' }, h('b', { class: 'ellip', style: 'flex:1', title: f.path }, f.info.name), h('span', { class: `pill ${status}`, title: f.fitStale ? 'Processing or fit settings changed since this fit; refit to update it' : fit.reason || '' }, status)),
-    h('div', { class: 'dim ellip', title: identity }, `${identity} · ${modelName(fit.model, fit.params)}`),
-    key.length ? h('div', { class: 'mono ellip', title: `${key.join(' · ')}${key.some((t) => t.includes('/−')) ? '\n+ and −: up to the ends of the 68 % range' : ''}` }, `${key.join(' · ')} · R² ${fmt(fit.r2, 4)}`) : h('div', { class: 'mono' }, `R² ${fmt(fit.r2, 4)}`));
+    h('div', { class: 'row', style: 'gap:8px' }, h('div', { class: 'result-main ellip', title: `${f.info.name}\n${key.join(' · ')}${key.some((t) => t.includes('/−')) ? '\n+ and −: up to the ends of the 68 % range' : ''}` }, key.length ? key[0] : `R² ${fmt(fit.r2, 4)}`), h('span', { class: `pill ${status}`, title: f.fitStale ? 'Processing or fit settings changed since this fit; refit to update it' : fit.reason || '' }, status)),
+    h('div', { class: 'ellip' }, [...key.slice(1), modelName(fit.model, fit.params), `R² ${fmt(fit.r2, 4)}`].join(' · ')),
+    h('div', { class: 'dim ellip', title: identity }, identity));
 }
 
 // chip: one on/off button for the toolbar; the Plot tab spells out both choices.

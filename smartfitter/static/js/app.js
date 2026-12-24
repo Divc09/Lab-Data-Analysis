@@ -2,7 +2,7 @@
 import { call, onBusy, busyState } from './api.js';
 import { S, emit, subscribe, active, comparable, openFile, reloadFile, followFinalFile, undo, redo, canUndo, canRedo, sessionDoc, applySession, detLabel, addOverlay, removeOverlay, addCompareItem, compareFile, isDirty, markClean, commit, commitFigure, byAcquisition, acquisitionTime, useCustomCompare } from './state.js';
 import { filePresentation, makePrimary } from './seriescontrol.js';
-import { h, mount, icon, toast, modal, contextMenu, fmt, fmtTime, fmtDate, basename, dirname, tag, typeName, debounce, statusLine, reportError, isCheckpoint, runFamily, mapSize } from './util.js';
+import { h, mount, icon, toast, modal, contextMenu, fmt, fmtTime, fmtDate, basename, dirname, tag, typeName, debounce, statusLine, reportError, isCheckpoint, runFamily, mapSize, fileLabel } from './util.js';
 import { renderAnalyze, renderInspector, runFit, runFitScoped, saveResults, copyFigure, resetView, ALT_TABS, tabLabel, kindOf, currentFigure } from './analyze.js';
 import { renderCompare, hasCompareTrend, hasCompareOverlay, saveCompareTrend, copyCompareOverlay } from './compare.js';
 import { renderFigure, exportFigure } from './figure.js';
@@ -16,6 +16,8 @@ import { sameParticle } from './places.js';
 import { modelName } from './modelinfo.js';
 import { toolsFor, rank, reveal } from './tools.js';
 import { tagName } from './mapmarks.js';
+import { comeIn, rememberMarks, slideMarks } from './motion.js';
+import { startTooltips } from './tooltip.js';
 
 const app = document.getElementById('app');
 const els = {};
@@ -25,6 +27,8 @@ async function boot() {
   const info = await call('app_info');
   S.version = info.version; S.desktop = info.desktop; S.settings = info.settings;
   S.home = info.home;
+  document.documentElement.dataset.theme = S.settings.theme === 'light' ? 'light' : 'dark';
+  startTooltips();
   Object.assign(S.library, { sort: 'date', type: 'all', ...S.settings.library_nav });
   S.library.folder = S.settings.recent_folders?.[0] || null;
   buildShell();
@@ -51,7 +55,7 @@ function buildShell() {
   subscribe(() => { document.title = `${isDirty() ? '● ' : ''}SmartFitter`; });
 }
 
-let renderQueued = false;
+let renderQueued = false, shownView = null;
 function render() {
   if (renderQueued) return;
   renderQueued = true;
@@ -59,6 +63,7 @@ function render() {
     renderQueued = false;
     // performance.measure entries (sf:library, sf:view, sf:chrome) make slow redraws visible in DevTools.
     performance.mark('sf:render');
+    rememberMarks();
     renderLibrary();
     performance.measure('sf:library', 'sf:render');
     performance.mark('sf:view');
@@ -80,6 +85,8 @@ function render() {
     renderTop();
     applyPanelWidths();
     renderStatus();
+    slideMarks();
+    if (shownView !== v) { if (shownView !== null) comeIn(analyze ? els.main : els.full); shownView = v; }
     performance.measure('sf:chrome', 'sf:chrome');
   });
 }
@@ -88,7 +95,7 @@ function renderInspectorOnly() {
   const f = active();
   if (S.view === 'analyze' && f) {
     if (S.editor.open) render();
-    else renderInspector(f, els.insp);
+    else { rememberMarks(); renderInspector(f, els.insp); slideMarks(); }
   } else render();
 }
 
@@ -137,17 +144,26 @@ function renderTop() {
   const nav = [['analyze', 'Analyze'], ['compare', 'Compare'], ['figure', 'Figure'], ['day', 'Day'], ['stack', 'Stacks'], ['autofind', 'AutoFind'], ['batch', 'Batch']];
   const save = currentWorkspaceActions().save;
   mount(els.top,
-    h('div', { class: 'brand', title: isDirty() ? 'Start screen · unsaved changes since the last session save (Ctrl+Shift+S)' : 'Start screen', onclick: () => { S.view = 'home'; emit(); } }, icon('logo', 20, '#5AA9F0'), h('span', { class: 'brand-name' }, 'SmartFitter'),
-      isDirty() ? h('span', { class: 'dirty-dot', 'aria-label': 'Unsaved changes' }, '●') : null),
-    h('nav', { class: 'nav', 'aria-label': 'Workspaces' }, nav.map(([k, l]) => h('button', { class: S.view === k || (k === 'analyze' && S.view === 'home' && active()) ? 'on' : '', onclick: () => { S.view = k; emit(); } }, l))),
+    h('div', { class: 'brand', title: isDirty() ? 'Start screen · unsaved changes since the last session save (Ctrl+Shift+S)' : 'Start screen', onclick: () => { S.view = 'home'; emit(); } }, icon('logo', 21), h('span', { class: 'brand-name' }, 'SmartFitter'),
+      h('span', { class: `dirty-dot ${isDirty() ? '' : 'off'}`, ...(isDirty() ? { role: 'img', 'aria-label': 'Unsaved changes' } : { 'aria-hidden': 'true' }) })),
+    h('nav', { class: 'nav', 'aria-label': 'Workspaces' }, nav.map(([k, l]) => h('button', { class: S.view === k || (k === 'analyze' && S.view === 'home' && active()) ? 'on' : '', onclick: () => { S.view = k; emit(); } }, icon(k, 15), l))),
     h('div', { class: 'sp' }),
     h('button', { class: 'search-btn', title: 'Search files and commands (Ctrl+K, Ctrl+Shift+P)', onclick: openPalette }, icon('search', 13), h('span', {}, 'Search'), h('span', { class: 'kbd' }, 'Ctrl K')),
     h('div', { class: 'tgroup' },
       h('button', { class: 'ibtn', title: 'Undo (Ctrl+Z)', 'aria-label': 'Undo', disabled: !canUndo(), onclick: undo }, icon('undo', 15)),
       h('button', { class: 'ibtn', title: 'Redo (Ctrl+Y)', 'aria-label': 'Redo', disabled: !canRedo(), onclick: redo }, icon('redo', 15)),
+      h('button', { class: 'ibtn', title: isLight() ? 'Dark theme' : 'Light theme', 'aria-label': isLight() ? 'Dark theme' : 'Light theme', onclick: toggleTheme }, icon(isLight() ? 'moon' : 'sun', 15)),
       h('button', { class: 'ibtn', title: 'Keyboard shortcuts (?)', 'aria-label': 'Keyboard shortcuts', onclick: openShortcuts }, '?')),
     h('button', { class: 'btn', title: 'Open files (Ctrl+O) · add files (Ctrl+Shift+O)', onclick: openFilesDialog }, icon('open', 14), 'Open'),
     h('button', { class: 'btn primary workspace-save', title: `${save.title} (Ctrl+S)`, disabled: !save.enabled, onclick: () => performWorkspaceAction('save') }, icon('save', 14), save.label));
+}
+
+const isLight = () => document.documentElement.dataset.theme === 'light';
+export function toggleTheme() {
+  const theme = isLight() ? 'dark' : 'light';
+  document.documentElement.dataset.theme = theme;
+  S.settings.theme = theme; call('settings_set', { patch: { theme } }, { quiet: true });
+  emit();
 }
 
 function renderStatus() {
@@ -296,7 +312,7 @@ function fileRow(p, meta, { checkpointOf = null, child = false } = {}) {
     oncontextmenu: (e) => { e.preventDefault(); fileMenu(e, p); },
   },
   tag(info.tag),
-  h('div', { style: 'min-width:0;flex:1' }, h('div', { class: 'fname ellip' }, basename(p).replace(/\.mat$/i, '')),
+  h('div', { style: 'min-width:0;flex:1' }, fileLabel(basename(p)),
     h('div', { class: 'sub ellip', title: when }, [isPrimary ? (compared ? '' : 'Primary') : f && !inComparison ? 'Open' : '', newer ? 'New' : '', ...sub].filter(Boolean).join(' · ')),
     chips.length ? h('div', { class: 'chips-s' }, chips) : null),
   canOverlay || (compared && isPrimary) ? compareToggle(p, prim, isPrimary) : null);
@@ -448,7 +464,7 @@ function breadcrumbs(path) {
   let current = root;
   return h('div', { class: 'breadcrumbs', title: path, 'aria-label': 'Folder path' },
     root ? h('button', { onclick: () => openFolder(root), title: root }, root.replace(/\\$/, '')) : null,
-    parts.map((name) => {
+    parts.slice(0, -1).map((name) => {
       current = `${current.replace(/\\$/, '')}\\${name}`;
       const target = current;
       return [h('span', { class: 'dim' }, '›'), h('button', { title: target, onclick: () => openFolder(target) }, name)];
@@ -471,9 +487,9 @@ Click to open · drag onto the Compare set, Figure panels or the plot`, style: S
   els.lib.className = 'library';
   const listing = lib.listing;
   const chips = [['all', 'All'], ['1d', '1D'], ['2d', '2D'], ['tt', 'Trace'], ['fitted', 'Fitted']];
-  const filterEl = h('input', { class: 'field', type: 'text', id: 'lib-filter', placeholder: 'Search name, notes, date, 488>50 (Ctrl K)', title: SEARCH_HELP, value: lib.filter, 'aria-label': 'Filter files' });
+  const filterEl = h('input', { class: 'field', type: 'text', id: 'lib-filter', placeholder: 'Name, notes, date, 488>50', title: SEARCH_HELP, value: lib.filter, 'aria-label': 'Filter files' });
   const refreshFilter = debounce(renderLibList, 120);
-  filterEl.addEventListener('input', () => { lib.filter = filterEl.value; saveLibraryPrefs(); refreshFilter(); });
+  filterEl.addEventListener('input', () => { lib.filter = filterEl.value; saveLibraryPrefs(); refreshFilter(); filterEl.closest('.lib-search')?.classList.toggle('active', !!lib.filter); });
   filterEl.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') { const first = els.libList.querySelector('.frow'); if (first) first.click(); }
     if (e.key === 'Escape') { lib.filter = ''; filterEl.value = ''; saveLibraryPrefs(); renderLibList(); filterEl.blur(); }
@@ -490,30 +506,26 @@ Click to open · drag onto the Compare set, Figure panels or the plot`, style: S
   if (lib.type !== 'all' && lib.type && !types.includes(lib.type)) types.push(lib.type);
   mount(els.lib,
     h('div', { class: 'lib-head' },
-      h('div', { class: 'row', style: 'gap:3px' }, h('span', { class: 'lbl' }, 'Library'), h('span', { class: 'sp' }),
-        h('button', { class: 'btn sm', title: 'Parent folder (Backspace when the file list has focus)', disabled: !listing?.parent, onclick: () => openFolder(listing.parent) }, icon('up', 12), 'Up'),
-        h('button', { class: 'btn sm', title: 'Recent and favorite folders', onclick: folderMenu }, 'Recent'),
-        h('button', { class: 'ibtn', title: 'Add files (Ctrl+Shift+O)', onclick: () => openFilesDialog(true) }, icon('plus', 15)),
-        h('button', { class: 'ibtn', title: 'Choose folder', onclick: chooseFolder }, icon('folder', 15)),
-        h('button', { class: 'ibtn', title: 'Collapse library', onclick: () => { S.libCollapsed = true; emit(); } }, icon('chevL', 15))),
-      listing ? breadcrumbs(listing.path) : null,
-      // Folder tools on one slim line (the breadcrumb above already names the folder).
-      listing ? h('div', { class: 'row lib-foldertools' },
-        h('span', { class: 'dim ellip', style: 'flex:1;font-size:11.5px', title: listing.path }, lib.watching ? h('span', { style: 'color:var(--ok)' }, '● watching · new files appear live') : `${listing.files.length} .mat file${listing.files.length === 1 ? '' : 's'}`),
-        listing.groups?.length ? h('label', { class: 'ck', style: 'font-size:11px', title: 'List the Rehone_* subfolder runs in this file list, in time order' },
-          h('input', { type: 'checkbox', checked: lib.mergeRehone !== false, onchange: (e) => { lib.mergeRehone = e.target.checked; saveLibraryPrefs(); renderLibList(); } }), `Rehone (${listing.groups.length})`) : null,
-        h('button', { class: 'ibtn', title: isFavorite(listing.path) ? 'Remove from favorite folders' : 'Add to favorite folders', 'aria-label': 'Toggle favorite folder', style: isFavorite(listing.path) ? 'color:#F5C451' : '', onclick: (e) => { e.stopPropagation(); toggleFavorite(listing.path); } }, isFavorite(listing.path) ? '★' : '☆'),
-        h('button', { class: `btn sm ${lib.watching ? 'primary' : ''}`, title: 'Watch this folder for new and updated files', onclick: (e) => { e.stopPropagation(); lib.watching = !lib.watching; toast(lib.watching ? 'Watching for new files and checkpoint updates.' : 'Stopped watching.'); emit(); } }, lib.watching ? 'Watching' : 'Watch'))
-        : h('button', { class: 'btn block', onclick: chooseFolder }, 'Choose a data folder'),
-      filterEl,
-      h('div', { class: 'g2' },
-        h('select', { class: 'field', id: 'lib-type', title: 'Filter by experiment type', 'aria-label': 'Filter experiment type', onchange: (e) => { lib.type = e.target.value; saveLibraryPrefs(); renderLibList(); } },
+      h('div', { class: 'row', style: 'gap:2px' },
+        h('span', { class: 'lib-title ellip', title: listing?.path || '' }, listing?.name || 'Library'),
+        listing ? h('button', { class: `ibtn sm ${isFavorite(listing.path) ? 'starred' : ''}`, title: isFavorite(listing.path) ? 'Remove from favorite folders' : 'Add to favorite folders', 'aria-label': 'Toggle favorite folder', onclick: () => toggleFavorite(listing.path) }, icon(isFavorite(listing.path) ? 'starred' : 'star', 14)) : null,
+        h('button', { class: 'ibtn sm', title: 'Collapse library', 'aria-label': 'Collapse library', onclick: () => { S.libCollapsed = true; emit(); } }, icon('chevL', 15))),
+      h('div', { class: 'row lib-path' }, listing ? breadcrumbs(listing.path) : h('span', { class: 'note sp' }, 'No folder open'),
+        h('button', { class: 'ibtn sm', title: 'Parent folder (Backspace when the file list has focus)', 'aria-label': 'Parent folder', disabled: !listing?.parent, onclick: () => openFolder(listing.parent) }, icon('up', 14)),
+        h('button', { class: 'ibtn sm', title: 'Recent and favorite folders', 'aria-label': 'Recent and favorite folders', onclick: folderMenu }, icon('clock', 14)),
+        h('button', { class: 'ibtn sm', title: 'Choose folder', 'aria-label': 'Choose folder', onclick: chooseFolder }, icon('folder', 14)),
+        h('button', { class: 'ibtn sm', title: 'Add files (Ctrl+Shift+O)', 'aria-label': 'Add files', onclick: () => openFilesDialog(true) }, icon('plus', 14))),
+      listing ? null : h('button', { class: 'btn block', onclick: chooseFolder }, 'Choose a data folder'),
+      h('div', { class: `lib-search ${lib.filter ? 'active' : ''}` }, icon('search', 13), filterEl,
+        h('button', { class: 'ibtn sm', title: 'Clear the search (Esc)', 'aria-label': 'Clear the search', onclick: () => { lib.filter = ''; saveLibraryPrefs(); renderLibrary(); } }, icon('close', 12))),
+      h('div', { class: 'row', style: 'gap:6px' },
+        h('select', { class: 'field sm', id: 'lib-type', title: 'Filter by experiment type', 'aria-label': 'Filter experiment type', onchange: (e) => { lib.type = e.target.value; saveLibraryPrefs(); renderLibList(); } },
           [['all', 'All types'], ...types.map((t) => [t, typeName(t)])].map(([v, text]) => h('option', { value: v, selected: lib.type === v }, text))),
-        h('select', { class: 'field', id: 'lib-sort', title: 'Sort / group files', 'aria-label': 'Sort files', onchange: (e) => { lib.sort = e.target.value; saveLibraryPrefs(); renderLibList(); } },
-          [['date', 'Newest first'], ['name', 'Name A–Z'], ['type', 'By type']].map(([v, text]) => h('option', { value: v, selected: lib.sort === v }, text)))),
-      h('div', { class: 'row wrap', style: 'gap:6px' }, chips.map(([k, l]) => h('button', { class: `chip sm ${lib.chip === k ? 'on' : ''}`, onclick: () => { lib.chip = k; saveLibraryPrefs(); renderLibrary(); } }, l)),
-        h('span', { class: 'sp' }),
-        Object.keys(S.files).length ? h('button', { class: 'btn sm', title: 'Close every open file (nothing on disk is deleted)', onclick: closeAllFiles }, `Close all (${Object.keys(S.files).length})`) : null)),
+        h('select', { class: 'field sm', id: 'lib-sort', title: 'Sort / group files', 'aria-label': 'Sort files', onchange: (e) => { lib.sort = e.target.value; saveLibraryPrefs(); renderLibList(); } },
+          [['date', 'Newest first'], ['name', 'Name A–Z'], ['type', 'By type']].map(([v, text]) => h('option', { value: v, selected: lib.sort === v }, text))),
+        listing ? h('button', { class: `btn sm watch ${lib.watching ? 'on' : ''}`, title: lib.watching ? 'New files appear as they are saved. Click to stop.' : 'Watch this folder for new and updated files', 'aria-pressed': String(!!lib.watching), onclick: () => { lib.watching = !lib.watching; toast(lib.watching ? 'Watching for new files and checkpoint updates.' : 'Stopped watching.'); emit(); } }, h('span', { class: 'watch-dot' }), lib.watching ? 'Watching' : 'Watch') : null),
+      h('div', { class: 'row wrap', style: 'gap:4px' }, chips.map(([k, l]) => h('button', { class: `chip sm ${lib.chip === k ? 'on' : ''}`, 'aria-pressed': String(lib.chip === k), onclick: () => { lib.chip = k; saveLibraryPrefs(); renderLibrary(); } }, l)),
+        listing?.groups?.length ? [h('span', { class: 'sp' }), h('button', { class: `chip sm ${lib.mergeRehone !== false ? 'on' : ''}`, 'aria-pressed': String(lib.mergeRehone !== false), title: 'List the Rehone_* subfolder runs in this file list, in time order', onclick: () => { lib.mergeRehone = lib.mergeRehone === false; saveLibraryPrefs(); renderLibrary(); } }, `Rehone ${listing.groups.length}`)] : null)),
     listing?.folders.length ? h('details', { class: 'lib-folders', open: lib.foldersOpen !== false, ontoggle: (e) => { lib.foldersOpen = e.target.open; } },
       h('summary', { class: 'lbl' }, `Subfolders (${listing.folders.length})`),
       resizableFolderList(listing.folders.map((d) => h('button', { class: 'subfolder', title: d.path, onclick: () => openFolder(d.path) }, icon('folder', 13), h('span', { class: 'ellip' }, d.name))))) : null,
@@ -641,7 +653,9 @@ function renderLibList() {
       ? (lib.peeks[a.path]?.type || '').localeCompare(lib.peeks[b.path]?.type || '') || nameSort(a, b) : rowTime(b) - rowTime(a) || nameSort(a, b))
       .filter((f) => fileMatches(f.path, S.files[f.path]?.info || lib.peeks[f.path] || {}));
     let lastDay = '';
-    out.push(h('div', { class: 'group-lbl' }, h('span', { class: 'lbl' }, `${listing.name}`), h('span', { class: 'dim', style: 'font-size:11px' }, `${files.length}/${listing.files.length}`)));
+    const all = listing.files.length, nOpen = Object.keys(S.files).length;
+    out.push(h('div', { class: 'group-lbl lib-count' }, h('span', {}, files.length === all ? `${all} file${all === 1 ? '' : 's'}` : `${files.length} of ${all} files`), h('span', { class: 'sp' }),
+      nOpen ? h('button', { class: 'link-btn', title: 'Close every open file (nothing on disk is deleted)', onclick: closeAllFiles }, `Close all ${nOpen} open`) : null));
     // Checkpoints are listed under their final run (same name without __checkpointN), since they hold the
     // final file's first iterations; a checkpoint with no final file yet keeps its own place.
     const finals = new Map(files.filter((f) => !isCheckpoint(f.name)).map((f) => [runFamily(f.name), f]));
@@ -653,7 +667,7 @@ function renderLibList() {
     if (lib.sort === 'date') rows.sort((a, b) => b.t - a.t);
     rows.forEach(({ f, run, t }) => {
       const group = run ? (lib.sort === 'date' ? fmtDate(t) : 'Rehone runs') : lib.sort === 'type' ? typeName(lib.peeks[f.path]?.type) || 'Scanning…' : lib.sort === 'name' ? '' : fmtDate(t);
-      if (group && group !== lastDay) { out.push(h('div', { class: 'lbl', style: 'padding:8px 8px 2px;font-size:10px' }, group)); lastDay = group; }
+      if (group && group !== lastDay) { out.push(h('div', { class: 'lib-day' }, group)); lastDay = group; }
       if (run) {
         out.push(rehoneRow(run.g, run.kids));
         if (lib.rehoneOpen?.[run.g.path]) run.kids.forEach((c) => out.push(fileRow(c.path, c, { child: true })));
@@ -802,29 +816,29 @@ function renderHome(main) {
   const recentFolders = (st.recent_folders || []).slice(0, 8);
   const recentFiles = (st.recent_files || []).slice(0, 8);
   const favFolders = favoriteFolders();
-  mount(main, h('div', { style: 'width:100%;max-width:1180px;margin:0 auto;padding:20px 12px;display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:18px;align-content:start' },
-    h('section', { style: 'grid-column:1/-1' }, h('h1', { style: 'margin:0;font-size:26px;font-weight:600' }, 'Open data'),
-      h('p', { class: 'muted', style: 'margin:6px 0 0' }, 'MATLAB .mat files from the acquisition code: snapshots, checkpoints, legacy savedData, time traces, 1D and 2D scans.')),
-    h('section', { class: 'card dropzone', style: 'grid-column:1/-1' }, icon('up', 32, '#7DBBF5'), h('div', { style: 'font-size:16px' }, 'Drop .mat files or a folder anywhere on this window'),
+  const open = (p) => { openFolder(p); S.view = 'analyze'; S.libCollapsed = false; emit(); };
+  const place = (p) => dirname(p).split('\\').filter(Boolean).slice(-2).join(' › ');
+  const folderRow = (p) => h('div', { class: 'frow', title: p, onclick: () => open(p) }, icon('folder', 15, 'var(--text3)'), h('span', { class: 'ellip home-name' }, basename(p)), h('span', { class: 'dim ellip home-place' }, place(p)),
+    h('button', { class: `ibtn sm ${isFavorite(p) ? 'on' : 'quiet'}`, title: isFavorite(p) ? 'Remove from favorites' : 'Add to favorites', 'aria-pressed': String(isFavorite(p)), onclick: (e) => { e.stopPropagation(); toggleFavorite(p); } }, icon(isFavorite(p) ? 'starred' : 'star', 14)));
+  const list = (title, rows, empty) => h('section', { class: 'card home-list' }, h('h2', {}, title), rows.length ? rows : h('div', { class: 'note' }, empty));
+  mount(main, h('div', { class: 'home' },
+    h('header', {}, h('h1', {}, 'Open data'),
+      h('p', { class: 'muted' }, 'MATLAB .mat files from the acquisition code: snapshots, checkpoints, legacy savedData, time traces, 1D and 2D scans.')),
+    h('section', { class: 'dropzone' }, h('div', { class: 'drop-mark' }, icon('up', 24)), h('div', { class: 'drop-text' }, 'Drop .mat files or a folder anywhere on this window'),
       h('div', { class: 'row wrap', style: 'justify-content:center' }, h('button', { class: 'btn primary', onclick: () => openFilesDialog() }, 'Open files', h('span', { class: 'kbd' }, 'Ctrl O')),
         h('button', { class: 'btn', onclick: chooseFolder }, 'Open folder'), h('button', { class: 'btn', onclick: openSessionDialog }, 'Open session', h('span', { class: 'kbd' }, 'Ctrl Alt O')))),
-    h('section', { class: 'card', style: 'padding:14px;display:flex;flex-direction:column;gap:2px' }, h('div', { class: 'lbl', style: 'padding:0 10px 6px' }, 'Favorite folders'),
-      favFolders.length ? favFolders.map((p) => h('div', { class: 'frow', title: p, onclick: () => { openFolder(p); S.view = 'analyze'; S.libCollapsed = false; emit(); } }, h('span', { style: 'color:#F5C451' }, '★'), h('span', { class: 'ellip', style: 'flex:1' }, basename(p)), h('span', { class: 'dim ellip', style: 'font-size:11px;max-width:45%' }, dirname(p)),
-        h('button', { class: 'ibtn', title: 'Remove from favorites', onclick: (e) => { e.stopPropagation(); toggleFavorite(p); } }, '✕')))
-        : h('div', { class: 'note', style: 'padding:0 10px' }, 'Star a folder in the Library to pin it here.')),
-    h('section', { class: 'card', style: 'padding:14px;display:flex;flex-direction:column;gap:2px' }, h('div', { class: 'lbl', style: 'padding:0 10px 6px' }, 'Recent folders'),
-      recentFolders.length ? recentFolders.map((p) => h('div', { class: 'frow', title: p, onclick: () => { openFolder(p); S.view = 'analyze'; S.libCollapsed = false; emit(); } }, icon('folder', 14, '#A2AAB7'), h('span', { class: 'ellip', style: 'flex:1' }, basename(p)), h('span', { class: 'dim ellip', style: 'font-size:11px;max-width:45%' }, dirname(p))))
-        : h('div', { class: 'note', style: 'padding:0 10px' }, 'Folders you open appear here.')),
-    h('section', { class: 'card', style: 'padding:14px;display:flex;flex-direction:column;gap:2px' }, h('div', { class: 'lbl', style: 'padding:0 10px 6px' }, 'Recent files and sessions'),
-      recentFiles.length ? recentFiles.map((p) => h('div', { class: 'frow', title: p, onclick: () => openPath(p) }, h('span', { class: 'ellip', style: 'flex:1' }, basename(p)), h('span', { class: 'dim ellip', style: 'font-size:11px;max-width:45%' }, basename(dirname(p)))))
-        : h('div', { class: 'note', style: 'padding:0 10px' }, 'Nothing yet.')),
-    h('section', { class: 'card', style: 'padding:14px 18px;display:flex;flex-direction:column;gap:10px' }, h('div', { class: 'lbl' }, 'Watch a folder while acquiring'),
-      h('p', { class: 'muted', style: 'margin:0;line-height:1.5' }, 'Open the folder MATLAB saves into and press Watch in the Library. New files appear as they are written, and the open plot refreshes when its checkpoint file updates.'),
-      h('div', { class: 'row wrap' }, h('button', { class: 'btn', title: watchedFolder(), onclick: () => watchFolder(watchedFolder()) }, `Watch ${basename(watchedFolder())}`), h('button', { class: 'btn', onclick: () => watchFolder() }, 'Choose folder…'))),
-    h('section', { class: 'card', style: 'padding:14px 18px;display:flex;flex-direction:column;gap:10px' }, h('div', { class: 'lbl' }, 'Keyboard shortcuts'),
-      h('div', { class: 'kv' }, SHORTCUTS.flatMap(([a, b]) => [h('span', { class: 'k' }, a), h('span', {}, h('span', { class: 'kbd' }, b))]))),
-    h('section', { class: 'card', style: 'padding:14px 18px;display:flex;flex-direction:column;gap:10px' }, h('div', { class: 'lbl' }, 'Mouse and modifier tricks'),
-      h('div', { class: 'kv' }, tipRows(MOUSE_TIPS))),
+    h('div', { class: 'home-row' },
+      favFolders.length ? list('Favorite folders', favFolders.map(folderRow)) : null,
+      list('Recent folders', recentFolders.map(folderRow), 'Folders you open appear here.'),
+      list('Recent files and sessions', recentFiles.map((p) => h('div', { class: 'frow', title: p, onclick: () => openPath(p) }, icon(/\.json$/i.test(p) ? 'save' : 'analyze', 15, 'var(--text3)'), fileLabel(basename(p), { class: 'home-name' }), h('span', { class: 'dim ellip home-place' }, basename(dirname(p))))), 'Nothing yet.')),
+    h('div', { class: 'home-row' },
+      h('section', { class: 'card home-help' }, h('h2', {}, 'Watch a folder while acquiring'),
+        h('p', { class: 'muted' }, 'Open the folder MATLAB saves into and press Watch in the Library. New files appear as they are written, and the open plot refreshes when its checkpoint file updates.'),
+        h('div', { class: 'row wrap' }, h('button', { class: 'btn', title: watchedFolder(), onclick: () => watchFolder(watchedFolder()) }, `Watch ${basename(watchedFolder())}`), h('button', { class: 'btn', onclick: () => watchFolder() }, 'Choose folder…'))),
+      h('section', { class: 'card home-help' }, h('h2', {}, 'Keyboard shortcuts'),
+        h('div', { class: 'kv' }, SHORTCUTS.flatMap(([a, b]) => [h('span', { class: 'k' }, a), h('span', {}, h('span', { class: 'kbd' }, b))]))),
+      h('section', { class: 'card home-help' }, h('h2', {}, 'Mouse and modifier tricks'),
+        h('div', { class: 'kv' }, tipRows(MOUSE_TIPS)))),
   ));
   mount(els.insp);
 }
@@ -842,6 +856,7 @@ function commands() {
     ['Go to Day view', '', () => { S.view = 'day'; emit(); }], ['Go to Stacks', '', () => { S.view = 'stack'; emit(); }], ['Go to AutoFind', '', () => { S.view = 'autofind'; emit(); }],
     ['Add current plot to Figure', '', () => import('./figure.js').then((m) => m.addCurrentPlot())],
     ['Close all open files', '', closeAllFiles],
+    ['Switch between dark and light theme', '', toggleTheme],
     ['Toggle library', '', () => { S.libCollapsed = !S.libCollapsed; emit(); }],
     ['Watch current folder', '', () => { S.library.watching = !S.library.watching; emit(); }],
     ['Show file in folder', '', () => f && call('reveal', { path: f.path })],

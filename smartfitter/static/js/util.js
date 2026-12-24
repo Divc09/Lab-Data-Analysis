@@ -64,6 +64,18 @@ const ICONS = {
   save: '<path d="M5 3h11l3 3v15H5z"/><path d="M8 3v6h8V3M8 21v-7h8v7"/>',
   trash: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>',
   logo: '<rect x="2.5" y="2.5" width="19" height="19" rx="5"/><path d="M5.5 14c1.5-6 3-6 4.5 0s3 6 4.5 0 3-6 4-1"/>',
+  clock: '<circle cx="12" cy="12" r="8.500"/><path d="M12 7.500V12l3 2"/>',
+  star: '<path d="M12 4l2.500 5.200 5.700.800-4.100 4 1 5.700-5.100-2.700-5.100 2.700 1-5.700-4.100-4 5.700-.800z"/>',
+  starred: '<path fill="currentColor" d="M12 4l2.500 5.200 5.700.800-4.100 4 1 5.700-5.100-2.700-5.100 2.700 1-5.700-4.100-4 5.700-.800z"/>',
+  analyze: '<path d="M4 4v16h16"/><path d="M7 15c2-7 4-8 6-4s3 3 6-4"/>',
+  compare: '<path d="M4 17c3-9 6-11 9-6 2 3 4 3 7-2"/><path d="M4 20c4-5 8-6 16-5" opacity=".55"/>',
+  figure: '<rect x="3.5" y="4" width="7.5" height="16" rx="1.5"/><rect x="14" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="14" y="13.5" width="6.5" height="6.5" rx="1.5"/>',
+  day: '<rect x="4" y="5" width="16" height="15" rx="2.5"/><path d="M4 10h16M9 3v4M15 3v4"/>',
+  stack: '<path d="M12 4l8.5 4.5L12 13 3.500 8.500z"/><path d="M4 13l8 4.200 8-4.200"/><path d="M4 17l8 4 8-4" opacity=".55"/>',
+  autofind: '<circle cx="12" cy="12" r="6.500"/><path d="M12 2.500v5M12 16.500v5M2.500 12h5M16.500 12h5"/>',
+  batch: '<path d="M10 6h10M10 12h10M10 18h10"/><path d="M4 6l1.200 1.200L7.500 5M4 12l1.200 1.200L7.500 11M4 18l1.200 1.200L7.500 17"/>',
+  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.600 5.600L7 7M17 17l1.400 1.400M5.600 18.400L7 17M17 7l1.400-1.400"/>',
+  moon: '<path d="M20 14.500A8 8 0 119.500 4a6.500 6.500 0 0010.500 10.500z"/>',
   drag: '<path d="M9 5h.01M15 5h.01M9 12h.01M15 12h.01M9 19h.01M15 19h.01"/>',
 };
 export function icon(name, size = 16, stroke = 'currentColor') {
@@ -251,8 +263,10 @@ export function select(options, value, onChange, props = {}) {
 // props.numeric validates the text before committing (see parseNumber); props.unit is the field's native unit,
 // so a compatible typed unit is converted. Invalid text stays visible with an inline error and is not applied.
 export function input(value, onCommit, props = {}) {
-  const { numeric, unit, ...rest } = props;
+  const { numeric, unit, tail, ...rest } = props;
   const el = h('input', { class: 'field', value: value ?? '', ...rest });
+  // Long paths: show the end, which names the folder.
+  if (tail) { const end = () => { el.scrollLeft = el.scrollWidth; }; requestAnimationFrame(end); el.addEventListener('blur', () => setTimeout(end)); el.title = value ?? ''; }
   // Enter commits and then blurs; remembering the committed text stops the blur from committing it a second time.
   let committed = String(value ?? '');
   const commit = () => {
@@ -314,9 +328,14 @@ export function mapSize(info) {
   return `${stage && info.extent ? `${order.map(span).join(' × ')} µm · ` : ''}${order.map((i) => info.grid[1 - i]).join(' × ')} px`;
 }
 export const typeName = (t) => TYPE_NAMES[t] || t;
+// A file name that keeps its end when there is no room: runs of one evening mostly differ there.
+export function fileLabel(name, props = {}) {
+  const text = String(name).replace(/\.mat$/i, ''), cut = text.length > 26 ? text.length - 12 : text.length;
+  return h('div', { ...props, class: `fname split ${props.class || ''}` }, h('span', { class: 'ellip' }, text.slice(0, cut)), cut < text.length ? h('span', {}, text.slice(cut)) : null);
+}
 export function tag(t) {
   const [bg, fg] = TAG_COLORS[t] || ['#2A2F3A', '#C9D1DD'];
-  return h('span', { class: 'tag', style: { background: bg, color: fg } }, t || '…');
+  return h('span', { class: 'tag', style: `--tb:${bg};--tf:${fg}` }, t || '…');
 }
 
 export function download(name, dataUrlOrText, mime = 'text/plain') {

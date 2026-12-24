@@ -324,7 +324,7 @@ export function nvFieldCard(f, getSpec) {
   const r = nv.res;
   if (!r) return out;
   const estimateOnly = r.mode === 'quick' || r.mode === 'single' || !r.success || (r.dof ?? 0) <= 0;
-  out.append(h('div', { class: 'note', style: 'border-top:1px solid #222731;padding-top:8px' }, `Result (${nv.source === 'fit' ? 'fitted centres' : 'manual lines'}) · mode: ${
+  out.append(h('div', { class: 'note', style: 'border-top:1px solid var(--line);padding-top:8px' }, `Result (${nv.source === 'fit' ? 'fitted centres' : 'manual lines'}) · mode: ${
     { quick: 'quick linear estimate (1 line)', single: 'single NV orientation (2 lines)', ensemble: 'ensemble of NV orientations' }[r.mode] || r.mode}`));
   if (r.mode === 'quick') out.append(warn('Estimate only: one line cannot determine the field. This is the small-field |B∥| ≈ (f − D)/γe assuming the stated D.'));
   else if (r.mode === 'single') out.append(warn('One NV orientation (two lines): only |B| and the angle to that NV axis are determined, not the direction in the crystal. Treat as an on-axis estimate if B⊥ is small.'));
@@ -442,7 +442,7 @@ export function deerCard(f) {
     if (B === null && fg === null) throw new Error('Enter a field (mT) or a frequency (GHz).');
     s.deer.res = await call('deer_resonance', { B_T: B === null ? null : B / 1000, f_GHz: fg }, { label: 'DEER resonance' });
   });
-  body.append(h('div', { class: 'f', style: 'border-top:1px solid #222731;padding-top:8px' }, h('span', { class: 'lbl' }, 'Resonance helper (free electron spin, g ≈ 2.0023)'),
+  body.append(h('div', { class: 'f', style: 'border-top:1px solid var(--line);padding-top:8px' }, h('span', { class: 'lbl' }, 'Resonance helper (free electron spin, g ≈ 2.0023)'),
     h('div', { class: 'g2' }, field('B (mT)', input(s.deer.B, (v) => { s.deer.B = v; emit('insp'); })), field('f (GHz)', input(s.deer.fGHz, (v) => { s.deer.fGHz = v; emit('insp'); }))),
     h('button', { class: 'btn sm', onclick: rc }, 'Compute'),
     s.deerResErr ? note(s.deerResErr, 'color:var(--bad)') : null,
@@ -520,7 +520,7 @@ export function ttSciCard(f) {
   if (f.info.detectors.length > 1) {
     const rb = !!s.ratioBusy;
     const rgo = () => run(f, 'ratio', async () => { s.ratioErr = null; t.ratio = await call('tt_ratio', { path: f.path, mode: f.mode, proc: traceSelection(f) }, { label: 'Detector ratio' }); });
-    const ratio = h('div', { class: 'f', style: 'border-top:1px solid #222731;padding-top:8px' }, h('span', { class: 'lbl' }, 'Detector ratio D2 / D1'),
+    const ratio = h('div', { class: 'f', style: 'border-top:1px solid var(--line);padding-top:8px' }, h('span', { class: 'lbl' }, 'Detector ratio D2 / D1'),
       h('button', { class: 'btn', disabled: rb, onclick: rgo }, rb ? spin() : null, 'Ratio D2/D1'),
       s.ratioErr ? note(s.ratioErr, 'color:var(--bad)') : null);
     if (t.ratio) {
@@ -548,7 +548,7 @@ export function ttSciCard(f) {
     const window = t.driftWin === 'a' && wa ? wa : null;
     t.drift = { ...(await call('tt_drift', { path: f.path, detector: f.detector, mode: f.mode, window, proc: traceSelection(f) }, { label: 'Drift rate' })), win: window ? 'window A' : 'whole trace' };
   });
-  const drift = h('div', { class: 'f', style: 'border-top:1px solid #222731;padding-top:8px' }, h('span', { class: 'lbl' }, `Drift rate · ${detLabel(f, f.detector)}`),
+  const drift = h('div', { class: 'f', style: 'border-top:1px solid var(--line);padding-top:8px' }, h('span', { class: 'lbl' }, `Drift rate · ${detLabel(f, f.detector)}`),
     h('div', { class: 'row' }, seg([['whole', 'Whole trace'], ['a', 'Window A']], t.driftWin, (v) => { t.driftWin = v; emit('insp'); }),
       h('button', { class: 'btn', style: 'flex:1;justify-content:center', disabled: db, onclick: dgo }, db ? spin() : null, 'Drift rate')),
     s.driftErr ? note(s.driftErr, 'color:var(--bad)') : null);

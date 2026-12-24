@@ -167,7 +167,7 @@ export function renderFigure(root) {
   pageInner?.querySelectorAll('.js-plotly-plot').forEach((el) => Plotly.purge(el));  // the page is rebuilt on every change
   const inner = pageInner = h('div', { style: `position:relative;width:${g.Wpx}px;height:${g.Hpx}px;background:#fff;transform-origin:top left` });
   pageEl = h('div', { class: 'figpage', style: 'position:relative;overflow:hidden' }, pageInner);
-  const preview = h('main', { class: 'main', style: 'align-items:center;justify-content:center;background:#0B0D10' },
+  const preview = h('main', { class: 'main', style: 'align-items:center;justify-content:center;background:var(--well)' },
     h('div', { class: 'mono dim', style: 'font-size:11.5px' }, `${(SIZES[F.size] || {}).label} · ${g.W} × ${g.H.toFixed(2)} in · ${F.dpi} dpi · ${F.font} ${F.base || FONT_PT[F.preset]} pt`),
     pageEl,
     h('div', { class: 'note' }, F.panels.length ? 'What you see is what is exported: same layout, fonts and sizes. Panels follow their file\'s current fit and plot edits.' : 'Add panels with "Add the current plot", from the plot\'s right-click menu, or the Export tab.'));
@@ -193,10 +193,10 @@ export function renderFigure(root) {
     row.addEventListener('drop', (e) => { e.preventDefault(); e.stopPropagation(); if (dragIdx === null || dragIdx === i) return; commitFigure('reorder figure panels'); const [m] = F.panels.splice(dragIdx, 1); F.panels.splice(i, 0, m); dragIdx = null; emit(); });
     list.append(row);
   });
-  const left = h('aside', { class: 'library', style: 'padding:12px;gap:10px', 'data-drop': 'figure' }, h('span', { class: 'lbl' }, 'Panels · drag to reorder · drop files to add'), list,
+  const left = h('aside', { class: 'library side', 'data-drop': 'figure' }, h('span', { class: 'lbl' }, 'Panels · drag to reorder · drop files to add'), list,
     h('button', { class: 'btn block', disabled: !active(), onclick: addCurrentPlot }, 'Add the current plot'),
     Object.keys(S.files).length > 1 ? h('button', { class: 'btn block', onclick: addOpenPlots }, `Add all ${Object.keys(S.files).length} open plots`) : null,
-    F.panels.length ? h('button', { class: 'btn block', onclick: () => { commitFigure('clear figure panels'); F.panels = []; emit(); } }, 'Clear all') : null);
+    F.panels.length ? h('button', { class: 'btn ghost block', onclick: () => { commitFigure('clear figure panels'); F.panels = []; emit(); } }, 'Clear all') : null);
   const set = (patch) => { commitFigure('figure layout'); Object.assign(F, patch); emit(); };
   const px = [g.W * F.dpi, g.H * F.dpi].map(Math.round), noImage = !F.panels.length || tooLarge(g);
   const right = h('aside', { class: 'inspector' }, h('div', { class: 'insp-body' },

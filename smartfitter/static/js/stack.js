@@ -4,7 +4,7 @@ import { finiteExtent } from './numeric.js';
 // Maps are shown at native resolution (no interpolation, no regridding) with equal axis scaling.
 import { call } from './api.js';
 import { S, emit, detLabel, recordResult, acquisitionTime } from './state.js';
-import { h, mount, select, field, num, fmt, fmtPm, toast, basename, dirname, tag, startPanel, fitToCard, fmtDate, fmtTime, mapSize } from './util.js';
+import { h, mount, select, field, num, fmt, fmtPm, toast, basename, dirname, tag, startPanel, fitToCard, fmtDate, fmtTime, mapSize, fileLabel } from './util.js';
 import { copyText } from './export.js';
 
 const UNITS = 'µm';
@@ -415,7 +415,7 @@ export function renderStack(root) {
   const place = sel.length ? cands.filter((p) => samePlace(peekOf(sel[0]), peekOf(p))) : [];
   const toggle = (p, on) => { ST.sel = on ? [...new Set([...ST.sel, p])] : ST.sel.filter((q) => q !== p); emit(); };
   let list;
-  const left = h('aside', { class: 'library', style: 'padding:12px;gap:10px' },
+  const left = h('aside', { class: 'library side' },
     h('div', { class: 'row' }, h('span', { class: 'lbl' }, `2D maps · ${sel.length} selected`), h('span', { class: 'sp' }), h('button', { class: 'btn sm', onclick: () => { ST.sel = []; emit(); } }, 'Clear')),
     h('div', { class: 'row wrap', style: 'gap:6px' },
       h('button', { class: 'btn sm', title: words.length ? 'Select every XY map listed below' : 'Select every XY map in the library folder', onclick: () => { ST.sel = shown.filter(isXY); emit(); } }, words.length ? 'All XY listed' : 'Select all XY in folder'),
@@ -423,11 +423,11 @@ export function renderStack(root) {
       h('button', { class: 'btn sm', disabled: place.length < 2, title: sel.length ? `Select the maps that cover the same place as ${basename(sel[0])}, from the coordinates saved in each file` : 'Tick one map first; this then finds the others of the same place', onclick: () => { ST.sel = place; emit(); } }, place.length > 1 ? `Same place (${place.length})` : 'Same place')),
     cands.length > 8 || words.length ? h('input', { class: 'field', style: 'flex:none', id: 'stack-filter', value: nameFilter, oninput: (e) => { nameFilter = e.target.value; filterCaret = e.target.selectionStart; listTop = 0; emit(); }, type: 'search', placeholder: `Filter ${cands.length} maps by name or date`, 'aria-label': 'Filter maps by name or date' }) : null,
     missing ? h('div', { class: 'note' }, `Reading ${missing} more file${missing === 1 ? '' : 's'}…`) : null,
-    list = h('div', { style: 'flex:0 1 auto;min-height:110px;overflow:auto;display:flex;flex-direction:column;gap:2px', onscroll: () => { listTop = list.scrollTop; } }, cands.length && !shown.length ? h('div', { class: 'note' }, 'No map matches.') : cands.length ? shown.map((p) => {
+    list = h('div', { style: `flex:0 1 auto;min-height:${Math.min(190, Math.max(1, shown.length) * 48)}px;overflow:auto;display:flex;flex-direction:column;gap:2px`, onscroll: () => { listTop = list.scrollTop; } }, cands.length && !shown.length ? h('div', { class: 'note' }, 'No map matches.') : cands.length ? shown.map((p) => {
       const info = peekOf(p) || {};
       return h('label', { class: 'frow', style: 'cursor:default', title: p },
         h('input', { type: 'checkbox', checked: ST.sel.includes(p), onchange: (e) => toggle(p, e.target.checked) }), tag(info.tag),
-        h('div', { style: 'min-width:0;flex:1' }, h('div', { class: 'fname ellip' }, basename(p).replace(/\.mat$/i, '')),
+        h('div', { style: 'min-width:0;flex:1' }, fileLabel(basename(p)),
           h('div', { class: 'sub ellip' }, [startOf[p] ? `${fmtDate(startOf[p])} ${fmtTime(startOf[p])}` : '', mapSize(info), isXY(p) ? '' : (info.axes || []).join('–'), detectorCount(info) > 1 ? '2 detectors' : ''].filter(Boolean).join(' · '))));
     }) : h('div', { class: 'note' }, S.library.listing ? 'No 2D maps found in the current library folder (file scan may still be running).' : 'Choose a data folder in Analyze first.')),
     h('div', { style: 'display:flex;flex-direction:column;gap:8px' },

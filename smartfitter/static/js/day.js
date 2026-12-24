@@ -2,7 +2,7 @@
 // acquisition start (recorded in the file, else from its name, else the save time), with batch fitting and a summary.
 import { call } from './api.js';
 import { S, emit, openFile, acquisitionTime, commitFigure } from './state.js';
-import { h, mount, fmt, fmtPm, fmtDate, fmtTime, fmtStamp, toast, basename, tag, TAG_COLORS, typeName, fitToCard, seg, mapSize } from './util.js';
+import { h, mount, fmt, fmtPm, fmtDate, fmtTime, fmtStamp, toast, basename, tag, TAG_COLORS, typeName, fitToCard, seg, mapSize, fileLabel } from './util.js';
 import { displayValue } from './unitdisplay.js';
 import { resultLines, openRange } from './plotstyle.js';
 import { runFit, kindOf } from './analyze.js';
@@ -208,10 +208,10 @@ export function renderDay(root) {
 
   const repeats = places && comparableKinds(repeatsOf(sums, places, called));
   const day = currentDay(daysOf(all)), drift = driftOf((lst?.groups || []).filter((g) => day === 'all' || dayKey(g.start) === day));
-  const left = h('aside', { class: 'library', style: 'padding:12px;gap:10px' },
+  const left = h('aside', { class: 'library side' },
     h('span', { class: 'lbl' }, 'Day'),
     lst ? h('div', { class: 'card pad', style: 'min-width:0' }, h('div', { style: 'font-weight:600;overflow-wrap:anywhere' }, lst.name), h('div', { class: 'note ellip path-tail', title: lst.path }, h('bdi', {}, lst.path)),
-      h('div', { class: 'note' }, `${files.length} .mat files · ${groups.length} ${places ? 'groups' : 'experiment types'}${peeked < files.length ? ` · scanning ${peeked}/${files.length}` : ''}`),
+      h('div', { class: 'note' }, `${files.length} .mat file${files.length === 1 ? '' : 's'} · ${groups.length} ${places ? 'groups' : `experiment type${groups.length === 1 ? '' : 's'}`}${peeked < files.length ? ` · scanning ${peeked}/${files.length}` : ''}`),
       files.length ? h('div', { class: 'note' }, rangeText(files[0].start.t, files[files.length - 1].start.t, true)) : null, dayPicker(all))
       : h('div', { class: 'note' }, 'Open a data folder (Analyze view, Library) to see its timeline.'),
     h('button', { class: 'btn primary block', disabled: !nFit || !!D.fitting, onclick: () => fitAll(files) }, D.fitting ? `Fitting ${D.fitting}` : `Fit all fittable files (${nFit})`),
@@ -239,7 +239,7 @@ export function renderDay(root) {
         rows.map((s) => h('div', { class: 'frow', style: `border-left:3px solid ${fg}`, title: s.path, onclick: () => openFile(s.path).catch(() => {}) },
           h('span', { class: 'mono dim', style: 'flex:none;white-space:nowrap;min-width:64px', title: timeTitle(s) }, when(s)),
           places ? tag(s.tag) : null,
-          h('div', { style: 'min-width:0;flex:1' }, h('div', { class: 'fname ellip' }, s.name.replace(/\.mat$/i, '')),
+          h('div', { style: 'min-width:0;flex:1' }, fileLabel(s.name),
             h('div', { class: 'sub' }, [...(s.lines.length ? s.lines.map(lineText) : [s.nothing || (s.light || s.change ? '' : s.status), levelText(s)]), s.light, s.stopped && `stopped early: ${s.stopped}`].filter(Boolean).join(' · '))),
           s.r2 !== null ? h('span', { class: 'mono dim' }, `R² ${fmt(s.r2, 3)}`) : null,
           s.value !== null ? h('span', { class: `pill ${s.status}` }, s.status) : null)));
@@ -253,7 +253,7 @@ export function renderDay(root) {
       h('button', { class: 'btn sm', disabled: !rows.length, onclick: () => copyText(tableText(rows), 'Day summary copied') }, 'Copy'),
       h('button', { class: 'btn sm', disabled: !rows.length, onclick: () => saveCsv(rows).catch(() => {}) }, 'Save CSV')),
     rows.length ? h('div', { class: 'day-sum' }, rows.map((s) => h('div', { class: 'day-sum-row', title: `${s.path}\n${s.status}`, onclick: () => openFile(s.path).catch(() => {}) },
-      h('div', { class: 'row', style: 'gap:6px' }, h('span', { class: 'mono dim', title: timeTitle(s) }, when(s)), h('span', { class: 'fname ellip', style: 'flex:1;min-width:0' }, s.name.replace(/\.mat$/i, '')), statusChip(s)),
+      h('div', { class: 'row', style: 'gap:6px' }, h('span', { class: 'mono dim', title: timeTitle(s) }, when(s)), fileLabel(s.name, { style: 'flex:1;min-width:0' }), statusChip(s)),
       h('div', { class: 'sub ellip' }, `${s.type}${qtyText(s) ? ` · ${qtyText(s)}` : levelText(s) ? ` · ${levelText(s)}` : ''}${s.r2 === null ? '' : ` · R² ${fmt(s.r2, 3)}`}`))))
       : h('div', { class: 'note' }, 'Nothing to summarize yet.')));
 

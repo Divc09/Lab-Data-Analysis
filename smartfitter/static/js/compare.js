@@ -5,7 +5,7 @@ import { S, emit, sampleSelection, openFile, detLabel, compareFile, addCompareIt
 import { comparisonFiles, seriesDetector, filePresentation, fitAllSeries } from './seriescontrol.js';
 import { openOverlayPicker } from './overlaypicker.js';
 import { modelName, modelEquation } from './modelinfo.js';
-import { h, mount, seg, select, input, field, fmt, toast, modal, basename, tag, num, trendStats, fmtTime, fmtDate, fmtStamp, clone, throughZero, shortNames, typeName, fitToCard, runKey } from './util.js';
+import { h, mount, seg, select, input, field, fmt, toast, modal, basename, tag, num, trendStats, fmtTime, fmtDate, fmtStamp, clone, throughZero, shortNames, typeName, fitToCard, runKey, fileLabel } from './util.js';
 import { PALETTES, cycleColor, baseStyle, friendlyAxis, MODE_LABEL } from './plotstyle.js';
 import { copyText, renderImage, copyImage } from './export.js';
 import { varyingSettings, settingValue, settingName, settingTitle, rfFields, isRfField } from './trendsettings.js';
@@ -322,7 +322,7 @@ export function renderCompare(root) {
     commit('add open files');
     for (const p of waiting) { try { await addOverlay(p, mainFile); } catch (e) { toast(`Cannot compare ${basename(p)}: ${e.message}`, 'err'); } }
   };
-  const left = h('aside', { class: 'library', style: 'padding:12px;gap:10px', 'data-drop': 'compareset' },
+  const left = h('aside', { class: 'library side', 'data-drop': 'compareset' },
     seg([['analyze', 'Files in Analyze', 'Show exactly what you are comparing on the Analyze plot'], ['custom', 'Custom set', 'A separate hand-built list (batch imports, extra detectors, captured processing variants)']], follow ? 'analyze' : 'custom', setSource),
     h('div', { class: 'row' }, h('span', { class: 'lbl' }, follow ? `${set.length} file${set.length === 1 ? '' : 's'} from Analyze` : `Custom set · ${set.length} analyses`), h('span', { class: 'sp' }),
       canAdd ? h('button', { class: 'btn sm', title: follow ? 'Add files to the Analyze comparison' : 'Add files to this custom set', onclick: () => (follow ? openOverlayPicker(mainFile) : addFromLibrary()) }, 'Add files…') : null,
@@ -340,7 +340,7 @@ export function renderCompare(root) {
       return h('div', { class: `compare-analysis-row ${follow ? 'inline' : ''}` },h('label', { class: 'row compare-analysis-title' },
         h('input', { type: 'checkbox', checked: !c.hidden.includes(p), onchange: (e) => { c.hidden = e.target.checked ? c.hidden.filter((q) => q !== p) : [...c.hidden, p]; emit(); } }),
         h('span', { style: `width:12px;height:12px;border-radius:3px;flex:none;background:${c.hidden.includes(p) ? '#3A4250' : colorOf(p, i)}` }),
-        h('div', { style: 'min-width:0;flex:1' }, h('div', { class: 'fname ellip', title: itemPath(p) }, itemLabel(p)),
+        h('div', { style: 'min-width:0;flex:1' }, fileLabel(basename(itemPath(p)), { title: itemPath(p) }), h('div', { class: 'sub ellip' }, itemLabel(p).split(' · ').slice(1).join(' · ')),
           h('div', { class: 'sub ellip' }, r ? `${named || `${valueName(c.param)}: –`} · R² ${fmt(r.r2, 3)}${r.status !== 'PASS' ? ' · ' + r.status : ''}${shTxt}` : `${c.results[p] ? 'Out of date: refit' : 'Not fitted'}${tv ? ` · ${named}` : ''}${shTxt}`))),
         follow ? h('div', { class: 'compare-analysis-actions' },
           f.path === mainFile?.path ? h('span', { class: 'pill', title: 'Main file on the Analyze plot' }, 'Main')
