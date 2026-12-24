@@ -2,14 +2,16 @@
 // acquisition start (recorded in the file, else from its name, else the save time), with batch fitting and a summary.
 import { call } from './api.js';
 import { S, emit, openFile, acquisitionTime, commitFigure } from './state.js';
-import { h, mount, fmt, fmtPm, fmtDate, fmtTime, toast, basename, tag, TAG_COLORS, typeName, fitToCard } from './util.js';
+import { h, mount, fmt, fmtPm, fmtDate, fmtTime, toast, basename, tag, TAG_COLORS, typeName, fitToCard, seg } from './util.js';
 import { displayValue } from './unitdisplay.js';
 import { resultLines, openRange } from './plotstyle.js';
 import { runFit, kindOf } from './analyze.js';
 import { addCurrentPlot } from './figure.js';
 import { copyText } from './export.js';
+import { followPlaces } from './places.js';
+import { span } from './runhistory.js';
 
-const D = { fitting: '', adding: false, onlyFitted: false, day: null, folder: null }; // day: a dayKey, 'all', or null for the newest
+const D = { fitting: '', adding: false, onlyFitted: false, by: 'type', day: null, folder: null }; // day: a dayKey, 'all', or null for the newest
 const dayFiles = () => shownDay(folderFiles());
 const daySummaryRows = () => dayFiles().map(summaryOf).filter((s) => !D.onlyFitted || s.value !== null);
 export const hasDaySummary = () => !!daySummaryRows().length;
@@ -76,6 +78,7 @@ function summaryOf(row) {
   const f = S.files[row.path];
   const info = row.info || {};
   const out = { time: row.start.t, saved: info.ended ?? row.mtime, level: info.level, stopped: info.stopped || (info.run_status === 'aborted' ? 'reason not recorded' : ''), from: row.start.from, path: row.path, name: basename(row.path), type: typeName(info.type) || 'Not read yet', kind: info.type || '', tag: info.tag, qty: '', value: null, err: null, unit: '', r2: null, status: '', lines: [] };
+  if (info.light) out.light = `488 light ${span(Math.round(info.light.seconds))}${info.light.mW == null ? '' : ` at ${fmt(info.light.mW, 3)} mW`}${info.light.note ? `, ${info.light.note}` : ''}`;
   if (info.error) { out.status = info.stopped ? 'no data' : 'unreadable'; return out; }
   if (info.dim === 'scan2d') { out.status = '2D map (not fitted here)'; return out; }
   const fit = f?.fit?.[f.detector];
@@ -171,17 +174,22 @@ export function renderDay(root) {
   const multiDay = new Set(files.map((r) => dayKey(r.start.t))).size > 1;
   const when = (s) => `${s.from ? '' : '≈'}${multiDay ? `${fmtDate(s.time)} ` : ''}${fmtTime(s.time)}`;
 
+  // Followed through the whole folder, so a particle keeps its number and its place from day to day.
+  const places = D.by === 'place' ? followPlaces(all) : null;
   const groups = [];
   sums.forEach((s) => {
-    let g = groups.find((x) => x.type === s.type);
-    if (!g) { g = { type: s.type, tag: s.tag, rows: [] }; groups.push(g); }
-    g.rows.push(s);
+    const p = places?.get(s.path);
+    const key = !places ? s.type : p ? `Particle ${p.n}` : 'Maps, line scans and files without a stage position';
+    let g = groups.find((x) => x.type === key);
+    if (!g) { g = { type: key, tag: places ? null : s.tag, place: p, rows: [] }; groups.push(g); }
+    g.rows.push(s); s.group = p ? key : places ? 'Other files' : s.type;
   });
+  if (places) groups.sort((a, b) => !a.place - !b.place); // the maps between the runs last
 
   const left = h('aside', { class: 'library', style: 'padding:12px;gap:10px' },
     h('span', { class: 'lbl' }, 'Day'),
     lst ? h('div', { class: 'card pad', style: 'min-width:0' }, h('div', { style: 'font-weight:600;overflow-wrap:anywhere' }, lst.name), h('div', { class: 'note ellip path-tail', title: lst.path }, h('bdi', {}, lst.path)),
-      h('div', { class: 'note' }, `${files.length} .mat files · ${groups.length} experiment types${peeked < files.length ? ` · scanning ${peeked}/${files.length}` : ''}`),
+      h('div', { class: 'note' }, `${files.length} .mat files · ${groups.length} ${places ? 'groups' : 'experiment types'}${peeked < files.length ? ` · scanning ${peeked}/${files.length}` : ''}`),
       files.length ? h('div', { class: 'note' }, rangeText(files[0].start.t, files[files.length - 1].start.t, true)) : null, dayPicker(all))
       : h('div', { class: 'note' }, 'Open a data folder (Analyze view, Library) to see its timeline.'),
     h('button', { class: 'btn primary block', disabled: !nFit || !!D.fitting, onclick: () => fitAll(files) }, D.fitting ? `Fitting ${D.fitting}` : `Fit all fittable files (${nFit})`),
@@ -192,7 +200,8 @@ export function renderDay(root) {
 
   stripEl = stripEl || fitToCard(h('div', { class: 'plot' }));
   const main = h('main', { class: 'main' },
-    h('div', { class: 'row wrap' }, h('h1', { style: 'margin:0;font-size:17px;font-weight:600;margin-right:auto' }, 'Timeline by experiment type'),
+    h('div', { class: 'row wrap' }, h('h1', { style: 'margin:0;font-size:17px;font-weight:600;margin-right:auto' }, places ? 'Timeline by particle' : 'Timeline by experiment type'),
+      seg([['type', 'By type'], ['place', 'By particle']], D.by, (v) => { D.by = v; emit(); }),
       h('span', { class: 'note' }, 'green = fitted · grey bar = until the last save · click a row to open it')),
     files.length ? h('section', { class: 'plotcard', style: `flex:none;height:${Math.max(150, 46 + 34 * groups.length)}px;min-height:150px` }, stripEl) : null,
     groups.length ? groups.map((g) => {
@@ -200,11 +209,12 @@ export function renderDay(root) {
       if (!rows.length) return null;
       const [bg, fg] = TAG_COLORS[g.tag] || ['#2A2F3A', '#C9D1DD'];
       return h('section', { class: 'card', style: 'padding:10px 12px;display:flex;flex-direction:column;gap:4px;flex:none' },
-        h('div', { class: 'row' }, tag(g.tag), h('span', { style: 'font-weight:600' }, g.type), h('span', { class: 'note' }, `${rows.length} file${rows.length === 1 ? '' : 's'} · ${rangeText(g.rows[0].time, g.rows[g.rows.length - 1].time)}`)),
+        h('div', { class: 'row' }, g.tag ? tag(g.tag) : null, h('span', { style: 'font-weight:600' }, g.type), g.place ? h('span', { class: 'note', title: 'Stage position of its last run. Runs within 1 µm of the one before count as the same particle.' }, `x ${g.place.x.toFixed(2)}, y ${g.place.y.toFixed(2)} µm`) : null, h('span', { class: 'note' }, `${rows.length} file${rows.length === 1 ? '' : 's'} · ${rangeText(g.rows[0].time, g.rows[g.rows.length - 1].time)}`)),
         rows.map((s) => h('div', { class: 'frow', style: `border-left:3px solid ${fg}`, title: s.path, onclick: () => openFile(s.path).catch(() => {}) },
           h('span', { class: 'mono dim', style: 'flex:none;white-space:nowrap;min-width:64px', title: timeTitle(s) }, when(s)),
+          places ? tag(s.tag) : null,
           h('div', { style: 'min-width:0;flex:1' }, h('div', { class: 'fname ellip' }, s.name.replace(/\.mat$/i, '')),
-            h('div', { class: 'sub' }, [...(s.lines.length ? s.lines.map(lineText) : [s.status, levelText(s)]), s.stopped && `stopped early: ${s.stopped}`].filter(Boolean).join(' · '))),
+            h('div', { class: 'sub' }, [...(s.lines.length ? s.lines.map(lineText) : [s.light ? '' : s.status, levelText(s)]), s.light, s.stopped && `stopped early: ${s.stopped}`].filter(Boolean).join(' · '))),
           s.r2 !== null ? h('span', { class: 'mono dim' }, `R² ${fmt(s.r2, 3)}`) : null,
           s.value !== null ? h('span', { class: `pill ${s.status}` }, s.status) : null)));
     }) : h('div', { class: 'card pad', style: 'display:flex;flex-direction:column;gap:10px;align-items:flex-start' },
@@ -227,14 +237,14 @@ export function renderDay(root) {
 
 function drawStrip(sums) {
   if (!sums.length || !stripEl) return;
-  const types = [...new Set(sums.map((s) => s.type))];
-  const trace = { type: 'scatter', mode: 'markers', x: sums.map((s) => new Date(s.time * 1000)), y: sums.map((s) => s.type), customdata: sums.map((s) => s.path),
+  const types = [...new Set(sums.map((s) => s.group))].sort((a, b) => (a === 'Other files') - (b === 'Other files'));
+  const trace = { type: 'scatter', mode: 'markers', x: sums.map((s) => new Date(s.time * 1000)), y: sums.map((s) => s.group), customdata: sums.map((s) => s.path),
     text: sums.map((s) => `${s.name}<br>${s.status}${s.qty ? '<br>' + qtyText(s) : levelText(s) ? '<br>' + levelText(s) : ''}`), hovertemplate: '%{text}<br>%{x|%H:%M:%S}<extra></extra>',
     marker: { size: 11, color: sums.map((s) => (s.value !== null ? '#2E8B57' : '#FFFFFF')), line: { color: sums.map((s) => (TAG_COLORS[s.tag] || ['', '#555'])[1]), width: 2 } } };
   // Start to last save, when that is a plausible run length (a copied file can carry a much later save time).
   const runs = sums.filter((s) => s.from && s.saved > s.time && s.saved - s.time < 43200);
   const bars = { type: 'scatter', mode: 'lines', hoverinfo: 'skip', line: { color: '#B9C2D0', width: 5 },
-    x: runs.flatMap((s) => [new Date(s.time * 1000), new Date(s.saved * 1000), null]), y: runs.flatMap((s) => [s.type, s.type, null]) };
+    x: runs.flatMap((s) => [new Date(s.time * 1000), new Date(s.saved * 1000), null]), y: runs.flatMap((s) => [s.group, s.group, null]) };
   const layout = { separators: '.', margin: { l: 120, r: 16, t: 8, b: 40 }, font: { family: 'Arial', size: 12, color: '#1D2330' }, showlegend: false, paper_bgcolor: '#fff', plot_bgcolor: '#fff',
     xaxis: { automargin: true, title: { text: 'Acquisition start' }, showline: true, mirror: true, ticks: 'outside', gridcolor: '#ECEEF2' },
     yaxis: { categoryorder: 'array', categoryarray: types.slice().reverse(), showline: true, mirror: true, gridcolor: '#ECEEF2', automargin: true } };

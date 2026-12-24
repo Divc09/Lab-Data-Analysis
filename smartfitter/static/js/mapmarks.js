@@ -5,7 +5,7 @@ import { friendlyAxis } from './plotstyle.js';
 import { isCheckpoint, runFamily } from './util.js';
 
 // Scans that stay on one spot. Maps and line scans move the stage, so their position says nothing about a spot.
-const POINT_TAGS = new Set(['T1', 'RABI', 'ODMR', 'RAMSEY', 'ECHO', 'DD', 'DEER', 'TT']);
+export const POINT_TAGS = new Set(['T1', 'RABI', 'ODMR', 'RAMSEY', 'ECHO', 'DD', 'DEER', 'TT']);
 const TAG_NAMES = { RABI: 'Rabi', RAMSEY: 'Ramsey', ECHO: 'Echo', TT: 'Time trace' };
 export const tagName = (t) => TAG_NAMES[t] || t;
 export const MERGE_UM = 0.5; // about one focus spot: closer scans share a marker

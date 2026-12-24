@@ -24,7 +24,7 @@ export function filePresentation(f, o) {
   const cfg = st.comparison?.[o.path] || {};
   // Ordered scales colour by position in the legend order, so reordering files re-sorts the gradient.
   const order = scale ? comparisonFiles(f).map((x) => x.path) : null;
-  const color = scale ? rampColor(scale, order.indexOf(o.path) / Math.max(1, order.length - 1)) : primary ? pal[0] : (colors[slot] || '#6B7380');
+  const color = scale ? rampColor(scale, order.indexOf(o.path) / Math.max(1, order.length - 1)) : primary ? pal[0] : colors[slot % colors.length];
   // Display layers (SEM, smoothed, iterations) follow the main plot's chips unless this file is set to its own.
   // Sessions saved before this switch existed with a per-file uncertainty keep it as their own setting.
   const display = primary ? 'follow' : cfg.display || (cfg.err !== undefined ? 'own' : 'follow');
@@ -250,6 +250,8 @@ export function seriesPanel(f) {
       select([['', f.style.fileOrder ? 'Order: manual' : 'Order: oldest first'], ['oldest', 'Oldest first (automatic)'], ['newest', 'Newest first']], '', (v) => {
         if (v) sortSeriesByTime(f, v === 'newest');
       }, { 'aria-label': 'Sort series by time', style: 'width:auto', disabled: files.length < 2 }),
+      files.length > 2 ? h('button', { class: `chip sm ${SERIES_SCALES[f.style.palette] ? 'on' : ''}`, 'aria-pressed': !!SERIES_SCALES[f.style.palette], title: 'Colour the files along one scale in the order above, e.g. for a dose or temperature series. Other scales: Edit plot > Colour palette. Colours set by hand stay.',
+        onclick: () => { commit('palette'); if (SERIES_SCALES[f.style.palette]) f.style.palette = 'lab'; else f.style.palette = 'viridis'; emit(); } }, 'Gradient') : null,
       h('button', { class: 'btn sm primary', disabled: f.compareFitting || files.some((o) => o.fitting), title: 'Fits every series below, each with the model shown on its row. Run fit / Ctrl+F does the same while the Fit tab says “All series”.', onclick: () => fitAllSeries(f) }, f.compareFitting ? 'Fitting…' : `Fit all ${files.length} series`),
       h('button', { class: 'btn sm', onclick: () => downloadComparison(f) }, 'Export table CSV'),
       h('button', { class: 'btn sm', onclick: () => copyText(comparisonCSV(f, '\t'), 'Comparison results copied') }, 'Copy table')),

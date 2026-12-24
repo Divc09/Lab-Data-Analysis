@@ -12,6 +12,8 @@ import { renderStack, hasStackResults, saveStackResults, copyStackResults } from
 import { renderAutoFind, canExportAutoFind, exportAutoFind } from './autofind.js';
 import { workspaceActions } from './workspaceactions.js';
 import { matches, settingsText, SEARCH_HELP } from './libsearch.js';
+import { sameParticle } from './places.js';
+import { tagName } from './mapmarks.js';
 
 const app = document.getElementById('app');
 const els = {};
@@ -313,6 +315,21 @@ function compareToggle(p, prim, isPrimary) {
     } }, on ? '✓' : '+', h('span', { class: 'lc-text' }, on ? 'Compared' : 'Compare'));
 }
 
+async function compareTogether(picked) {
+  if (!active() || kindOf(active()) !== '1d') { await openPath(picked.shift()); if (!active() || kindOf(active()) !== '1d') return; }
+  commit('compare selected');
+  for (const p of picked) { if (p === active().path) continue; try { await addOverlay(p); } catch (e) { toast(`Cannot compare: ${e.message}`, 'err'); } }
+}
+
+// The other runs of this kind on the same particle, from the stage positions of the folder's files.
+function particleEntry(p, info) {
+  if (!info.stage || info.type === 'TimeTrace') return null;
+  const infos = Object.fromEntries([...(S.library.listing?.files || []), ...groupFiles(S.library.listing)].map((f) => f.path).map((q) => [q, S.library.peeks[q]]).filter(([, i]) => i));
+  const runs = infos[p] ? sameParticle(p, infos) : [];
+  if (runs.length < 2) return null;
+  return { label: `Compare all ${runs.length} ${tagName(info.tag)} runs of this particle`, run: async () => { await openPath(runs[0]); S.overlays = []; await compareTogether(runs.slice(1)); } };
+}
+
 function fileMenu(e, p) {
   const prim = active(), info = S.files[p]?.info || S.library.peeks[p] || {};
   const canCompare = prim && prim.path !== p && kindOf(prim) === '1d' && info.dim !== 'scan2d' && info.type !== 'TimeTrace';
@@ -321,6 +338,7 @@ function fileMenu(e, p) {
     { label: on && canCompare ? 'Open on its own' : 'Open', run: () => openPath(p) },
     canCompare && on ? { label: 'Make main file (keep comparison)', run: () => makePrimary(prim, S.files[p]) } : null,
     canCompare ? { label: on ? 'Remove from comparison' : 'Compare on current plot', run: async () => { commit(on ? 'remove comparison' : 'add comparison'); try { if (on) removeOverlay(p); else await addOverlay(p); } catch (err) { toast(`Cannot compare: ${err.message}`, 'err'); } } } : null,
+    particleEntry(p, info),
     { label: S.compare.source === 'custom' ? 'Add to custom Compare set' : 'Add to a custom Compare set (separate from Analyze)', run: async () => { const f=await openFile(p,{primary:false}); useCustomCompare(); addCompareItem(f); toast('Added to the custom Compare set.'); emit(); } },
     active() && active().path !== p ? { label: 'Subtract from current file (baseline)', run: async () => { await openFile(p, { primary: false }); const f = active(); const { setProc } = await import('./analyze.js'); setProc(f, { baseline: { path: p, detector: f.detector } }, 'baseline file'); } } : null,
     { label: 'Show in folder', run: () => call('reveal', { path: p }) },
@@ -497,10 +515,7 @@ Click to open · drag onto the Compare set, Figure panels or the plot`, style: S
       h('span', { class: 'note', style: 'flex:1' }, `${libSelected.size} selected`),
       // With no 1D plot open (or nothing else to compare against), the oldest selected file becomes the main file.
       libSelected.size ? h('button', { class: 'btn sm primary', title: 'Overlay the selected files on one plot (oldest first)', onclick: async () => {
-        const picked = byAcquisition([...libSelected]);
-        if (!active() || kindOf(active()) !== '1d') { await openPath(picked.shift()); if (!active() || kindOf(active()) !== '1d') return; }
-        commit('compare selected');
-        for (const p of picked) { if (p === active().path) continue; try { await addOverlay(p); } catch (e) { toast(`Cannot compare: ${e.message}`, 'err'); } }
+        await compareTogether(byAcquisition([...libSelected]));
         libSelected.clear(); renderLibrary();
       } }, `Compare selected (${libSelected.size})`) : null,
       h('button', { class: 'ibtn', title: 'Clear selected files', onclick: () => { libSelected.clear(); renderLibrary(); } }, '✕')) : null,
