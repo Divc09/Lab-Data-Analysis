@@ -358,6 +358,24 @@ function barLine(xs, ys, bars, withSlope) {
   return line;
 }
 
+// Line through the origin, y = k·x, for values that must be proportional (Rabi frequency against √power). The error
+// grows with √chi2r when the points scatter more than their bars; without bars it comes from the scatter alone.
+export function throughZero(xs, ys, es) {
+  const n = xs.length, usable = n > 0 && es.every((e) => [e].flat().every((v) => Number.isFinite(v) && v > 0));
+  const bars = es.map((e) => (Array.isArray(e) ? e : [e, e]));
+  let k = 0, sxx = 0, chi2 = 0;
+  for (let step = 0; step < 100; step++) {
+    const before = k, w = ys.map((y, i) => (usable ? 1 / facingError(bars[i], step ? k * xs[i] - y : 0) ** 2 : 1));
+    sxx = w.reduce((s, v, i) => s + v * xs[i] ** 2, 0);
+    if (!(sxx > 0)) return null;
+    k = w.reduce((s, v, i) => s + v * xs[i] * ys[i], 0) / sxx;
+    chi2 = w.reduce((s, v, i) => s + v * (ys[i] - k * xs[i]) ** 2, 0);
+    if (step && Math.abs(k - before) <= 1e-9 * Math.abs(k)) break;
+  }
+  const chi2r = n > 1 ? chi2 / (n - 1) : null;
+  return { slope: k, err: chi2r === null && !usable ? null : Math.sqrt((usable ? Math.max(1, chi2r ?? 1) : chi2r) / sxx), chi2r: usable ? chi2r : null };
+}
+
 // Straight line and constant through (x, y ± e); an error can also be a pair [down, up]. With an error bar on every point both are weighted by their errors
 // and the spread between the points; chi2r says how well each describes the points within the error bars alone.
 // Without error bars the line is ordinary least squares.

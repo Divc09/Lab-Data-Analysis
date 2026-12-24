@@ -1,11 +1,11 @@
 // Saved settings a Compare trend can use as its x axis: the numbers that differ between the compared files.
-// Values are the ones each file stores; nothing is converted.
+// Values are the ones each file stores. The one conversion is √power from a source level in dBm (see rfFields).
 
 // Name and unit of the settings worth offering first, in this order. Units are those of the acquisition code.
 const KNOWN = {
   dd_pulse_count: ['Number of π pulses', ''], played_rf_pulse_ns: ['RF pulse played', 'ns'], played_rf_pulse_count: ['RF pulses played', ''], pi_pulse_ns: ['π pulse', 'ns'], tau_ns: ['τ', 'ns'],
-  RFAmplitude: ['RF amplitude', 'dBm'], rf_frequency_ghz: ['RF frequency', 'GHz'],
-  RF2Amplitude: ['RF2 amplitude', 'dBm'], rf2_frequency_ghz: ['RF2 frequency', 'GHz'], rf2_duration_ns: ['RF2 pulse', 'ns'],
+  RFAmplitude: ['RF amplitude', 'dBm'], rf_field_sqrt_mW: ['√RF power at the source', '√mW'], rf_frequency_ghz: ['RF frequency', 'GHz'],
+  RF2Amplitude: ['RF2 amplitude', 'dBm'], rf2_field_sqrt_mW: ['√RF2 power at the source', '√mW'], rf2_frequency_ghz: ['RF2 frequency', 'GHz'], rf2_duration_ns: ['RF2 pulse', 'ns'],
   light488_before_J: ['488 light this place got before, at the laser', 'J'], light488_before_s: ['488 light this place got before', 's'], light488_since_min: ['Time since the last 488 light here', 'min'],
   laser488Power_mW: ['488 nm power', 'mW'], laser488_exposure_s: ['488 exposure', 's'], laser488_exposure_mW: ['488 exposure power (laser head)', 'mW'], stage_z_um: ['Stage z', 'µm'], stage_x_um: ['Stage x', 'µm'], stage_y_um: ['Stage y', 'µm'],
   stage_readback_x_um: ['Stage read-back − commanded, x', 'µm'], stage_readback_y_um: ['Stage read-back − commanded, y', 'µm'],
@@ -28,6 +28,14 @@ export function settingName(key) {
   return [words.charAt(0).toUpperCase() + words.slice(1), m ? UNITS[m[2]] : ''];
 }
 export const settingTitle = (key) => { const [n, u] = settingName(key); return u ? `${n} [${u}]` : n; };
+
+// The microwave field, and with it the resonant Rabi frequency, is proportional to √power: 10^(dBm/20) in √mW.
+export function rfFields(settings) {
+  const out = {};
+  for (const [from, to] of [['RFAmplitude', 'rf_field_sqrt_mW'], ['RF2Amplitude', 'rf2_field_sqrt_mW']]) if (Number.isFinite(settings?.[from])) out[to] = 10 ** (settings[from] / 20);
+  return out;
+}
+export const isRfField = (key) => /^rf2?_field_sqrt_mW$/.test(key || '');
 
 const number = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
 // files: [{metadata, settings}] -> keys with at least two different values, the useful ones first.

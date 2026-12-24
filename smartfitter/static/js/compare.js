@@ -5,10 +5,10 @@ import { S, emit, openFile, detLabel, compareFile, addCompareItem, refreshCompar
 import { comparisonFiles, seriesDetector, filePresentation, fitAllSeries } from './seriescontrol.js';
 import { openOverlayPicker } from './overlaypicker.js';
 import { modelName, modelEquation } from './modelinfo.js';
-import { h, mount, seg, select, input, field, fmt, toast, modal, basename, tag, num, trendStats, fmtTime, fmtDate, fmtStamp, clone, shortNames, typeName, fitToCard, runKey } from './util.js';
+import { h, mount, seg, select, input, field, fmt, toast, modal, basename, tag, num, trendStats, fmtTime, fmtDate, fmtStamp, clone, throughZero, shortNames, typeName, fitToCard, runKey } from './util.js';
 import { PALETTES, cycleColor, baseStyle, friendlyAxis, MODE_LABEL } from './plotstyle.js';
 import { copyText, renderImage, copyImage } from './export.js';
-import { varyingSettings, settingValue, settingName, settingTitle } from './trendsettings.js';
+import { varyingSettings, settingValue, settingName, settingTitle, rfFields, isRfField } from './trendsettings.js';
 import { doseSettings } from './lightdose.js';
 import { resultLines, lopsided, unevenError, openRange } from './plotstyle.js';
 import { isNormalizedT1, t1Normalization, toOriginal } from './fitdisplay.js';
@@ -141,9 +141,10 @@ function trendValues(path) {
   if (!r) return out;
   for (const p of r.params) { out[p.name] = { v: p.value, e: p.error, r: r.intervals?.[p.name]?.levels?.[0] }; if (p.name.startsWith('sigma_')) out[`FWHM${p.name.slice(5)}`] = { v: p.value * 2.354820045, e: p.error ? p.error * 2.354820045 : null }; }
   for (const [k, v] of Object.entries(r.metrics || {})) if (typeof v === 'number' && !k.endsWith('_err')) out[k] = { v, e: r.metrics[`${k}_err`] ?? null };
-  // The 68 % range of a decay time also holds for the metric derived from it (T1_ns, T2_star_ns), in that metric's scale.
+  // The error and 68 % range of a fitted parameter also hold for the metric derived from it (T1_ns, rabi_freq_MHz), in that metric's scale.
   for (const l of f ? resultLines(r, f.info) : []) {
     const m = out[l.key], range = l.ranges?.[0], k = m && l.value ? m.v / l.value : null;
+    if (k && !Number.isFinite(m.e) && l.err > 0) m.e = l.err * Math.abs(k);
     if (range && k && !m.r) m.r = { low: range.low == null ? null : range.low * k, high: range.high == null ? null : range.high * k };
   }
   out.r2 = { v: r.r2, e: null };
@@ -154,7 +155,9 @@ function trendValues(path) {
 // per file, the first time a trend needs them.
 const settingsRead = new Map(); // file path -> {name: number}, or null while it is being read
 const lightRead = new Map(); // file path -> the 488 light its place had received before
-const settingsOf = (p) => ({ metadata: compareFile(p)?.info.metadata, settings: { ...settingsRead.get(itemPath(p)), ...lightRead.get(itemPath(p)) } });
+const settingsOf = (p) => { const own = settingsRead.get(itemPath(p)); return { metadata: compareFile(p)?.info.metadata, settings: { ...own, ...rfFields(own), ...lightRead.get(itemPath(p)) } }; };
+// A Rabi frequency against √power is a line through zero.
+const isRabiRate = () => /^(rabi_freq_MHz|f|f0)$/.test(C().param || '') && C().against === 'meta' && isRfField(C().metaKey) && C().set.some((p) => freshResult(p)?.metrics?.rabi_freq_MHz);
 function trendSettings(set) {
   const missing = [...new Set(set.map(itemPath))].filter((p) => !settingsRead.has(p));
   if (missing.length) {
@@ -234,7 +237,7 @@ const labelled = (text, control) => h('span', { class: 'row labelled' }, h('span
 // Time unit in which a drift over `ms` milliseconds reads naturally.
 const slopeTimeUnit = (ms) => (ms > 3 * 86400000 ? ['day', 86400000] : ms > 3 * 3600000 ? ['hour', 3600000] : ['min', 60000]);
 
-function trendCard(stats, sel, failed) {
+function trendCard(stats, sel, failed, zero) {
   const c = C(), isTime = c.against === 'time', xs = sel.map((q) => q.x);
   const [per, scale] = isTime ? slopeTimeUnit(Math.max(...xs) - Math.min(...xs)) : [(c.against === 'meta' && settingName(c.metaKey || '')[1]) || 'step', 1];
   const unit = c.trendUnit && c.trendUnit !== 'dimensionless' ? c.trendUnit : '';
@@ -248,7 +251,9 @@ function trendCard(stats, sel, failed) {
     line(stats.weighted ? 'Weighted mean' : 'Mean', `${pm(stats.mean, stats.mean_err)} ${unit}`, chi(stats.mean_chi2r)),
     stats.spread > 0 && stats.mean_chi2r > 2 ? line('Spread between files', `${fmt(stats.spread, 2)} ${unit}`, 'beyond error bars') : null,
     stats.slope === null ? null : line('Linear change', `${pm(stats.slope * scale, stats.slope_err === null ? null : stats.slope_err * scale)} ${unit} per ${per}`, chi(stats.chi2r)),
-    sigma === null ? null : h('div', { class: 'note' }, sigma < 2 ? `The change is ${fmt(sigma, 2)}σ: no clear straight-line trend${stats.mean_chi2r > 2 ? ', although the files differ by more than their error bars' : ' in these files'}.` : `The change is ${fmt(sigma, 2)}σ from zero.`),
+    zero ? line('Proportional to √power', `${pm(zero.slope, zero.err)} ${unit} per √mW`, chi(zero.chi2r)) : null,
+    zero ? h('div', { class: 'note' }, 'On resonance the Rabi frequency is proportional to √power (dotted line). Points below it at high power mean the amplifier saturates; points above it at low power mean the drive is off resonance.') : null,
+    sigma === null || zero ? null : h('div', { class: 'note' }, sigma < 2 ? `The change is ${fmt(sigma, 2)}σ: no clear straight-line trend${stats.mean_chi2r > 2 ? ', although the files differ by more than their error bars' : ' in these files'}.` : `The change is ${fmt(sigma, 2)}σ from zero.`),
     h('label', { class: 'ck' }, h('input', { type: 'checkbox', checked: c.trendWeighted !== false, onchange: (e) => { c.trendWeighted = e.target.checked; emit(); } }), 'Weight points by their error bars'),
     h('div', { class: 'note' }, stats.weighted ? 'Weights are 1/(error² + spread²), with an uneven error taken on the side of the line; the spread is the scatter between files that their error bars do not explain.'
       : c.trendWeighted === false ? 'Every point counts equally; errors come from the scatter.' : 'Some points have no error bar, so every point counts equally; errors come from the scatter.'),
@@ -327,7 +332,7 @@ export function renderCompare(root) {
     })());
 
   const settings = c.against === 'meta' ? trendSettings(set) : [];
-  if (c.against === 'meta' && (!c.metaPicked || !settings.includes(c.metaKey))) { c.metaKey = settings[0] || ''; c.metaPicked = false; }
+  if (c.against === 'meta' && (!c.metaPicked || !settings.includes(c.metaKey))) { c.metaKey = (/^(rabi_freq_MHz|f|f0)$/.test(c.param) && settings.find(isRfField)) || settings[0] || ''; c.metaPicked = false; }
 
   // View: both figures (Split) or one of them using the whole area. Hidden figures stay mounted and redraw on show.
   const view = c.view || 'split', showOverlay = view !== 'trend', showTrend = view !== 'overlay';
@@ -360,6 +365,7 @@ export function renderCompare(root) {
   const pts = rawPts.map((q) => ({ ...q, v: q.v * tdu.scale, e: Number.isFinite(q.e) ? q.e * tdu.scale : q.e, r: scaleRange(q.r, tdu.scale) }));
   const sel = countedPoints(pts, c.sel, trendStatus);
   const stats = sel.length >= 2 ? trendStats(sel.map((q) => q.x), sel.map((q) => q.v), sel.map(statBars), c.trendWeighted !== false) : null;
+  const zero = stats && isRabiRate() ? throughZero(sel.map((q) => q.x), sel.map((q) => q.v), sel.map(statBars)) : null;
   const reg = stats && stats.slope !== null ? stats : null;
   const multiDay = c.against === 'time' && new Set(pts.map((q) => new Date(q.x).toDateString())).size > 1;
   const right = h('aside', { class: 'inspector' }, h('div', { class: 'insp-body' },
@@ -379,10 +385,10 @@ export function renderCompare(root) {
       pts.length ? h('table', { class: 'tbl', style: 'margin-top:6px' }, h('tr', {}, h('th', {}, 'File'), h('th', {}, trendLabel()), h('th', {}, '±')),
         pts.map((q) => h('tr', { class: `click ${c.sel?.includes(q.p) ? 'sel' : ''}`, onclick: () => toggleSel(q.p, pts) }, h('td', { class: 'txt ellip', style: 'max-width:96px', title: q.p }, c.against === 'time' ? `${multiDay ? `${fmtDate(q.x / 1000)} ` : ''}${fmtTime(q.x / 1000)}` : itemLabel(q.p)), ...errorCells(q))))
         : h('div', { class: 'note' }, 'Add files or fit them to fill the table.')),
-    stats ? trendCard(stats, sel, c.sel ? 0 : pts.length - sel.length) : null));
+    stats ? trendCard(stats, sel, c.sel ? 0 : pts.length - sel.length, zero) : null));
   mount(root, left, main, right);
   drawOverlay(set);
-  drawTrend(pts, reg);
+  drawTrend(pts, reg, zero);
   if(incompatibleTrend.length) alignNoteEl.textContent += ` · Trend units incompatible: ${incompatibleTrend.join(', ')}`;
   // A checkpoint holds its final run's first iterations: both in one trend would count that run twice.
   const family = (p) => runKey(itemPath(p), S.files[itemPath(p)]?.info);
@@ -618,11 +624,11 @@ function drawOverlay(set) {
 
 function passed(p) { return statusOf(p) === 'PASS'; }
 
-function drawTrend(pts, reg) {
+function drawTrend(pts, reg, zero) {
   const c = C();
   const isTime = c.against === 'time';
   const xs = pts.map((q) => (isTime ? new Date(q.x) : q.x));
-  const sel = countedPoints(pts, c.sel, statusOf).map((q) => q.p);
+  const sel = countedPoints(pts, c.sel, trendStatus).map((q) => q.p);
   const data = [{ type: 'scatter', mode: 'markers', x: xs, y: pts.map((q) => q.v), error_y: { type: 'data', symmetric: false, array: pts.map((q) => trendBars(q)[1] || 0), arrayminus: pts.map((q) => trendBars(q)[0] || 0), visible: true, color: '#1D2330', thickness: 1.2, width: 4 },
     marker: { size: 10, color: pts.map((q) => (sel.includes(q.p) ? '#7A4FD6' : '#FFFFFF')), line: { color: pts.map((q) => (passed(q.p) ? '#1D2330' : '#C0392B')), width: pts.map((q) => (passed(q.p) ? 1 : 2)) } }, text: pts.map((q) => `${itemLabel(q.p)} · ${(following() ? freshResult(q.p) : C().results[q.p])?.status ?? 'no status'}`), hovertemplate: '%{text}<br>%{y:.6g}<extra></extra>', customdata: pts.map((q) => q.p), name: c.param }];
   if (reg) {
@@ -630,6 +636,7 @@ function drawTrend(pts, reg) {
     const [lo, hi] = finiteExtent(sx);
     data.push({ type: 'scatter', mode: 'lines', x: isTime ? [new Date(lo), new Date(hi)] : [lo, hi], y: [reg.intercept + reg.slope * lo, reg.intercept + reg.slope * hi], line: { color: '#7A4FD6', dash: 'dash', width: 1.4 }, name: 'linear trend', hoverinfo: 'skip' });
   }
+  if (zero) { const top = Math.max(...pts.map((q) => q.x)); data.push({ type: 'scatter', mode: 'lines', x: [0, top], y: [0, zero.slope * top], line: { color: '#6B7380', dash: 'dot', width: 1.6 }, name: 'proportional to √power', hoverinfo: 'skip' }); }
   const layout = { separators: '.', margin: { l: 70, r: 16, t: 10, b: 50 }, font: { family: 'Arial', size: 12 }, showlegend: false,
     xaxis: { title: { text: xTitle(pts) }, zeroline: false, showline: true, mirror: true, ticks: 'outside', showgrid: true, gridcolor: '#ECEEF2', type: isTime ? 'date' : 'linear' },
     yaxis: { title: { text: trendLabel() }, showline: true, mirror: true, ticks: 'outside', showgrid: true, gridcolor: '#ECEEF2', exponentformat: 'none' } };
