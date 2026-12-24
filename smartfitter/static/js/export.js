@@ -11,9 +11,11 @@ export async function renderImage(fig, { width_in = 8.5, height_in = 5.5, dpi = 
   const w = Math.round(width_in * 96), hgt = Math.round(height_in * 96);
   try {
     autoPlace(fig, w, hgt);
+    const maps = fig.data.some((t) => t.type === 'heatmap') ? await import('./plot2d.js') : null;
+    maps?.placePanels(fig, w);
     const layout = { ...fig.layout, width: w, height: hgt, uirevision: undefined };
     await Plotly.newPlot(div, fig.data, layout, { staticPlot: true });
-    if (fig.data.some((t) => t.type === 'heatmap')) await (await import('./plot2d.js')).fitColorbars(div);
+    if (maps) await maps.fitColorbars(div);
     const out = await Plotly.toImage(div, { format, width: w, height: hgt, scale: format === 'svg' ? 1 : dpi / 96 });
     return format === 'svg' ? decodeURIComponent(out.replace(/^data:image\/svg\+xml,/, '')) : out;
   } finally {

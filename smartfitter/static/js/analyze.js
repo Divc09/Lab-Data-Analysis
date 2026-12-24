@@ -8,7 +8,7 @@ import { modelName, modelEquation, equationTerms } from './modelinfo.js';
 import { isNormalizedT1, isDirectT1, t1Normalization, displaySpace, displayProvenance } from './fitdisplay.js';
 import { h, mount, icon, seg, select, input, check, field, fmt, fmtPm, fmtCounts, num, toast, clone, tag, typeName, basename, dirname, stem, contextMenu } from './util.js';
 import { figure1D, figureTT, xTitle, yTitle, fftAvailability } from './plot1d.js';
-import { figureMaps, linecuts, CMAP_GRADIENT, visibleSpots, peakCell, displayMap, mapPanels, nearest, fitColorbars, lineLength, mapAxes, reportPair, reportAngle, mapRelayoutView, rememberMapRanges, mapValueLabel } from './plot2d.js';
+import { figureMaps, linecuts, CMAP_GRADIENT, visibleSpots, peakCell, displayMap, mapPanels, nearest, fitColorbars, lineLength, mapAxes, placePanels, reportPair, reportAngle, mapRelayoutView, rememberMapRanges, mapValueLabel } from './plot2d.js';
 // Readout suffix for map values: contrast of the selected observable is dimensionless; raw sources keep their unit.
 const mapUnitSuffix = (f) => ((f.map?.source || 'value') === 'value' && f.mode === 'contrast' ? '' : f.info.unit ? ` ${f.info.unit}` : '');
 import { plotConfig, resultLines, baseStyle, MODE_LABEL, friendlyAxis, rangeText, lopsided, openRange, unevenError } from './plotstyle.js';
@@ -46,7 +46,7 @@ export function plotDiv() {
         Plotly.Plots.resize(plotEl);
         // Once the size settles, place the legend and results box again for the new shape.
         clearTimeout(resizeTimer);
-        resizeTimer = setTimeout(() => { const f = active(); if (f && kindOf(f) !== '2d' && plotEl.isConnected && S.view === 'analyze') drawPlot(f); }, 180);
+        resizeTimer = setTimeout(() => { const f = active(); if (f && plotEl.isConnected && S.view === 'analyze') drawPlot(f); }, 180);
       }
     }).observe(plotEl);
   }
@@ -423,10 +423,12 @@ function plotSection(f) {
   if (f.data[f.detector]?.baseline_note) card.append(h('div', { style: 'position:absolute;left:12px;bottom:8px;z-index:2;color:#4A5262;font-size:11.5px' }, f.data[f.detector].baseline_note));
   if (kindOf(f) === '2d') {
     const cuts = linecuts(f);
-    const wrap = h('div', { class: 'row', style: 'flex:1;min-height:380px;gap:10px;align-items:stretch' }, card);
+    // Maps keep their shape, so several side by side leave the height free: their cuts go below them, not beside them.
+    const below = cuts && mapPanels(f).length > 1;
+    const wrap = h('div', { class: below ? '' : 'row', style: `flex:1;min-height:${below ? 520 : 380}px;gap:10px;align-items:stretch${below ? ';display:flex;flex-direction:column' : ''}` }, card);
     if (cuts) {
       cutEl = cutEl || h('div', { class: 'plot' });
-      wrap.append(h('section', { class: 'plotcard', style: 'flex:0 0 32%;min-width:260px' }, cutEl));
+      wrap.append(h('section', { class: 'plotcard', style: below ? 'flex:0 0 38%;min-height:200px' : 'flex:0 0 32%;min-width:260px' }, cutEl));
     }
     return wrap;
   }
@@ -458,7 +460,7 @@ function drawPlot(f) {
       return;
     }
     plotPending = false;
-    if (k !== '2d') autoPlace(fig, el.clientWidth, el.clientHeight);
+    if (k !== '2d') autoPlace(fig, el.clientWidth, el.clientHeight); else placePanels(fig, el.clientWidth);
     // The 1D double-click editor owns text; native single-click editing steals its second click.
     Plotly.react(el, fig.data, fig.layout, plotConfig({ edits: { ...plotConfig().edits, titleText: k !== '1d' && !!f.style.title, axisTitleText: k !== '1d', legendText: k !== '1d' } }));
     bindPlot(el);
@@ -477,18 +479,20 @@ function drawCuts(f) {
   cuts.forEach((c, i) => {
     if (c.h) c.h = { ...c.h, y: nz(c.h.y) };
     if (c.v) c.v = { ...c.v, y: nz(c.v.y) };
-    if (c.h) data.push({ type: 'scatter', mode: 'lines+markers', x: c.h.x, y: c.h.y, name: `${c.label} · horizontal`, line: { color: colors[i], width: 1.6 }, marker: { size: 4 } });
-    if (c.v) data.push({ type: 'scatter', mode: 'lines+markers', x: c.v.x, y: c.v.y, name: `${c.label} · vertical`, line: { color: colors[i], width: 1.6, dash: 'dot' }, marker: { size: 4 }, xaxis: c.h ? 'x2' : 'x', yaxis: c.h ? 'y2' : 'y' });
+    if (c.h) data.push({ type: 'scatter', mode: 'lines+markers', x: c.h.x, y: c.h.y, name: c.label, legendgroup: c.label, line: { color: colors[i], width: 1.6 }, marker: { size: 4 } });
+    if (c.v) data.push({ type: 'scatter', mode: 'lines+markers', x: c.v.x, y: c.v.y, name: c.label, legendgroup: c.label, showlegend: !c.h, line: { color: colors[i], width: 1.6 }, marker: { size: 4 }, xaxis: c.h ? 'x2' : 'x', yaxis: c.h ? 'y2' : 'y' });
   });
-  const both = cuts[0].h && cuts[0].v;
+  // Each cut has its own axis, named after what it runs along and where it lies. Wide box: side by side, else stacked.
+  const hCut = cuts.find((c) => c.h)?.h, vCut = cuts.find((c) => c.v)?.v, both = hCut && vCut, wide = both && cutEl.clientWidth > 1.4 * cutEl.clientHeight;
+  const axis = (cut, xTitle) => ({ title: { text: xTitle && cut.label ? `${xTitle}<br>${cut.label}` : cut.label, standoff: 6 }, showline: true, mirror: true, ticks: 'outside' });
+  const value = { showline: true, mirror: true, ticks: 'outside', exponentformat: 'SI', title: { text: norm ? 'Normalized to max' : mapValueLabel(f) } };
   const layout = {
-    margin: { l: 56, r: 12, t: 30, b: 46 }, font: { family: 'Arial', size: 11 }, showlegend: true, legend: { orientation: 'h', y: -0.25, font: { size: 10 } },
-    title: { text: (cuts[0].h || cuts[0].v).label, font: { size: 12 } },
-    xaxis: { title: { text: cuts[0].xTitle ? cuts[0].xTitle : cuts[0].h ? friendlyAxis(f.map.swap ? f.data[f.detector].map.y_label : f.data[f.detector].map.x_label) : '' }, showline: true, mirror: true, ticks: 'outside', domain: [0, 1], anchor: 'y' },
-    yaxis: { showline: true, mirror: true, ticks: 'outside', domain: both ? [0.58, 1] : [0, 1], exponentformat: 'SI', title: { text: norm ? 'Normalized to max' : mapValueLabel(f) } },
+    margin: { l: 56, r: 12, t: 28, b: cuts[0].xTitle ? 58 : 46 }, font: { family: 'Arial', size: 11 }, showlegend: true, legend: { orientation: 'h', x: 0, y: 1.01, yanchor: 'bottom', font: { size: 11 } },
+    xaxis: { ...axis(hCut || vCut, cuts[0].xTitle), domain: wide ? [0, 0.47] : [0, 1], anchor: 'y' },
+    yaxis: { ...value, domain: both && !wide ? [0.58, 1] : [0, 1] },
     separators: '.',
   };
-  if (both) { layout.xaxis2 = { showline: true, mirror: true, ticks: 'outside', anchor: 'y2' }; layout.yaxis2 = { showline: true, mirror: true, ticks: 'outside', domain: [0, 0.4], exponentformat: 'SI' }; }
+  if (both) { layout.xaxis2 = { ...axis(vCut), domain: wide ? [0.53, 1] : [0, 1], anchor: 'y2' }; layout.yaxis2 = { ...value, ...(wide ? { title: undefined } : {}), domain: wide ? [0, 1] : [0, 0.42], anchor: 'x2' }; }
   Plotly.react(cutEl, data, layout, { displayModeBar: false, responsive: true });
 }
 

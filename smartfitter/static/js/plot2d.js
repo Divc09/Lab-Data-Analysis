@@ -146,13 +146,35 @@ export function mapPanels(f) {
   return [{ kind: 'map', path: f.path, det: f.detector }];
 }
 
+// Widths for the drawn size: every panel gets the same plot width, after the room (in pixels) that its colour bar and
+// tick labels need. Fractions of the figure alone made them collide in a narrow one.
+export function placePanels(fig, width) {
+  const room = fig.layout.meta?.panelRoom;
+  if (!room) return fig;
+  const avail = Math.max(width - fig.layout.margin.l - fig.layout.margin.r, 1), taken = room.reduce((s, r) => s + r.before + r.after, 0);
+  const w = Math.max((avail - taken) / room.length, 0.12 * avail), whole = Math.max(avail, taken + w * room.length);
+  let at = 0;
+  room.forEach((r, i) => {
+    const ax = i ? String(i + 1) : '', from = at + r.before, to = from + w;
+    at = to + r.after;
+    if (fig.layout[`xaxis${ax}`]) fig.layout[`xaxis${ax}`].domain = [from / whole, to / whole];
+    for (const t of fig.data) if (t.type === 'heatmap' && t.xaxis === `x${ax}`) t.colorbar.x = (to + 2) / whole;
+  });
+  // Headings and the blend note are centred on their panel: in a narrow one they shrink or wrap instead of being cut off.
+  const base = fig.layout.meta.base, fits = w * (avail / whole) + 1.5 * base, wide = (text, size) => text.replace(/<[^>]*>/g, '').length * size * 0.56;
+  for (const a of fig.layout.annotations || []) {
+    if (a.name === 'panel-title') { const full = Math.round(base * 0.9); a.font = { ...a.font, size: Math.max(Math.min(full, Math.floor((full * fits) / wide(a.text, full))), Math.round(base * 0.6)) }; }
+    if (a.name === 'blend-note') { const one = a.text.replace('<br>', ' · '); a.text = wide(one, a.font.size) > fits ? one.replace(' · ', '<br>') : one; }
+  }
+  return fig;
+}
+
 export function figureMaps(f, overlay) {
   const st = baseStyle(f.style);
   const M = f.map;
   const panels = mapPanels(f);
   const n = panels.length;
-  const gap = 0.06;
-  const w = (1 - gap * (n - 1)) / n;
+  const panelRoom = panels.map(() => ({ before: 0, after: 16 }));
   const traces = [], shapes = [], annotations = [], images = [];
   const layout = baseLayout(st, { showlegend: false, margin: { l: 64, r: 16, t: 34, b: 52 }, uirevision: f.path + M.layout + M.swap, separators: '.' });
   let shared = null, yShown = null;
@@ -165,8 +187,7 @@ export function figureMaps(f, overlay) {
   }
   panels.forEach((p, i) => {
     const ax = i === 0 ? '' : String(i + 1);
-    const x0 = i * (w + gap);
-    const dom = p.kind === 'map' ? [x0, x0 + w * 0.84] : [x0 + (i ? w * 0.08 : 0), x0 + w];
+    const dom = [i / n, (i + 0.8) / n]; // placePanels sets the drawn widths
     let disp, title;
     if (p.kind === 'map') {
       const o = sourceFile(f, p), m = o?.data[p.det]?.map;
@@ -221,11 +242,17 @@ export function figureMaps(f, overlay) {
       const [c1, c2] = { 'Pink / teal': ['#FF0099', '#00CC99'], 'Green / magenta': ['#00C000', '#E000E0'], 'Red / cyan': ['#E00000', '#00C8C8'] }[M.palette] || ['#FF0099', '#00CC99'];
       const others = M.compareWith && M.compareWith.path !== f.path ? sourceLabel(f, { path: M.compareWith.path, det: M.compareWith.detector }) : detLabel(f, f.info.detectors.find((d) => d !== f.detector) || f.detector);
       title = `<span style="color:${c1}">■</span> ${detLabel(f, f.detector)}  <span style="color:${c2}">■</span> ${others}`;
-      annotations.push({ xref: `x${ax} domain`, yref: `y${ax} domain`, x: 0.5, y: -0.22, yanchor: "top", showarrow: false, font: { size: Math.round(st.base * 0.72), color: "#4A5262" }, text: `${M.overlayScale} scale · ${M.background}% background removed` });
+      annotations.push({ name: 'blend-note', xref: `x${ax} domain`, yref: `y${ax} domain`, x: 0.5, y: 0, yshift: -Math.round(14 + 2.7 * st.base), yanchor: "top", showarrow: false, font: { size: Math.round(st.base * 0.72), color: "#4A5262" }, text: `${M.overlayScale} scale · ${M.background}% background removed` });
     }
     const xs = disp.x, ys = disp.y;
     const dx = xs.length > 1 ? Math.abs(xs[1] - xs[0]) : 1, dy = ys.length > 1 ? Math.abs(ys[1] - ys[0]) : 1;
-    if (i === 0) yShown = [Math.min(...ys), Math.max(...ys)];
+    const extent = p.kind === 'map' ? axisExtent(ys) : [Math.min(...ys), Math.max(...ys)];
+    if (i === 0) yShown = extent;
+    // Linked panels share y values: label them once (otherwise panel 2's ticks collide with panel 1's colour bar).
+    const shareY = i > 0 && M.link !== false && !!yShown && (panels[0].kind === p.kind || extent.every((v, k) => Math.abs(v - yShown[k]) < 1e-6 * (yShown[1] - yShown[0])));
+    const barTitle = p.kind === 'map' && traces.some((t) => t.xaxis === `x${ax}` && t.colorbar?.title.text);
+    panelRoom[i] = { before: i > 0 && !shareY ? Math.max(0, yLabelMargin(extent, st.base) - 1.4 * st.base) : 0,
+      after: i === n - 1 && p.kind !== 'map' ? 0 : p.kind === 'map' ? 24 + 2.5 * st.base * 0.75 + (barTitle ? 1.2 * st.base : 0) + (i === n - 1 ? 0 : 10) : 16 };
     // Never stretch: equal data units (physical) or equal pixel sizes (square).
     const ratio = M.geometry === 'square' ? dx / dy : 1;
     // Zoom linking goes through M.bounds (set from any panel's relayout), not Plotly `matches`: matching axes merges
@@ -239,9 +266,8 @@ export function figureMaps(f, overlay) {
     // explicit full domain: otherwise uirevision keeps a domain the equal-scale constraint shrank on an earlier view
     layout[`yaxis${ax}`] = { domain: [0, 1], anchor: `x${ax}`, scaleanchor: `x${ax}`, scaleratio: ratio, title: { text: i === 0 ? friendlyAxis(disp.yl) : '', standoff: 6 }, showline: true, mirror: true, linecolor: '#2A2F3A', ticks: 'outside', showgrid: false, zeroline: false, constrain: 'domain',
       range: okRange(bounds.y) ? bounds.y : undefined, autorange: !okRange(bounds.y),
-      // linked panels share y values: label them once (otherwise panel 2's ticks collide with panel 1's colorbar)
-      ...(i > 0 && M.link !== false && panels[0].kind === p.kind ? { showticklabels: false } : {}) };
-    annotations.push({ xref: `x${ax} domain`, yref: `y${ax} domain`, x: 0.5, y: 1.02, yanchor: 'bottom', text: `<b>${title}</b>`, showarrow: false, font: { size: Math.round(st.base * 0.9) } });
+      ...(shareY ? { showticklabels: false } : {}) };
+    annotations.push({ name: 'panel-title', xref: `x${ax} domain`, yref: `y${ax} domain`, x: 0.5, y: 1.02, yanchor: 'bottom', text: `<b>${title}</b>`, showarrow: false, font: { size: Math.round(st.base * 0.9) } });
     if (M.cursor && p.kind === 'map') {
       const [cx, cy] = M.cursor;
       if (M.linecut === 'h' || M.linecut === 'cross') shapes.push({ type: 'line', xref: `x${ax}`, yref: `y${ax}`, x0: xs[0], x1: xs[xs.length - 1], y0: cy, y1: cy, line: { color: '#E0A400', width: 1.2, dash: 'dot' } });
@@ -254,8 +280,10 @@ export function figureMaps(f, overlay) {
     }
   });
   layout.margin.l = Math.max(layout.margin.l, yLabelMargin(layout.yaxis?.range || yShown, st.base));
+  if (panels.some((p) => p.kind === 'overlay')) layout.margin.b = Math.max(layout.margin.b, Math.round(24 + 4.4 * st.base));
+  layout.meta = { ...(layout.meta || {}), panelRoom, base: st.base };
   layout.shapes = shapes; layout.annotations = annotations; layout.images = images;
-  return { data: traces, layout, panels };
+  return placePanels({ data: traces, layout, panels }, 900);
 }
 
 // Left margin that keeps the axis title clear of the tick labels: stage positions such as -1173.4 are wide.
@@ -390,17 +418,18 @@ export function mapRelayoutView(gd, ev) {
   return null;
 }
 
-// Colorbars follow the drawn height of their (aspect-constrained) map.
+// Colorbars follow the drawn height and right edge of their (aspect-constrained) map.
 export function fitColorbars(gd) {
   const fl = gd._fullLayout;
   if (!fl) return Promise.resolve();
-  const idx = [], ys = [], lens = [];
+  const idx = [], xs = [], ys = [], lens = [];
   gd.data.forEach((t, i) => {
     if (t.type !== 'heatmap') return;
     const ax = fl[`yaxis${(t.yaxis || 'y').slice(1)}`];
-    if (!ax?.domain) return;
-    idx.push(i); ys.push((ax.domain[0] + ax.domain[1]) / 2); lens.push(ax.domain[1] - ax.domain[0]);
+    const across = fl[`xaxis${(t.xaxis || 'x').slice(1)}`];
+    if (!ax?.domain || !across?.domain) return;
+    idx.push(i); xs.push(across.domain[1] + 2 / Math.max(fl._size.w, 1)); ys.push((ax.domain[0] + ax.domain[1]) / 2); lens.push(ax.domain[1] - ax.domain[0]);
   });
   if (!idx.length) return Promise.resolve();
-  return Plotly.restyle(gd, { 'colorbar.y': ys, 'colorbar.len': lens, 'colorbar.yanchor': idx.map(() => 'middle') }, idx);
+  return Plotly.restyle(gd, { 'colorbar.x': xs, 'colorbar.y': ys, 'colorbar.len': lens, 'colorbar.yanchor': idx.map(() => 'middle') }, idx);
 }

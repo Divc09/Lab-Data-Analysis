@@ -5,6 +5,7 @@ import { h, mount, icon, seg, select, input, field, check, toast, num, basename,
 import { currentFigure, kindOf } from './analyze.js';
 import { composeSvg, svgToPng, copyImage, renderImage } from './export.js';
 import { autoPlace } from './placement.js';
+import { placePanels } from './plot2d.js';
 
 const SIZES = {
   slide: { w: 13.33, h: 7.5, label: 'Slide 16:9' },
@@ -92,6 +93,13 @@ function panelFigure(p, fontPx, w, hgt) {
   // Text boxes and marks were sized for the full plot; scale them to the panel, then place them for its shape.
   for (const a of L.annotations || []) a.font = { ...(a.font || {}), size: Math.round(fontPx * (a.name === 'results' ? 0.8 : 0.85)) };
   if (L.meta?.auto) { L.margin.t = Math.max(L.margin.t, (L.annotations || []).some((a) => a.name === 'fit-space') ? Math.round(fontPx * 2) : 0); delete L.meta.auto.marginTop; }
+  if (L.meta?.panelRoom) { // maps: the room beside each one was measured for the full plot's font
+    const k = fontPx / (L.meta.base || fontPx);
+    L.meta = { ...L.meta, base: fontPx, panelRoom: L.meta.panelRoom.map((r) => ({ before: r.before * k, after: r.after * k })) };
+    const note = (L.annotations || []).find((a) => a.name === 'blend-note');
+    if (note) { note.yshift = -Math.round(14 + 2.7 * fontPx); L.margin.b = Math.max(L.margin.b, Math.round(24 + 4.4 * fontPx)); }
+    return placePanels(fig, w);
+  }
   return autoPlace(fig, w, hgt);
 }
 
@@ -106,14 +114,27 @@ function panelFigures(list, fontPx) {
   return figs;
 }
 
+// Maps keep their shape, so a row of maps in a narrow cell is drawn tiny. When a panel holds two or more maps, take
+// the number of columns that draws them largest; otherwise the usual grid.
+export function autoColumns(panels, usual, W, height) {
+  const across = panels.map((p) => p.snapshot?.layout?.meta?.panelRoom?.length || 1);
+  if (!across.some((k) => k > 1)) return usual;
+  const drawn = (cols) => { const rows = Math.ceil(panels.length / cols), cw = W / cols, ch = height(rows); return Math.min(...across.map((k) => Math.min(cw / (k * 1.4), ch / 1.35))); };
+  let best = usual;
+  for (let c = 1; c <= Math.min(panels.length, 4); c++) if (drawn(c) > drawn(best) * 1.05) best = c;
+  return best;
+}
+
 function geometry() {
   const F = S.figure;
   const n = Math.max(1, F.panels.length);
   const size = SIZES[F.size] || SIZES.slide;
-  const cols = F.cols || (F.size === 'one' ? 1 : Math.min(n, F.size === 'slide' ? (n === 4 ? 2 : 3) : 3));
-  const rows = Math.ceil(n / cols);
+  const usual = F.size === 'one' ? 1 : Math.min(n, F.size === 'slide' ? (n === 4 ? 2 : 3) : 3);
   const W = F.size === 'custom' ? F.w : size.w;
-  const H = F.size === 'custom' ? F.h : (size.h ?? 2.6 * rows);
+  const height = (rows) => (F.size === 'custom' ? F.h : (size.h ?? 2.6 * rows));
+  const cols = F.cols || (F.size === 'one' ? 1 : autoColumns(F.panels, usual, W, height));
+  const rows = Math.ceil(n / cols);
+  const H = height(rows);
   return { W, H, cols, rows, Wpx: Math.round(W * 96), Hpx: Math.round(H * 96) };
 }
 
