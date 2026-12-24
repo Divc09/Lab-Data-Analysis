@@ -95,6 +95,17 @@ function panelFigure(p, fontPx, w, hgt) {
   return autoPlace(fig, w, hgt);
 }
 
+// Panels in one row start their axes at the same height: the one that needs the most room above sets it for the row.
+function panelFigures(list, fontPx) {
+  const figs = list.map((c) => panelFigure(c.p, fontPx, c.w, c.h));
+  for (const y of new Set(list.map((c) => c.y))) {
+    const row = list.map((c, i) => ({ c, fig: figs[i] })).filter(({ c, fig }) => c.y === y && fig.layout.meta?.auto);
+    const top = Math.max(...row.map(({ fig }) => fig.layout.margin.t));
+    for (const { c, fig } of row) if (fig.layout.margin.t < top) { fig.layout.meta.auto.marginTop = top; autoPlace(fig, c.w, c.h); }
+  }
+  return figs;
+}
+
 function geometry() {
   const F = S.figure;
   const n = Math.max(1, F.panels.length);
@@ -185,11 +196,12 @@ export function renderFigure(root) {
     const scale = Math.min(1, (avail.width - 40) / g.Wpx, (avail.height - 80) / g.Hpx);
     pageEl.style.width = `${g.Wpx * scale}px`; pageEl.style.height = `${g.Hpx * scale}px`;
     pageInner.style.transform = `scale(${scale})`;
-    for (const [i, c] of cells(g).entries()) {
+    const list = cells(g), figs = panelFigures(list, fontPx);
+    for (const [i, c] of list.entries()) {
       const div = h('div', { style: `position:absolute;left:${c.x}px;top:${c.y}px;width:${c.w}px;height:${c.h}px` });
       inner.append(div);
       if (label(i)) inner.append(h('div', { style: `position:absolute;left:${c.x + 2}px;top:${c.y}px;font:bold ${Math.round(fontPx * 1.15)}px ${F.font};color:#111;z-index:2` }, label(i)));
-      const fig = panelFigure(c.p, fontPx, c.w, c.h);
+      const fig = figs[i];
       Plotly.newPlot(div, fig.data, { ...fig.layout, width: c.w, height: c.h, uirevision: undefined }, { staticPlot: true }).then(() => import('./plot2d.js').then((m) => m.fitColorbars(div)));
     }
     refreshLinked(F.panels);
@@ -202,8 +214,9 @@ export async function exportFigure(kind) {
   if (kind !== 'svg' && tooLarge(g)) throw new Error('The figure is too large to draw as an image. Lower the DPI or the size, or save SVG.');
   const fontPx = Math.round(((F.base || FONT_PT[F.preset] || 9) * 96) / 72);
   const parts = [];
-  for (const [i, c] of cells(g).entries()) {
-    const fig = panelFigure(c.p, fontPx, c.w, c.h);
+  const list = cells(g), figs = panelFigures(list, fontPx);
+  for (const [i, c] of list.entries()) {
+    const fig = figs[i];
     const svg = await renderImage(fig, { width_in: c.w / 96, height_in: c.h / 96, format: 'svg' });
     parts.push({ svg, x: c.x, y: c.y, w: c.w, h: c.h, label: label(i), labelSize: Math.round(fontPx * 1.15) });
   }

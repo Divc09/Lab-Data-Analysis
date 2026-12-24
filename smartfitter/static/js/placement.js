@@ -1,6 +1,7 @@
 // Automatic placement of the legend and the results box: the emptiest part of the plot for the size being drawn
 // (window, export or Figure panel). Only boxes the user has not positioned are moved; a figure opts in through
 // layout.meta.auto = { legend: true, results: true }. Data, axis ranges and fits are never touched.
+import { shortNames } from './util.js';
 
 let ctx = null;
 export function textWidth(text, size, mono = false) {
@@ -93,6 +94,22 @@ function candidates(kind, w, h, dom, points, mx, my) {
 }
 const overlap = (a, b, mx, my) => a.x0 < b.x1 + mx && b.x0 < a.x1 + mx && a.y0 < b.y1 + my && b.y0 < a.y1 + my;
 
+// Legend entries wider than the axes would run over the panel letter and the axis title: shorten them in the middle,
+// all to the same length and still different from each other. The full names are kept for the next size.
+function fitNames(data, layout, auto, room) {
+  if (auto.names?.length === data.length) data.forEach((t, i) => { if (auto.names[i] !== null) t.name = auto.names[i]; });
+  delete auto.names;
+  if (!(legendSize(data, layout)?.w > room)) return;
+  const full = data.map((t) => t.name ?? null), plain = data.filter((t) => t.name && !/[<&]/.test(t.name));
+  if (!plain.length) return;
+  const names = plain.map((t) => t.name);
+  auto.names = full;
+  for (let max = Math.max(...names.map((n) => n.length)) - 1; max >= 12; max--) {
+    shortNames(names, max).forEach((n, i) => { plain[i].name = n; });
+    if (legendSize(data, layout).w <= room) return;
+  }
+}
+
 // A box that cannot avoid the data inside the axes goes in a strip above them (results as a single line).
 const CROWDED = 1.5;
 
@@ -102,14 +119,16 @@ export function autoPlace(fig, width, height) {
   const results = auto.results ? layout.annotations?.find((a) => a.name === 'results') : null;
   // Placing the same figure again for another size starts from the multi-line text.
   if (results) { if (auto.text) results.text = auto.text; else auto.text = results.text; }
-  const legend = auto.legend && layout.showlegend !== false ? legendSize(fig.data, layout) : null;
-  if (legend && auto.row) { delete layout.legend.orientation; auto.row = false; }
   if (auto.marginTop !== undefined) layout.margin = { ...layout.margin, t: auto.marginTop };
   else auto.marginTop = layout.margin?.t ?? 18;
-  if (!results && !legend) return fig;
   const m = layout.margin || {}, base = layout.font?.size || 12;
   // Plotly's automargin widens the left margin to fit the tick labels; allow for it.
   const pw = Math.max(80, width - Math.max(m.l ?? 70, base * 5.6) - Math.max(m.r ?? 24, layout.yaxis9 || layout.yaxis2?.overlaying ? 78 : 0)), ph = Math.max(60, height - (m.t ?? 18) - Math.max(m.b ?? 58, base * 4));
+  const legendOn = auto.legend && layout.showlegend !== false;
+  if (legendOn) fitNames(fig.data, layout, auto, pw - 16);
+  const legend = legendOn ? legendSize(fig.data, layout) : null;
+  if (legend && auto.row) { delete layout.legend.orientation; auto.row = false; }
+  if (!results && !legend) return fig;
   const { points, dom } = occupancy(fig.data, layout), mx = 8 / pw, my = 8 / ph;
   const L = legend && candidates('legend', legend.w / pw, legend.h / ph, dom, points, mx, my);
   const size = results && annotationSize(results);
@@ -142,8 +161,9 @@ function strip(fig, { width, height, pw, m, base, legend, flat, results, oneLine
   const note = notes.length ? Math.max(...notes.map((a) => annotationSize(a).h)) + 8 : 0;
   const sideBySide = legend && results && legend.w + lineSize.w + 12 < pw;
   const gap = 5, tall = (legend?.h || 0), row = results ? lineSize.h : 0;
+  // Plotly keeps 12 px free above a legend and would widen the margin itself, after the row has been lined up.
   const total = sideBySide ? Math.max(tall, row) : tall + row + (legend && results ? gap : 0);
-  layout.margin = { ...m, t: Math.round(Math.max(layout.meta.auto.marginTop, note + (layout.title?.text ? base * 2 : 0) + total + gap + 6)) };
+  layout.margin = { ...m, t: Math.round(Math.max(layout.meta.auto.marginTop, note + (layout.title?.text ? base * 2 : 0) + total + gap + (legend ? 13 : 6))) };
   const ph = Math.max(60, height - layout.margin.t - Math.max(m.b ?? 58, base * 4)), at = (px) => 1 + (note + gap + px) / ph;
   if (results) Object.assign(results, { text: oneLine.text, x: 0, xanchor: 'left', y: at(sideBySide ? (total - row) / 2 : 0), yanchor: 'bottom' });
   if (flat) { layout.legend.orientation = 'h'; layout.meta.auto.row = true; }
