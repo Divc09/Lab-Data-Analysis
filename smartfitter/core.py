@@ -170,7 +170,7 @@ SETTINGS_DIR = (Path.home() / "Library" / "Application Support" / "SmartFitter" 
 SETTINGS_PATH = SETTINGS_DIR / "settings.json"
 PEEK_CACHE_NAME = "peek_cache.json"
 PEEK_CACHE_MAX = 20000
-PEEK_VERSION = 5  # raise it when a file's description changes, so stored ones are read again
+PEEK_VERSION = 6  # raise it when a file's description changes, so stored ones are read again
 MODES = ("contrast", "signal", "reference", "difference")
 FWHM_PER_SIGMA = 2.0 * math.sqrt(2.0 * math.log(2.0))
 
@@ -304,6 +304,16 @@ def stage_readback(meta: dict) -> dict | None:
     """Encoder reading minus commanded position (µm) in x and y at the run start; None in older files."""
     found = {a: meta.get(f"stage_readback_{a}_um") for a in "xy"}
     return {a: float(v) for a, v in found.items() if v is not None} or None
+
+
+def map_extent(tr: ExperimentTrace) -> list | None:
+    """First and last coordinate of a 2D map along each of its axes, in the order of ``scan_axes``."""
+    if tr.scan_dim != "scan2d" or tr.x2d is None or tr.y2d is None:
+        return None
+    x, y = np.asarray(tr.x2d, float), np.asarray(tr.y2d, float)
+    if not (np.isfinite(x).any() and np.isfinite(y).any()):
+        return None
+    return [[round(float(np.nanmin(v)), 4), round(float(np.nanmax(v)), 4)] for v in (x, y)]
 
 
 def run_started(meta: dict, key: str = "run_started_at") -> float | None:
@@ -469,6 +479,7 @@ class Workspace:
                     "points": int(tr.z2d.size if tr.scan_dim == "scan2d" and tr.z2d is not None else len(tr.x_ns)),
                     "grid": list(tr.z2d.shape) if tr.z2d is not None and tr.scan_dim == "scan2d" else None,
                     "axes": list(tr.scan_axes),
+                    "extent": map_extent(tr),
                     "run_status": str(meta.get("run_status") or meta.get("save_type") or ""),
                     "iterations": (
                         f"{meta.get('completed_iterations')}/{meta.get('target_iterations')}"
@@ -634,6 +645,7 @@ def describe(ds: ExperimentDataset, tr: ExperimentTrace) -> dict:
             "dim": tr.scan_dim,
             "fit_allowed": bool(tr.fit_allowed) or tr.experiment_type == "TimeTrace",
             "axes": list(tr.scan_axes),
+            "extent": map_extent(tr),
             "x_label": swept_axis(tr),
             "raw_x_label": tr.raw_x_label,
             "x_unit": meta.get("x_unit"),

@@ -3,8 +3,8 @@ import { finiteExtent } from './numeric.js';
 // Stacks workspace: z-stack of 2D maps, spot trajectory through z, and drift across sequential maps.
 // Maps are shown at native resolution (no interpolation, no regridding) with equal axis scaling.
 import { call } from './api.js';
-import { S, emit, detLabel, recordResult } from './state.js';
-import { h, mount, select, field, num, fmt, fmtPm, toast, basename, dirname, tag, startPanel } from './util.js';
+import { S, emit, detLabel, recordResult, acquisitionTime } from './state.js';
+import { h, mount, select, field, num, fmt, fmtPm, toast, basename, dirname, tag, startPanel, fitToCard, fmtDate, fmtTime } from './util.js';
 import { copyText } from './export.js';
 
 const UNITS = 'µm';
@@ -21,20 +21,38 @@ const STACK_DEFAULTS = {
 const ST = S.stack;
 Object.assign(ST,{...STACK_DEFAULTS,...ST});
 const els = {};
+let nameFilter = '', filterCaret = null, listTop = 0, startOf = {}, waiting = 0;
 
 const peekOf = (p) => S.library.peeks[p] || S.files[p]?.info || null;
 const detectorCount = (info) => Array.isArray(info?.detectors) ? info.detectors.length : (info?.detectors || 1);
 const is2d = (p) => peekOf(p)?.dim === 'scan2d';
+const axisKeys = (info) => (info?.axes || []).map((a) => String(a).trim().toLowerCase().replace(/[^xyz]/g, ''));
+// Both maps cover the same place: along each axis they share at least half of the smaller one. From the saved coordinates.
+export function samePlace(a, b) {
+  const ka = axisKeys(a), kb = axisKeys(b);
+  if (!a?.extent || !b?.extent || ka.length !== 2 || !ka.every((k) => k && kb.includes(k))) return false;
+  return ka.every((k, i) => {
+    const [a0, a1] = a.extent[i], [b0, b1] = b.extent[kb.indexOf(k)];
+    return Math.min(a1, b1) - Math.max(a0, b0) >= 0.5 * Math.min(a1 - a0, b1 - b0);
+  });
+}
 const isXY = (p) => {
   const info = peekOf(p);
   if (!info) return false;
-  const ax = (info.axes || []).map((a) => String(a).trim().toLowerCase().replace(/[^xyz]/g, ''));
+  const ax = axisKeys(info);
   return ax.length === 2 ? ax.includes('x') && ax.includes('y') : info.tag === 'XY';
 };
+// The folder's own files and those of the Rehone_* runs inside it, which the Library lists with it.
+const listedFiles = () => { const l = S.library.listing; return [...(l?.files || []), ...(S.library.mergeRehone === false ? [] : (l?.groups || []).flatMap((g) => g.files))]; };
+const startSeconds = (p, listed) => { const t = acquisitionTime({ mtime: listed?.mtime, started: peekOf(p)?.started ?? listed?.started }, p) / 1000; return Number.isFinite(t) ? t : null; };
 function candidates() {
   const lib = S.library;
-  const all = [...new Set([...(lib.listing?.files || []).map((f) => f.path), ...lib.extra, ...Object.keys(S.files)])];
-  return all.filter(is2d).sort((a, b) => basename(a).localeCompare(basename(b), undefined, { numeric: true }));
+  const listed = Object.fromEntries(listedFiles().map((f) => [f.path, f]));
+  const all = [...new Set([...Object.keys(listed), ...lib.extra, ...Object.keys(S.files)])].filter(is2d);
+  // In the order they were measured.
+  const at = Object.fromEntries(all.map((p) => [p, startSeconds(p, listed[p])]));
+  startOf = at;
+  return all.sort((a, b) => (at[a] || 0) - (at[b] || 0) || basename(a).localeCompare(basename(b), undefined, { numeric: true }));
 }
 const selKey = () => JSON.stringify([ST.sel, ST.det, ST.source]);
 const zKind = (src) => (!src ? 'none' : src.startsWith('metadata') ? 'metadata' : src.includes('assumed') ? 'filename (assumed)' : 'filename');
@@ -207,8 +225,10 @@ function csvText(sep = '\t') {
   if (dr.length) {
     out.push('', '# Drift rate (OLS of cumulative common-mode displacement vs time)', row(['axis', 'n', 'rate_per_min', 'rate_SE', 'intercept', 'R2', 'units']));
     dr.forEach((r) => out.push(row([r.key, r.n, r.slope, r.slope_se, r.intercept, r.r_squared, r.units])));
-    out.push('', '# Drift vs time', row(['file', 't_min', 'n_detected', 'n_matched', ...keysOf().map((k) => `drift_${k}`)]));
-    (ST.drift.drift || []).forEach((d) => out.push(row([d.file_name, d.t_min, d.n_detected, d.n_matched, ...keysOf().map((k) => d.drift?.[k])])));
+    const rest = Object.entries(ST.drift.drift_rate_rest || {});
+    if (rest.length) out.push('', '# Drift rate after taking off the displacement expected from the stage read-back', row(['axis', 'n', 'rate_per_min', 'rate_SE', 'intercept', 'R2', 'units']), ...rest.map(([k, r]) => row([k, r.n, r.slope, r.slope_se, r.intercept, r.r_squared, `${k} µm per minute`])));
+    out.push('', '# Drift vs time', row(['file', 't_min', 'n_detected', 'n_matched', ...keysOf().flatMap((k) => [`drift_${k}`, `expected_from_stage_${k}`])]));
+    (ST.drift.drift || []).forEach((d) => out.push(row([d.file_name, d.t_min, d.n_detected, d.n_matched, ...keysOf().flatMap((k) => [d.drift?.[k], d.stage?.[k]])])));
   }
   const w = warnings();
   if (w.length) { out.push('', '# Warnings'); w.forEach((x) => out.push(q(x))); }
@@ -230,7 +250,7 @@ export const copyStackResults = () => copyText(csvText('\t'), 'Stack results cop
 const AX = { automargin: true, showline: true, mirror: true, ticks: 'outside', showgrid: true, gridcolor: '#ECEEF2', zeroline: false, exponentformat: 'none' };
 const LAYOUT = (extra = {}) => ({ separators: '.', margin: { l: 72, r: 16, t: 14, b: 52 }, font: { family: 'Arial', size: 12, color: '#1D2330' }, showlegend: true, legend: { orientation: 'h', y: 1.02, yanchor: 'bottom', x: 0 }, paper_bgcolor: '#fff', plot_bgcolor: '#fff', ...extra });
 const CFG = { responsive: true, displayModeBar: false };
-const plot = (name) => (els[name] = els[name] || h('div', { class: 'plot' }));
+const plot = (name) => (els[name] = els[name] || fitToCard(h('div', { class: 'plot' })));
 
 function drawSlice() {
   const sl = ST.stack?.slices?.[ST.idx];
@@ -335,6 +355,10 @@ function drawOffset() {
   Plotly.react(plot('offset'), traces, LAYOUT({ xaxis: { ...AX, title: { standoff: 10, text: zLabel() } }, yaxis: { ...AX, title: { standoff: 10, text: `offset ${o.definition}` } } }), CFG);
 }
 
+// Drift is nanometres per minute; in µm the numbers are all zeros.
+const nmText = (f) => fmtPm(f.slope * 1000, f.slope_se === null ? null : f.slope_se * 1000);
+const perMinute = (f) => `${nmText(f)} nm/min`;
+
 function drawDrift() {
   const D = ST.drift;
   if (!D) return;
@@ -355,8 +379,10 @@ function drawDrift() {
     const f = D.drift_rate?.[k];
     if (f && f.slope !== null && good.length >= 2) {
       const ts = good.map((d) => d.t_min), [lo, hi] = finiteExtent(ts);
-      traces.push({ type: 'scatter', mode: 'lines', x: [lo, hi], y: [f.intercept + f.slope * lo, f.intercept + f.slope * hi], line: { color: c, dash: 'dash', width: 1.4 }, name: `${k} fit: ${fmtPm(f.slope, f.slope_se)} / min`, hoverinfo: 'skip' });
+      traces.push({ type: 'scatter', mode: 'lines', x: [lo, hi], y: [f.intercept + f.slope * lo, f.intercept + f.slope * hi], line: { color: c, dash: 'dash', width: 1.4 }, name: `${k} fit: ${perMinute(f)}`, hoverinfo: 'skip' });
     }
+    if (D.drift_rate_rest?.[k]) traces.push({ type: 'scatter', mode: 'lines+markers', x: good.map((d) => d.t_min), y: good.map((d) => d.stage[k]), name: `${k} from the stage`,
+      line: { color: c, dash: 'dot', width: 1 }, marker: { color: '#FFFFFF', size: 8, line: { color: c, width: 1.5 } }, hovertemplate: `%{y:.4g} µm expected in ${k} because the stage was not where it was sent<extra></extra>` });
   }
   // Named only when it is not the start each file recorded.
   const sources = [...new Set((D.files || []).map((q) => q.time_source))].filter((q) => !/recorded in the file/.test(q)).map((q) => q.replace(/ \(.*/, ''));
@@ -376,25 +402,33 @@ export function renderStack(root) {
   const sel = ST.sel.filter((p) => cands.includes(p) || is2d(p));
   ST.sel = sel;
   // File peeks arrive asynchronously after a folder opens; re-check a few times while some are missing.
-  const missing = (S.library.listing?.files || []).filter((f) => !S.library.peeks[f.path]).length;
+  const missing = listedFiles().filter((f) => !S.library.peeks[f.path]).length;
+  if (missing !== waiting) { waiting = missing; ST.peekTries = 0; }
   if (missing && ST.peekTries < 12) { ST.peekTries++; setTimeout(() => { if (S.view === 'stack') emit(); }, 900); } else if (!missing) ST.peekTries = 0;
 
   const stale = ST.stack && ST.built !== selKey();
   const nDet = Math.max(1, ...sel.map((p) => detectorCount(peekOf(p))));
   const busy = !!ST.busy;
 
+  const words = nameFilter.toLowerCase().split(/\s+/).filter(Boolean);
+  const shown = cands.filter((p) => words.every((w) => `${basename(p)} ${startOf[p] ? fmtDate(startOf[p]) : ''}`.toLowerCase().includes(w)));
+  const place = sel.length ? cands.filter((p) => samePlace(peekOf(sel[0]), peekOf(p))) : [];
   const toggle = (p, on) => { ST.sel = on ? [...new Set([...ST.sel, p])] : ST.sel.filter((q) => q !== p); emit(); };
+  let list;
   const left = h('aside', { class: 'library', style: 'padding:12px;gap:10px' },
     h('div', { class: 'row' }, h('span', { class: 'lbl' }, `2D maps · ${sel.length} selected`), h('span', { class: 'sp' }), h('button', { class: 'btn sm', onclick: () => { ST.sel = []; emit(); } }, 'Clear')),
     h('div', { class: 'row wrap', style: 'gap:6px' },
-      h('button', { class: 'btn sm', title: 'Select every XY map in the library folder', onclick: () => { ST.sel = cands.filter(isXY); emit(); } }, 'Select all XY in folder'),
-      h('button', { class: 'btn sm', onclick: () => { ST.sel = [...cands]; emit(); } }, 'All 2D')),
-    h('div', { style: 'flex:0 1 auto;min-height:110px;overflow:auto;display:flex;flex-direction:column;gap:2px' }, cands.length ? cands.map((p) => {
+      h('button', { class: 'btn sm', title: words.length ? 'Select every XY map listed below' : 'Select every XY map in the library folder', onclick: () => { ST.sel = shown.filter(isXY); emit(); } }, words.length ? 'All XY listed' : 'Select all XY in folder'),
+      h('button', { class: 'btn sm', title: words.length ? 'Select every 2D map listed below' : 'Select every 2D map in the library folder', onclick: () => { ST.sel = [...shown]; emit(); } }, 'All 2D'),
+      h('button', { class: 'btn sm', disabled: place.length < 2, title: sel.length ? `Select the maps that cover the same place as ${basename(sel[0])}, from the coordinates saved in each file` : 'Tick one map first; this then finds the others of the same place', onclick: () => { ST.sel = place; emit(); } }, place.length > 1 ? `Same place (${place.length})` : 'Same place')),
+    cands.length > 8 || words.length ? h('input', { class: 'field', style: 'flex:none', id: 'stack-filter', value: nameFilter, oninput: (e) => { nameFilter = e.target.value; filterCaret = e.target.selectionStart; listTop = 0; emit(); }, type: 'search', placeholder: `Filter ${cands.length} maps by name or date`, 'aria-label': 'Filter maps by name or date' }) : null,
+    missing ? h('div', { class: 'note' }, `Reading ${missing} more file${missing === 1 ? '' : 's'}…`) : null,
+    list = h('div', { style: 'flex:0 1 auto;min-height:110px;overflow:auto;display:flex;flex-direction:column;gap:2px', onscroll: () => { listTop = list.scrollTop; } }, cands.length && !shown.length ? h('div', { class: 'note' }, 'No map matches.') : cands.length ? shown.map((p) => {
       const info = peekOf(p) || {};
       return h('label', { class: 'frow', style: 'cursor:default', title: p },
         h('input', { type: 'checkbox', checked: ST.sel.includes(p), onchange: (e) => toggle(p, e.target.checked) }), tag(info.tag),
         h('div', { style: 'min-width:0;flex:1' }, h('div', { class: 'fname ellip' }, basename(p).replace(/\.mat$/i, '')),
-          h('div', { class: 'sub ellip' }, [info.axes ? info.axes.join('–') : '', info.grid ? `${info.grid[1]} × ${info.grid[0]}` : '', detectorCount(info) > 1 ? '2 detectors' : ''].filter(Boolean).join(' · '))));
+          h('div', { class: 'sub ellip' }, [startOf[p] ? `${fmtDate(startOf[p])} ${fmtTime(startOf[p])}` : '', info.grid ? `${info.grid[1]} × ${info.grid[0]}` : '', isXY(p) ? '' : (info.axes || []).join('–'), detectorCount(info) > 1 ? '2 detectors' : ''].filter(Boolean).join(' · '))));
     }) : h('div', { class: 'note' }, S.library.listing ? 'No 2D maps found in the current library folder (file scan may still be running).' : 'Choose a data folder in Analyze first.')),
     h('div', { style: 'display:flex;flex-direction:column;gap:8px' },
       field('Detector', select(Array.from({ length: Math.max(2, nDet) }, (_, i) => [`detector${i + 1}`, `Detector ${i + 1}`]), ST.det, (v) => { ST.det = v; emit(); })),
@@ -429,6 +463,7 @@ export function renderStack(root) {
       'Build stack lets you step through the slices. They are ordered by z, the stage position saved in each file. Files from before October 8, 2026 have none; their z comes from the file name and is flagged.',
       'Track spot through z gives position, FWHM and amplitude against z, plus the offset between detectors. Drift across maps gives displacement against time.'],
     ...(sel.length ? [h('button', { class: 'btn primary', disabled: busy, onclick: () => run('Building stack', buildStack) }, `Build stack from ${sel.length} map${sel.length === 1 ? '' : 's'}`)]
+      : nXY > 40 ? [h('div', { class: 'note' }, `This folder has ${nXY} XY maps. Tick one, then press Same place: it finds the others that cover the same spot, from the coordinates saved in each file.`)]
       : nXY ? [h('button', { class: 'btn primary', onclick: () => { ST.sel = cands.filter(isXY); emit(); } }, `Select the ${nXY} XY map${nXY === 1 ? '' : 's'} in this folder`)]
         : [h('div', { class: 'note' }, S.library.listing ? 'This library folder has no XY maps. Open another folder in Analyze.' : 'Open a data folder in Analyze first.')]));
   const main = h('main', { class: 'main' },
@@ -452,7 +487,7 @@ export function renderStack(root) {
       showDrift ? card('Drift across maps', 'common-mode displacement vs time; dashed: fitted rate', plot('drift'), 340) : null) : null);
 
   const walk = walkRows(), off = offsetRows(), dr = driftRows(), sl = sliceRows(), warn = warnings();
-  const any = walk.length || dr.length || sl.length;
+  const any = walk.length || dr.length || sl.length, rest = ST.drift?.drift_rate_rest || {}, staged = Object.keys(rest).length > 0;
   const tbl = (head, rows) => h('table', { class: 'tbl', style: 'margin-top:6px' }, h('tr', {}, head.map((t) => h('th', {}, t))), rows);
   const zNon = (ST.stack?.slices || []).some((s) => zKind(s.third_source) !== 'metadata');
   const right = h('aside', { class: 'inspector' }, h('div', { class: 'insp-body' },
@@ -467,8 +502,9 @@ export function renderStack(root) {
       tbl(['Axis', 'Slope ± SE', 'Mean offset (µm)', 'n'], off.map((r) => h('tr', {}, h('td', { class: 'txt' }, r.key), h('td', {}, fmtPm(r.slope, r.slope_se)), h('td', {}, meanOffset(r.key)), h('td', {}, r.n)))),
       h('div', { class: 'note' }, `${ST.traj.offset.definition}`)) : null,
     dr.length ? h('div', { class: 'card pad' }, h('div', { style: 'font-weight:600' }, 'Drift rate'),
-      tbl(['Axis', 'Rate ± SE (µm/min)', 'n'], dr.map((r) => h('tr', { title: r.units }, h('td', { class: 'txt' }, r.key), h('td', {}, fmtPm(r.slope, r.slope_se)), h('td', {}, r.n)))),
-      h('div', { class: 'note' }, `${UNITS} per minute. ${ST.drift.time_note || ''}`)) : null,
+      tbl(['Axis', 'Rate (nm/min)', ...(staged ? ['Less stage'] : []), 'n'], dr.map((r) => h('tr', {}, h('td', { class: 'txt' }, r.key), h('td', {}, nmText(r)), staged ? h('td', {}, rest[r.key] ? nmText(rest[r.key]) : '–') : null, h('td', {}, r.n)))),
+      staged ? h('div', { class: 'note', title: 'Checked against December 2026 maps in x, where the image moved by 1.10 ± 0.06 times the change in the reading. y has not varied enough to check.' }, 'Less stage: without the shift expected because the stage did not stand exactly where it was sent (dotted). It is the encoder reading saved with each map; it moves the picture, not the sample.') : null,
+      h('div', { class: 'note' }, ST.drift.time_note || '')) : null,
     sl.length ? h('div', { class: 'card pad' }, h('div', { style: 'font-weight:600' }, 'Slices'),
       tbl(['File', 'z (µm)', ...(zNon ? ['z source'] : []), ...(ST.traj ? ['Linked'] : [])], sl.filter((r) => !ST.traj || r.det === ST.det).map((r) => {
         const kind = zKind(r.z_source);
@@ -484,5 +520,7 @@ export function renderStack(root) {
     any || warn.length ? null : h('div', { class: 'note' }, 'Slopes, offsets and drift rates appear here after Track spot through z or Drift across maps.')));
 
   mount(root, left, main, right);
+  list.scrollTop = listTop;
+  if (filterCaret !== null) { const el = document.getElementById('stack-filter'); el?.focus({ preventScroll: true }); el?.setSelectionRange(filterCaret, filterCaret); filterCaret = null; }
   drawSlice(); if (!lost) { drawTraj(); drawShape(); drawOffset(); } drawBright(); drawDrift();
 }

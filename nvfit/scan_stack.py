@@ -600,11 +600,16 @@ def track_spots(
     ``gate_fwhm`` x median FWHM of the spots in the earlier map. Drift per file is the
     cumulative sum of the median displacement of spots matched between consecutive maps
     (common-mode); ``drift_rate`` is an OLS fit of that drift vs time in minutes.
+
+    ``stage`` per file is the displacement the stage itself accounts for: a map is drawn on the commanded
+    coordinates, so when the encoder reads d further than commanded, everything appears at -d. ``drift_rate_rest``
+    fits what is left after taking that off. Both need the read-back in every matched map.
     """
     load = loader or (lambda p, d, m: default_map_loader(p, d, m, source))
     kw = _detect_kwargs(opts)
     warnings: list[str] = []
     files = []
+    offsets: dict[str, dict[str, float]] = {}
     for p in paths:
         p = str(p)
         try:
@@ -616,7 +621,9 @@ def track_spots(
         if len(axes) != 2:
             warnings.append(f"{Path(p).name}: no two named scan axes; skipped.")
             continue
-        t, tsrc = parse_file_time(p, getattr(tr, "metadata", None))
+        meta = getattr(tr, "metadata", None) or {}
+        t, tsrc = parse_file_time(p, meta)
+        offsets[p] = {a: float(meta[f"stage_readback_{a}_um"]) for a in "xy" if meta.get(f"stage_readback_{a}_um") is not None}
         files.append(StackSlice(p, Path(p).name, getattr(tr, "detector_id", detector), (str(axes[0]), str(axes[1])),
                                 (axis_key(axes[0]), axis_key(axes[1])), np.asarray(x, float), np.asarray(y, float),
                                 np.asarray(vals, float), "", None, "", t, tsrc))
@@ -694,6 +701,7 @@ def track_spots(
         drift.append({"file_name": s.file_name, "t_min": tmin, "n_detected": len(detections[i]),
                       "n_matched": (inc["n"] if inc else (len(detections[0]) if i == 0 else 0)),
                       "drift": None if broken else dict(cum),
+                      "stage": {k: offsets[ref.path][k] - offsets[s.path][k] for k in keys if k in offsets[s.path] and k in offsets[ref.path]},
                       "increment_spread": inc["spread"] if inc else None})
     good = [d for d in drift if d["drift"] is not None]
     rate = {}
@@ -701,6 +709,10 @@ def track_spots(
         f = linear_fit([d["t_min"] for d in good], [d["drift"][k] for d in good])
         f["units"] = f"{k} µm per minute"
         rate[k] = f
+    rest = {}
+    for k in keys:
+        if len(good) > 1 and all(k in d["stage"] for d in good) and any(d["stage"][k] for d in good):
+            rest[k] = linear_fit([d["t_min"] for d in good], [d["drift"][k] - d["stage"][k] for d in good])
     # The first map always "has" drift 0, so one good entry means nothing was matched to it.
     if len(good) < 2:
         warnings.append("No map could be matched to the first one, so there is no drift to report.")
@@ -718,5 +730,5 @@ def track_spots(
         "position_err_source": sorted(err_srcs),
         "files": [{"file_name": s.file_name, "path": s.path, "time": s.time, "time_source": s.time_source,
                    "t_min": (s.time - t0) / 60.0 if np.isfinite(s.time) else None} for s in files],
-        "tracks": tracks, "drift": drift, "drift_rate": rate, "warnings": warnings,
+        "tracks": tracks, "drift": drift, "drift_rate": rate, "drift_rate_rest": rest, "warnings": warnings,
     }
