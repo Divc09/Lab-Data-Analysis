@@ -90,6 +90,7 @@ async function run(f, key, fn) {
       }
     };
     if (key === 'boot') bind(f.boot?.[analysis.descriptor.detector]?.res);
+    else if (key === 'range') bind(f.rangeCheck?.[analysis.descriptor.detector]?.res);
     else if (key === 'deer') bind(f.deerRatio?.res);
     else if (key === 'nv') bind(s.nv?.res);
     else if (key === 'deerRes') bind(s.deer?.res);
@@ -195,6 +196,63 @@ export function bootstrapCard(f, fit, getSpec) {
     if (r.method === 'iterations' && r.n_iterations < 6) out.append(note(`With only ${r.n_iterations} iterations the bootstrap σ is itself uncertain by about ${Math.round(100 / Math.sqrt(2 * (r.n_iterations - 1)))} %.`));
     out.append(note('Bootstrap σ is the standard deviation of refit values (the 16–84 % interval is the percentile range). Both include only noise that resampling can reproduce; neither covers systematic model error.'));
   }
+  return out;
+}
+
+// ------------------------------------------------------------------ 2b. Fit range
+// One sentence on whether a value depends on where the fit starts or stops. { level, text }
+export function rangeVerdict(res, name, text) {
+  const v = res.verdicts?.[name], full = res.full?.[name];
+  if (!v) return { level: 'warn', text: `No refit could test ${name}: with fewer points it is not determined.` };
+  const where = `the ${v.side === 'start' ? 'first' : 'last'} ${v.dropped} points`;
+  if (v.stable) return { level: 'ok', text: `${name} does not depend on the range: dropping points from either end moves it no more than chance (largest ${fmt(Math.abs(v.z), 2)}σ).` };
+  const small = Number.isFinite(full?.error) && Math.abs(v.shift) < full.error;
+  return small
+    ? { level: 'ok', text: `${name} moves by ${text(v.shift)} without ${where}. That is more than chance (${fmt(Math.abs(v.z), 2)}σ) but smaller than its own ± error.` }
+    : { level: 'warn', text: `${name} moves by ${text(v.shift)} without ${where} (${fmt(Math.abs(v.z), 2)}σ beyond chance). The model misses something near ${v.side === 'start' ? 'the start' : 'the end'}, so the ± error does not cover it.` };
+}
+
+export function rangeCheckCard(f, fit, getSpec) {
+  const s = sci(f), det = f.detector;
+  const all = (f.rangeCheck ||= {}), busy = !!s.rangeBusy;
+  const go = () => run(f, 'range', async () => {
+    s.rangeErr = null;
+    const res = await call('fit_range_check', { path: f.path, detector: det, mode: f.mode, proc: f.proc, spec: getSpec() }, { label: 'Fit-range check' });
+    all[det] = { res, parentSignature: fit.analysis?.signature };
+    if (!res.full[s.rangeParam]) s.rangeParam = res.headline;
+  });
+  const out = card(title('Does the fit range matter?'),
+    h('button', { class: 'btn', style: 'justify-content:center', disabled: busy || f.fitting, onclick: go }, busy ? spin() : null, busy ? 'Refitting…' : all[det] ? 'Check again' : 'Check the fit range'),
+    note('Refits with 5 to 40 % of the points dropped, first from the start and then from the end. Your fit is not changed.'));
+  if (s.rangeErr) out.append(note(s.rangeErr, 'color:var(--bad)'));
+  const r = all[det]?.res;
+  if (!r) return out;
+  const name = r.full[s.rangeParam] ? s.rangeParam : r.headline, full = r.full[name];
+  const p = fit.params.find((q) => q.name === name), native = p ? parameterUnit(p, f.info) : '';
+  const grouped = unitGroup(native) ? native : '';
+  const rows = r.rows.filter((q) => q.params[name]);
+  const d = displayUnit(full.value, grouped, filePresentation(f, f).units);
+  const v = rangeVerdict(r, name, (x) => `${x < 0 ? '−' : '+'}${fmt(Math.abs(x) * d.scale, 3)}${d.unit ? ` ${prettyUnit(d.unit)}` : ''}`);
+  if (all[det].parentSignature !== fit.analysis?.signature) out.append(warn('From an earlier fit; check again after changing the analysis.'));
+  const series = (side, label, color) => {
+    const q = rows.filter((x) => x.side === side);
+    return { type: 'scatter', mode: 'lines+markers', name: label, x: q.map((x) => 100 * x.dropped / r.points), y: q.map((x) => x.params[name].value * d.scale),
+      error_y: { type: 'data', array: q.map((x) => (Number.isFinite(x.params[name].error) ? x.params[name].error * d.scale : 0)), thickness: 1, width: 3, color }, line: { color, width: 1.5 }, marker: { color, size: 6 } };
+  };
+  // A refit that lost the parameter has a huge value or error; keep the axis on the ones that still know it.
+  const sane = rows.map((q) => q.params[name]).filter((q) => Number.isFinite(q.error) && q.error < 5 * Math.max(full.error || 0, Math.abs(full.value) * 0.02));
+  const lows = [full.value - (full.error || 0), ...sane.map((q) => q.value - q.error)], highs = [full.value + (full.error || 0), ...sane.map((q) => q.value + q.error)];
+  const lo = Math.min(...lows) * d.scale, hi = Math.max(...highs) * d.scale, pad = 0.08 * (hi - lo || Math.abs(hi) || 1);
+  out.append(field('Parameter', select(Object.keys(r.full), name, (x) => { s.rangeParam = x; emit('insp'); })),
+    note(v.text, v.level === 'warn' ? 'color:var(--warn)' : ''),
+    miniPlot(214, [series('start', 'start dropped', '#1D5FBF'), series('end', 'end dropped', '#D56722')], {
+      showlegend: true, legend: { orientation: 'h', x: 0, y: 1, yanchor: 'bottom', font: { size: 10 } }, margin: { l: 56, r: 10, t: 26, b: 48 },
+      xaxis: { title: { text: 'Points dropped [%]', standoff: 6 }, rangemode: 'tozero' }, yaxis: { title: { text: `${name}${d.unit ? ` [${prettyUnit(d.unit)}]` : ''}` }, range: [lo - pad, hi + pad], exponentformat: 'power' },
+      shapes: [{ type: 'rect', xref: 'paper', x0: 0, x1: 1, y0: (full.value - (full.error || 0)) * d.scale, y1: (full.value + (full.error || 0)) * d.scale, fillcolor: '#8a93a3', opacity: 0.22, line: { width: 0 }, layer: 'below' }] }),
+    note('Grey band: your fit ± its error.'));
+  const failed = r.rows.filter((q) => q.error).length;
+  if (failed) out.append(note(`${failed} of ${r.rows.length} refits could not be compared (${[...new Set(r.rows.map((q) => q.error).filter(Boolean))].slice(0, 2).join('; ')}).`));
+  out.append(h('details', {}, h('summary', {}, 'Method'), note(`The fits share most points, so they should agree far better than their ± errors suggest: chance alone moves a value by √(σ²fewer − σ²all) (Hausman 1978). A shift above ${r.limit}σ is reported; in simulated scans that follow the model this happens 1–2 % of the time. Passing does not prove the model: small drifts can go unnoticed.`)));
   return out;
 }
 

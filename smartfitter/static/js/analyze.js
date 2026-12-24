@@ -1078,12 +1078,13 @@ function fitTab(f) {
     h('button', { class: 'btn', style: 'flex:1;justify-content:center', disabled: busy, title: 'Fits subsets of the data and keeps the candidate that best describes the full trace', onclick: () => runFitScoped(f, { robust: true }) }, 'Robust fit', h('span', { class: 'kbd' }, 'Ctrl Shift F'))));
   if (kindOf(f) === '1d') out.append(iterationFitActions(f));
   const primaryResults = fit ? [resultCard(f, fit), planningCard(f, fit), paramCard(f, fit)].filter(Boolean) : [];
-  if (fit) out.append(...primaryResults, sci.bootstrapCard(f, fit, () => {
+  const fittedSpec = () => {
     const hs = f.fitHistory.find((e) => e.res === fit);
     const spec = clone(hs ? hs.spec : f.fitSpec); spec.robust = false;
     if (spec.model === 'CustomModel') spec.custom_spec = customSpec(spec);
     return spec;
-  }));
+  };
+  if (fit) out.append(...primaryResults, sci.bootstrapCard(f, fit, fittedSpec), kindOf(f) === '1d' ? sci.rangeCheckCard(f, fit, fittedSpec) : '');
   if (fam === 'ODMR' && kindOf(f) === '1d') out.append(sci.nvFieldCard(f, () => { const spec = clone(f.fitSpec); spec.robust = false; return spec; }));
   if (f.fitHistory.length > 1) out.append(historyCard(f));
   // Most-used first: model choice, then Run fit and its result; range/smoothing/options/presets/iterations follow.

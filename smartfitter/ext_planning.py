@@ -12,7 +12,7 @@ from nvfit import planning
 from . import core
 from .ext_iterations import lock_model_choice
 
-PREFERRED = ("T1", "T2", "T2_star", "tau", "f", "f1", "x0", "x0_1", "center_1")
+PREFERRED = ("T1", "T2", "T2_star", "f0", "tau", "f", "f1", "x0", "x0_1", "center_1")
 
 
 def _summary(fit, n):
