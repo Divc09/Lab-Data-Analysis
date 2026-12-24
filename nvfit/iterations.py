@@ -156,6 +156,7 @@ def combine_datasets(load: Callable, recipe: dict, mode: str) -> ExperimentDatas
             if len(common) < 5:
                 raise ValueError("Exact intersection has fewer than 5 measured x coordinates.")
         pooled = {key: [] for key in ("contrast", "signal", "reference")}
+        counted = []
         provenance = []
         retained = []
         for run, tr, x in zip(runs, traces, xs):
@@ -166,7 +167,11 @@ def combine_datasets(load: Callable, recipe: dict, mode: str) -> ExperimentDatas
             idx = np.array([np.flatnonzero(x == v)[0] for v in common])
             if not np.all(np.isfinite(m[idx])):
                 raise ValueError(f"{tr.file_name}: selected iterations contain missing/failed values on the pooled grid.")
-            provenance.extend(iteration_sources(selected))
+            sources = iteration_sources(selected)
+            provenance.extend(sources)
+            columns = [s["iteration"] - 1 for s in sources]
+            usable = tr.photon_counts is not None and max(columns) < tr.photon_counts["reference"].shape[1]
+            counted.append({key: v[idx][:, columns] for key, v in tr.photon_counts.items()} if usable else None)
             retained.append({"path": tr.source_path, "original_points": len(x), "retained_points": len(common),
                              "iterations": [s["iteration"] for s in iteration_sources(selected)]})
             for key in pooled:
@@ -183,7 +188,9 @@ def combine_datasets(load: Callable, recipe: dict, mode: str) -> ExperimentDatas
             meta.pop(key, None)
         seed = replace(base, source_path=recipe["path"], file_name=recipe["name"], x_ns=common.copy(), raw_x=common.copy(),
                        y=np.zeros(len(common)), signal=np.zeros(len(common)), reference=np.zeros(len(common)),
-                       y_sem=None, iteration_valid=None, metadata=meta, **matrices)
+                       y_sem=None, iteration_valid=None, metadata=meta, sample_index=None,
+                       photon_counts={key: np.concatenate([c[key] for c in counted], axis=1) for key in counted[0]} if all(counted) else None,
+                       **matrices)
         detectors[det] = selected_trace(seed, mode, None, recompute=True)
     return ExperimentDataset(recipe["path"], recipe["name"], first.detector_mode, first.available_detectors,
                              detectors, {}, {"combined_recipe": recipe})

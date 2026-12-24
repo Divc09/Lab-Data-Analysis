@@ -11,6 +11,7 @@ import numpy as np
 from scipy.io import loadmat
 
 from .matlab_objects import decode_loaded
+from .photon_noise import read_counts, take
 from .pulse_sequence import describe_sequence, read_sequence
 
 
@@ -54,6 +55,9 @@ class ExperimentTrace:
     detector_id: str = "detector1"
     detector_label: str = "Detector 1"
     available_detectors: tuple[str, ...] = ("detector1",)
+    sample_index: np.ndarray | None = None  # position of each point in the saved arrays
+    photon_counts: dict[str, np.ndarray] | None = None  # photon_noise.read_counts, one row per point
+    y_shot: np.ndarray | None = None  # shot noise of y, set for a fit
 
 
 @dataclass(frozen=True)
@@ -438,6 +442,7 @@ def _finalize_trace(
             # vector would shift values onto the wrong positions once samples were dropped.
             keep = sample_index < len(ax)
             x_ns = ax[sample_index[keep]]
+            sample_index = sample_index[keep]
             y = y[keep]
             signal = signal[keep]
             reference = reference[keep]
@@ -489,6 +494,7 @@ def _finalize_trace(
         iteration_valid=valid_iters_use,
         signal2d=signal2d,
         reference2d=reference2d,
+        sample_index=sample_index,
     )
 
 
@@ -1771,6 +1777,28 @@ def _snapshot_detector_ids(raw: dict[str, Any]) -> tuple[str, ...]:
     return ("detector1", "detector2") if has_detector2 else ("detector1",)
 
 
+def _attach_photon_counts(trace: ExperimentTrace, data: object) -> None:
+    """The counts behind each point of a 1D trace, when they reproduce the values the trace shows."""
+    if trace.scan_dim == "scan2d" or trace.sample_index is None or not hasattr(data, "acquisitionDiagnostics"):
+        return
+    second = trace.detector_id == "detector2"
+    rows = trace.sample_index
+    if trace.experiment_type == "TimeTrace":  # the time-trace loader already left out unmeasured points
+        rows = np.asarray((trace.metadata or {}).get("source_point_indices", []), dtype=int)[rows]
+    try:
+        counts = read_counts(data, getattr(data, "detector2Values" if second else "values"), int(second))
+    except (AttributeError, TypeError, ValueError):
+        return
+    if counts is None or not len(rows) or max(rows) >= len(counts["reference"]):
+        return
+    counts = take(counts, rows)
+    seen = np.isfinite(counts["reference"])
+    mean = np.divide(np.where(seen, counts["reference"], 0.0).sum(axis=1), seen.sum(axis=1), out=np.full(len(rows), np.nan), where=seen.any(axis=1))
+    both = np.isfinite(mean) & np.isfinite(trace.reference)
+    if both.any() and np.allclose(mean[both], trace.reference[both], rtol=1e-3):
+        trace.photon_counts = counts
+
+
 def _attach_detector_context(
     trace: ExperimentTrace,
     detector_id: str,
@@ -1905,11 +1933,10 @@ def load_experiment_dataset(path: str | Path, mode: DataMode = "contrast", raw: 
     detector_errors: dict[str, DetectorLoadFailure] = {}
     for detector_id in available_detectors:
         try:
-            detectors[detector_id] = _attach_detector_context(
-                loaders[detector_id](),
-                detector_id,
-                available_detectors,
-            )
+            trace = _attach_detector_context(loaders[detector_id](), detector_id, available_detectors)
+            if "Data" in raw:
+                _attach_photon_counts(trace, raw["Data"])
+            detectors[detector_id] = trace
         except Exception as exc:
             detector_errors[detector_id] = _detector_failure(detector_id, exc, metadata)
 

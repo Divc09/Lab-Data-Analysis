@@ -44,7 +44,7 @@ function livePanel(p) {
 // Everything that changes what a panel shows, for its own file and the files compared on it.
 const signature = (p) => JSON.stringify([p.path, ...(p.overlays || [])].map((path) => {
   const f = S.files[path], fit = f?.fit?.[p.det];
-  return f ? [f.mode, f.proc, f.style, f.layers, f.display, f.styleMode, f.errorMode, f.map, f.pins, fit?.model, fit?.params?.map((q) => q.value)] : null;
+  return f ? [f.mode, f.proc, f.style, f.layers, f.display, f.styleMode, f.errorMode, f.errorSource, f.map, f.pins, fit?.model, fit?.params?.map((q) => q.value)] : null;
 }));
 
 function setFrozen(p, frozen) {

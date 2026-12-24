@@ -537,6 +537,8 @@ def _rabi_fit_weights(trace: "ExperimentTrace | None", x: np.ndarray, *, enabled
         return None
     weights = 1.0 / np.square(sem)
     weights = weights / float(np.median(weights))
+    if (trace.metadata or {}).get("weights_from") == "shot":
+        return weights  # known from the photon counts, not estimated from a few iterations
     # Pointwise SEM from only a few iterations is itself noisy.  Unlimited
     # inverse-variance weights let one accidentally small SEM dominate the
     # waveform.  Winsorize and shrink the precision toward equal weighting;

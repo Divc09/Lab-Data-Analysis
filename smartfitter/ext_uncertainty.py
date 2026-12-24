@@ -53,7 +53,9 @@ def bootstrap(ws, path, detector, mode, proc, spec, n_boot=200):
 
     def fit_callable(xx, yy, sem):
         xx = np.asarray(xx, float)
-        sem = aligned_sem(tr, xx) if sem is None else np.asarray(sem, float)  # residual mode: keep the data SEM
+        # Residual mode keeps the data SEM; shot noise does not depend on which iterations were drawn.
+        fixed = sem is None or (tr.metadata or {}).get("weights_from") == "shot"
+        sem = aligned_sem(tr, xx) if fixed else np.asarray(sem, float)
         t = dataclasses.replace(tr, x_ns=xx, y=np.asarray(yy, float), y_sem=sem)
         return core.fit_dispatch(t, xx, yy, exp_type, cfg, locks, spec)[0]
 

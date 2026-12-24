@@ -2,7 +2,7 @@ import { finiteExtent } from './numeric.js';
 // Analyze workspace: 1D experiments, time traces and 2D maps, with their inspectors.
 import { call } from './api.js';
 import { canonical, sourcePath } from './analysisidentity.js';
-import { S, emit, active, commit, markDirty, loadData, detLabel, defaultFitSpec, syncOverlays, syncOverlay, removeOverlay, subscribe, recordResult, resultFreshness, currentResult, envelopeFor, followFinalFile, traceSelection, sampleSelection, openFile } from './state.js';
+import { S, emit, active, commit, markDirty, loadData, detLabel, defaultFitSpec, syncOverlays, syncOverlay, removeOverlay, subscribe, recordResult, resultFreshness, currentResult, envelopeFor, followFinalFile, traceSelection, sampleSelection, openFile, errorBars } from './state.js';
 import { openOverlayPicker, browseOverlays } from './overlaypicker.js';
 import { isNormalizedT1, isDirectT1, t1Normalization, displaySpace, displayProvenance } from './fitdisplay.js';
 import { h, mount, icon, seg, select, input, check, field, fmt, fmtPm, fmtCounts, num, toast, clone, tag, typeName, basename, dirname, stem, contextMenu } from './util.js';
@@ -331,10 +331,10 @@ function toolbar(f) {
   } else {
     // Only layers this file can show: a chip that could never turn on (no fit yet, no per-point SEM, a single
     // iteration) is left out instead of sitting greyed out, which keeps the row to one line.
-    const its = d?.iterations;
+    const its = d?.iterations, bars = errorBars(d, f.errorSource);
     chips.append(
       layerChip(f, 'data', 'Data', '#5A9BEA'), fit ? layerChip(f, 'fit', 'Fit', '#F08A3C') : null,
-      d?.proc?.sem ? layerChip(f, 'band', f.errorMode === 'bars' ? '± SEM bars' : '± SEM', '#3D5E8C', { tall: true, title: 'Standard error of the mean across iterations' }) : null,
+      bars ? layerChip(f, 'band', `± ${bars.name}${f.errorMode === 'bars' ? ' bars' : ''}`, '#3D5E8C', { tall: true, title: bars.kind === 'shot' ? 'Shot noise of the photon counts saved with every point: the least error the measurement can have. Plot tab: band or bars, and which error.' : 'Standard error of the mean across iterations. Plot tab: band or bars, and which error.' }) : null,
       fit ? layerChip(f, 'res', 'Residuals') : null, layerChip(f, 'smooth', 'Smoothed', '#222'),
       its?.count > 1 ? h('button', { class: `chip ${f.layers.iter ? 'on' : ''}`, title: sharedLayerTitle(f, 'Show individual iterations (choose which in Process)'),
         onclick: (e) => { sharedLayerClick(f, e); f.layers.iter = !f.layers.iter; emit(); } }, 'Iterations ', h('span', { class: 'mono dim' }, its.selected.length)) : null,
@@ -672,6 +672,7 @@ function dataTable(f) {
     cols.push(tt ? x : xDisplay(f, comparisonFiles(f)).transform(x)); head.push(`x${tag} (${xt})`);
     cols.push(d.proc.y || []); head.push(`y${tag} (${tt ? `${detLabel(f, det)}${f.info.unit ? ` [${f.info.unit}]` : ''}` : `${MODE_LABEL[f.mode]} [${f.mode === 'contrast' ? 'dimensionless' : f.info.unit || 'a.u.'}] · processed, not normalized · ${iterationProvenance(f)}`})`);
     if (d.proc.sem) { cols.push(d.proc.sem); head.push(`sem${tag}`); }
+    if (d.proc.shot) { cols.push(d.proc.shot); head.push(`shot_noise${tag}`); }
     if (d.proc.smooth) { cols.push(d.proc.smooth); head.push(`smoothed${tag} (${d.proc.smoothing_window ?? f.proc.smooth} pt)`); }
     if (fit?.x && fit.y_fit) {
       const same = fit.x.length === x.length && fit.x.every((v, i) => Math.abs(v - x[i]) <= 1e-9 * Math.max(1, Math.abs(v)));
@@ -733,8 +734,8 @@ function readout(f) {
     const sched = tm?.scheduled?.[p.i], late = tm?.lateness?.[p.i];
     row.append(h('span', { class: 'mono dim' }, `sample ${p.i + 1} · scheduled ${Number.isFinite(Number(sched)) ? fmt(Number(sched), 5) + ' s' : 'n/a'} · lateness ${Number.isFinite(Number(late)) ? fmt(Number(late), 3) + ' s' : 'n/a'} · ${retry ? `${retry.count} retry` : 'no retry'}`));
   } else {
-    const sem = d?.proc?.sem?.[p.i];
-    if (sem) row.append(h('span', { class: 'mono dim' }, `± ${fmt(sem, 3)} SEM`));
+    const bars = errorBars(d, f.errorSource), err = bars?.values[p.i];
+    if (err) row.append(h('span', { class: 'mono dim' }, `± ${fmt(err, 3)} ${bars.name}`));
     if (fit) { const nativeX = xDisplay(f, comparisonFiles(f)).inverse(p.x); const j = fit.x.findIndex((v) => Math.abs(v - nativeX) < 1e-9 * Math.max(1, Math.abs(v))); if (j >= 0) row.append(h('span', { class: 'mono dim' }, `fit ${fmt(fit.y_fit[j], 6)}`)); }
     if (f.pins.length > 1) { const q = f.pins[f.pins.length - 2]; row.append(h('span', { class: 'mono dim' }, `Δx ${fmt(p.x - q.x, 6)} · Δy ${fmt(p.y - q.y, 5)}`)); }
     row.append(h('span', { class: 'sp' }), h('button', { class: 'btn sm', onclick: () => excludePins(f) }, `Exclude ${f.pins.length > 1 ? f.pins.length + ' points' : 'point'}`));
@@ -1037,7 +1038,7 @@ function levelCard(f) {
   const d = displayValue(v.mean, v.sem, f.mode === 'contrast' ? '' : f.info.unit || '', filePresentation(f, f));
   return h('div', { class: 'card pad' }, h('div', { class: 'lbl' }, `Mean ${MODE_LABEL[f.mode].toLowerCase()}${f.info.detectors.length > 1 ? ` · ${detLabel(f, f.detector)}` : ''}`),
     h('div', { class: 'metric' }, h('div', { class: 'val' }, d.withUnit || d.text)),
-    h('div', { class: 'note' }, `Over ${v.points} point${v.points > 1 ? 's' : ''}${v.iterations ? `; ± is the standard error from ${v.iterations} iterations` : ''}.`));
+    h('div', { class: 'note' }, `Over ${v.points} point${v.points > 1 ? 's' : ''}${v.sem_from === 'iterations' ? `; ± is the standard error from ${v.iterations} iterations` : v.sem_from === 'shot' ? '; ± is the shot noise of the saved photon counts' : ''}.`));
 }
 
 const scanNote = (i) => i.metadata?.scan_notes || i.metadata?.notes || '';
@@ -1165,7 +1166,7 @@ function resultCard(f, fit) {
       h('span', { class: 'k', title: 'Root-mean-square residual, in the y units of the fitted data. Compare it with the point-to-point noise: about equal is good; much larger means the model misses structure.' }, 'RMSE'), h('span', { class: 'v' }, fmt(fit.rmse, 4)),
       sci.dwRow(fit),
       h('span', { class: 'k', title: 'Information criteria: n·ln(RSS/n) plus a penalty per free parameter (AIC 2k, BIC k·ln n; BIC penalises extra parameters more). Only differences matter, and only between fits of the same data and range. Lower is better: Δ ≳ 2 is a mild preference, Δ ≳ 10 is strong. Use them to choose between models (e.g. 1 vs 2 peaks), not to judge one fit on its own.' }, 'AIC / BIC'), h('span', { class: 'v' }, `${fmt(fit.aic, 5)} / ${fmt(fit.bic, 5)}`),
-      h('span', { class: 'k', title: 'Number of fitted parameters sitting on a bound. Should be 0. A hit means the true best value may lie outside the allowed range and that parameter (and its error bar) is unreliable: widen the bound or fix the parameter.' }, 'Bound hits'), h('span', { class: 'v' }, String(fit.bound_hits)), sci.weightsRows(fit), sci.chi2Rows(fit)),
+      h('span', { class: 'k', title: 'Number of fitted parameters sitting on a bound. Should be 0. A hit means the true best value may lie outside the allowed range and that parameter (and its error bar) is unreliable: widen the bound or fix the parameter.' }, 'Bound hits'), h('span', { class: 'v' }, String(fit.bound_hits)), sci.weightsRows(fit), sci.chi2Rows(fit), sci.shotRow(fit)),
     sci.chi2Note(fit),
     residualNote(f, fit),
     fit.status !== 'PASS' ? h('div', { class: 'note', style: 'color:var(--warn)' }, fit.reason) : null,
@@ -1196,11 +1197,28 @@ function rangesCard(f, fit, lines) {
     h('div', { class: 'note' }, 'Each value is moved away from the best one while the other parameters are refitted, until the fit is worse than noise allows (profile likelihood). A side without a limit means these data cannot rule out any larger (or smaller) value. Like the ± errors, this assumes the model is right and the noise independent from point to point.'));
 }
 
+// When a fit leaves more than shot noise, the server tries the next model of the same kind (one more ODMR line, a
+// stretched exponential). It is offered here only when it clearly does better; the accepted fit is never replaced.
+const alternatives = new WeakMap(); // fit -> null while asking, then { found }
+function alternativeNote(f, fit) {
+  if (!sci.failsShotNoise(fit) || !/^(ODMR|T1)/.test(fit.model) || fit.analysis?.settings?.robust) return null;
+  if (!alternatives.has(fit)) {
+    alternatives.set(fit, null);
+    call('fit_alternative', { path: f.path, detector: f.detector, mode: f.mode, proc: f.proc, spec: fit.analysis?.settings || f.fitSpec }, { quiet: true })
+      .then((found) => alternatives.set(fit, { found }), () => alternatives.set(fit, { found: null })).finally(() => emit('insp'));
+  }
+  const a = alternatives.get(fit)?.found;
+  if (!a) return null;
+  return h('div', { class: 'card pad', style: 'display:flex;flex-direction:column;gap:6px' },
+    h('div', { class: 'note', style: 'color:var(--text)' }, `With ${a.label} the residuals drop to ${fmt(a.new_ratio, 3)}× shot noise (BIC lower by ${fmt(a.bic_gain, 3)}).`),
+    h('div', { class: 'row' }, h('button', { class: 'btn sm', disabled: !!f.fitting, onclick: () => { commit('fit settings'); Object.assign(f.fitSpec, a.patch); runFit(f); } }, `Fit ${a.label}`)));
+}
+
 // The residual verdict with a way to look: show the residual panel, and pin the outliers so they can be judged
 // (and excluded, if there is a reason to) on the plot.
 function residualNote(f, fit) {
   const shown = kindOf(f) === '1d' ? xDisplay(f, comparisonFiles(f)) : { transform: (x) => x, unit: f.info.x_unit || 's' };
-  const v = sci.residualVerdict(fit, (x) => `${fmt(shown.transform([x])[0], 5)} ${prettyUnit(shown.unit || '')}`.trim());
+  const v = sci.residualVerdict(fit, (x) => `${fmt(shown.transform([x])[0], 5)} ${prettyUnit(shown.unit || '')}`.trim(), f.data[f.detector]?.noise);
   if (!v) return null;
   const xs = f.data[f.detector]?.proc?.x || [];
   const at = v.outliers.map((o) => xs.findIndex((x) => Math.abs(x - o.x) <= 1e-9 * Math.max(1, Math.abs(o.x)))).filter((i) => i >= 0);
@@ -1212,9 +1230,20 @@ function residualNote(f, fit) {
   };
   return h('div', { style: 'display:flex;flex-direction:column;gap:6px' },
     v.lines.map((t) => h('div', { class: 'note', style: v.level === 'warn' ? 'color:var(--warn)' : '' }, t)),
+    alternativeNote(f, fit),
     v.level === 'warn' ? h('div', { class: 'row wrap', style: 'gap:6px' },
       f.layers.res ? null : h('button', { class: 'btn sm', onclick: () => { f.layers.res = true; f.layersTouched = true; emit(); } }, 'Show residuals'),
       at.length ? h('button', { class: 'btn sm', title: 'Pins the points on the plot. Pinned points can be excluded from the bar under the plot.', onclick: mark }, `Mark ${at.length === 1 ? 'the point' : 'the points'} on the plot`) : null) : null);
+}
+
+// How the uncertainty is drawn, and which one, when the file has both.
+export function uncertaintyFields(f) {
+  const p = f.data[f.detector]?.proc, set = (patch) => { commit('uncertainty'); Object.assign(f, patch); f.layers.band = true; emit(); };
+  const both = p?.sem && p?.shot, noise = f.data[f.detector]?.noise;
+  return h('div', { class: 'f', style: 'gap:8px' }, field('Uncertainty', seg([['band', 'Band'], ['bars', 'Error bars']], f.errorMode, (errorMode) => set({ errorMode }))),
+    both ? field('Which error', seg([['sem', 'Iteration SEM'], ['shot', 'Shot noise']], f.errorSource === 'shot' ? 'shot' : 'sem', (errorSource) => set({ errorSource })),
+      { title: 'Iteration SEM: from how much the iterations differ, so it includes drift, but it is a rough estimate with few iterations. Shot noise: from the photons counted at every point, the least error possible.' }) : null,
+    noise ? h('div', { class: 'note' }, sci.noiseText(noise)) : null);
 }
 
 function slidesTable(f, fit) {
@@ -1466,7 +1495,7 @@ function plotTab(f) {
     kindOf(f) === '1d' ? field('Results box', seg([['off', 'Off'], ['compact', 'Compact'], ['pm', 'With errors']], !f.layers.results ? 'off' : (s.results.format === 'pm' ? 'pm' : 'compact'),
       (v) => { commit('results box'); f.layers.results = v !== 'off'; st.results = { ...(st.results || {}), format: v === 'pm' ? 'pm' : 'sig4' }; emit(); })) : null,
     kindOf(f) === '1d' ? displayControls(f) : null,
-    kindOf(f) === '1d' ? field('Uncertainty', seg([['band', 'Band'], ['bars', 'Error bars']], f.errorMode, (v) => { f.errorMode = v; f.layers.band = true; emit(); })) : null,
+    kindOf(f) === '1d' ? uncertaintyFields(f) : null,
     h('div', { class: 'g3' }, field('Width (in)', input(s.width_in, (v) => set({ width_in: num(v) || 8.5 }), { numeric: true })), field('Height (in)', input(s.height_in, (v) => set({ height_in: num(v) || 5.5 }), { numeric: true })), field('DPI', input(s.dpi, (v) => set({ dpi: num(v) || 300 }), { numeric: true }))),
     h('div', { class: 'row wrap' }, check('Grid', s.grid, (v) => set({ grid: v })), check('Mirror ticks', s.mirror, (v) => set({ mirror: v })), kindOf(f) === '1d' ? check('Residual panel', f.layers.res, (v) => { f.layers.res = v; emit(); }) : null),
     h('button', { class: 'btn block', onclick: () => { S.editor.open = true; emit(); } }, 'Open full plot editor'),

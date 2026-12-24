@@ -6,6 +6,7 @@ from typing import Literal
 
 import numpy as np
 
+from .photon_noise import FIT_RATIO, exceeds_shot_noise
 
 ProfileName = Literal[
     "Ramsey",
@@ -220,15 +221,19 @@ def _listed(names) -> str:
     return " and ".join([", ".join(names[:-1]), names[-1]] if len(names) > 1 else names)
 
 
-def classify_status(*, r2: float, bound_hits: int, profile: FitProfile, on_bound=(), open_ended=()) -> tuple[str, str]:
-    """``on_bound``: names from ``reported_on_bound``; ``open_ended``: names from ``undetermined``."""
+def classify_status(*, r2: float, bound_hits: int, profile: FitProfile, on_bound=(), open_ended=(), shot=None) -> tuple[str, str]:
+    """``on_bound``: names from ``reported_on_bound``; ``open_ended``: names from ``undetermined``; ``shot``:
+    ``photon_noise.fit_check`` of a contrast fit (counts also move with the laser, so they are not judged by it)."""
     if r2 < profile.r2_min:
-        return "FAIL", f"R^2 below profile minimum ({r2:.3f} < {profile.r2_min:.3f})"
+        noisy = f"; the points scatter only {shot['ratio']:.3g}x their shot noise around it, so the signal is small rather than the model wrong" if shot and shot["ratio"] <= FIT_RATIO else ""
+        return "FAIL", f"R^2 below profile minimum ({r2:.3f} < {profile.r2_min:.3f}){noisy}"
     if bound_hits > profile.max_bound_hits:
         return "WARN", f"Many bound hits ({bound_hits})"
     if on_bound:
         return "WARN", f"{_listed(on_bound)} stopped at the allowed limit, so the data do not determine it"
     if open_ended:
         return "WARN", f"{_listed(open_ended)} is not determined by these data: it is less than two errors from zero"
+    if exceeds_shot_noise(shot):
+        return "WARN", f"Points scatter {shot['ratio']:.3g}x their shot noise around the fit: the model misses something"
     return "PASS", "Quality checks passed"
 

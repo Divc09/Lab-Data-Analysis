@@ -368,7 +368,14 @@ export function refreshCompareItems() {
 
 // ---- undo / redo: snapshots of the analysis-relevant parts of the active file ----
 const undoStack = [], redoStack = [];
-const SNAP_KEYS = ['mode', 'detector', 'proc', 'fitSpec', 'fit', 'fitByMode', 'fitStale', 'layers', 'layersTouched', 'styleMode', 'errorMode', 'style', 'map', 'spots', 'spotRemoved', 'tt', 'compareDetectors', 'pins', 'measure', 'display', 'xrange', 'yrange', 'sample', 'reportKeys', 'iterationFits', 'iterationSensitivity', 'iterationView', 'iterationFitsStale', 'compareSet'];
+// Error bars of one detector's plotted points: the scatter between iterations, or the shot noise of the saved photon
+// counts. `source` is 'sem' or 'shot'; the other one is used when a file has only that.
+export function errorBars(d, source) {
+  const p = d?.proc, kind = (source === 'shot' ? ['shot', 'sem'] : ['sem', 'shot']).find((k) => p?.[k]);
+  return kind ? { kind, values: p[kind], name: kind === 'shot' ? 'shot noise' : 'SEM' } : null;
+}
+
+const SNAP_KEYS = ['mode', 'detector', 'proc', 'fitSpec', 'fit', 'fitByMode', 'fitStale', 'layers', 'layersTouched', 'styleMode', 'errorMode', 'errorSource', 'style', 'map', 'spots', 'spotRemoved', 'tt', 'compareDetectors', 'pins', 'measure', 'display', 'xrange', 'yrange', 'sample', 'reportKeys', 'iterationFits', 'iterationSensitivity', 'iterationView', 'iterationFitsStale', 'compareSet'];
 const fileSnap = (f) => clone(Object.fromEntries(SNAP_KEYS.map((k) => [k, f[k]])));
 const snap = (f) => ({ path: f.path, state: fileSnap(f), states: Object.fromEntries(Object.values(S.files).map((o) => [o.path, fileSnap(o)])), overlays: [...S.overlays], overlaySlots: { ...S.overlaySlots } });
 
@@ -439,6 +446,7 @@ export function sessionDoc() {
     layers: f.layers,
     styleMode: f.styleMode,
     errorMode: f.errorMode,
+    errorSource: f.errorSource,
     style: f.style,
     map: f.map,
     spotOpts: f.spotOpts,

@@ -1,5 +1,5 @@
 // 1D figure builder (pulse experiments, line scans) and time-trace figure builder.
-import { S, detLabel, plotFile } from './state.js';
+import { S, detLabel, plotFile, errorBars } from './state.js';
 import { paletteColors, baseStyle, baseLayout, axisLayout, legendLayout, scatterTrace, resultsAnnotation, userDecorations, friendlyAxis, MODE_LABEL, seriesStyle, autoBoxes } from './plotstyle.js';
 
 import { displaySpace, displaySeries, isNormalizedT1, isDirectT1, toOriginal, toNormalized, normScale } from './fitdisplay.js';
@@ -86,14 +86,15 @@ export function figure1D(f, { forExport = false } = {}) {
   const x = TX(xr), y = TY(yr);
 
   // uncertainty
-  const semByX = new Map((d.proc.x || []).map((v, i) => [v, d.proc.sem?.[i]]));
-  const sem = d.proc.sem && (space === 'original' || (space === 'normalized' && shown.normalization))
+  const bars = errorBars(d, f.errorSource);
+  const semByX = new Map((d.proc.x || []).map((v, i) => [v, bars?.values[i]]));
+  const sem = bars && (space === 'original' || (space === 'normalized' && shown.normalization))
     ? xr.map((v) => { const s = semByX.get(v); return s == null ? NaN : s / (space === 'normalized' ? normScale(shown.normalization) : 1); }) : null;
   if (L.band && sem) {
     if (f.errorMode === 'bars') {
       // drawn on the data trace below
     } else {
-      const s = seriesStyle(st, 'band', { name: '±1 SEM', color: pal[0] });
+      const s = seriesStyle(st, 'band', { name: `±1 ${bars.name}`, color: pal[0] });
       traces.push({ type: 'scatter', x: [...x, ...[...x].reverse()], y: [...y.map((v, i) => v + sem[i]), ...y.map((v, i) => v - sem[i]).reverse()],
         fill: 'toself', fillcolor: hexA(s.color, 0.16), line: { width: 0 }, name: s.name, hoverinfo: 'skip', showlegend: s.legend, visible: s.visible === false ? 'legendonly' : true, meta: { key: 'band' } });
     }
@@ -163,8 +164,9 @@ export function figure1D(f, { forExport = false } = {}) {
     if (cfg.axis === 'right') rightSeries.push(cfg.label);
     const od = o.data[odet], oy = TY(os.y);
     let osem = null;
-    if (cfg.err && cfg.err !== 'none' && od?.proc?.sem && (space === 'original' || (space === 'normalized' && os.normalization))) {
-      const m = new Map((od.proc.x || []).map((v, i) => [v, od.proc.sem[i]]));
+    const obars = cfg.err && cfg.err !== 'none' ? errorBars(od, f.errorSource) : null;
+    if (obars && (space === 'original' || (space === 'normalized' && os.normalization))) {
+      const m = new Map((od.proc.x || []).map((v, i) => [v, obars.values[i]]));
       osem = os.x.map((v) => { const s = m.get(v); return s == null ? NaN : s / (space === 'normalized' ? normScale(os.normalization) : 1); });
     }
     // Iterations and smoothed curve use this file's own selection and smoothing window, drawn in its colour.
@@ -179,7 +181,7 @@ export function figure1D(f, { forExport = false } = {}) {
       { name: `${cfg.label} · smoothed (${od.proc.smoothing_window ?? o.proc.smooth} pt)`, color: cfg.color, mode: 'lines', width: 2.4 }, TX(nonNull(od.proc.x), o.info.x_unit || ''), oY(od.proc.smooth),
       { showlegend: false, legendgroup: p, opacity: 0.75, ...yx }));
     if (osem && cfg.err === 'band' && cfg.data) traces.push({ type: 'scatter', x: [...ox, ...[...ox].reverse()], y: [...oy.map((v, i) => v + osem[i]), ...oy.map((v, i) => v - osem[i]).reverse()],
-      fill: 'toself', fillcolor: hexA(cfg.color, 0.15), line: { width: 0 }, name: `${cfg.label} ±1 SEM`, showlegend: false, hoverinfo: 'skip', legendgroup: p, meta: { key: `ovband:${p}` }, ...yx });
+      fill: 'toself', fillcolor: hexA(cfg.color, 0.15), line: { width: 0 }, name: `${cfg.label} ±1 ${obars.name}`, showlegend: false, hoverinfo: 'skip', legendgroup: p, meta: { key: `ovband:${p}` }, ...yx });
     traces.push(scatterTrace(st, `ov:${p}`, { name: label, color: cfg.color, mode: cfg.mode, marker: cfg.marker, dash: cfg.dash }, ox, oy,
       { visible: cfg.data, showlegend: cfg.legend && (cfg.data || !hasFit), legendgroup: p,
         ...(osem && cfg.err === 'bars' ? { error_y: { type: 'data', array: osem, visible: true, thickness: 1, width: 2, color: hexA(cfg.color, 0.65) } } : {}), ...yx,

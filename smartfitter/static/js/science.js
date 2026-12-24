@@ -107,17 +107,20 @@ async function run(f, key, fn) {
 // Rabi keeps its own switch (sem_weights, default on); every other model uses sem_weights_all (default off).
 export function weightsField(f, set, fam) {
   const key = fam === 'Rabi' ? 'sem_weights' : 'sem_weights_all';
-  return [field('Weights', seg([[false, 'None (equal)'], [true, 'Iteration SEM']], !!f.fitSpec[key], (v) => set({ [key]: v })),
-    { title: 'None: every point counts equally and errors come from the residual scatter. Iteration SEM: weighted least squares with the per-point SEM of the iteration mean; errors come from the SEM and reduced χ² is reported. Needs per-iteration data in the file. The two can give different values; say which one a number came from.' }),
+  const p = f.data[f.detector]?.proc, now = !f.fitSpec[key] ? 'none' : f.fitSpec.weights_from === 'shot' ? 'shot' : 'sem';
+  return [field('Weights', seg([['none', 'None (equal)'], ...(p?.sem || now === 'sem' || !p?.shot ? [['sem', 'Iteration SEM']] : []), ...(p?.shot || now === 'shot' ? [['shot', 'Shot noise']] : [])], now,
+    (v) => set({ [key]: v !== 'none', weights_from: v === 'shot' ? 'shot' : undefined })),
+    { title: 'Shot noise: weighted by the photons counted at every point, which also works with one iteration. None: every point counts equally and errors come from the residual scatter. Iteration SEM: weighted least squares with the per-point SEM of the iteration mean; errors come from the SEM and reduced χ² is reported. Needs per-iteration data in the file. The two can give different values; say which one a number came from.' }),
     f.fitSpec.fit_smoothed ? h('div', { class: 'note' }, 'Ignored while fitting smoothed data (SEM weighting is disabled for smoothed fits).') : null];
 }
 // kv rows for the result card: which weighting the fit actually used.
 export function weightsRows(fit) {
   const applied = fit?.extras?.sem_weights_applied;
   const tail = fit?.extras?.tail_weights; // Ramsey fits count late points less
-  const v = applied === true ? 'Iteration SEM' : applied === false ? 'None (no per-iteration SEM in file)' : 'None (equal)';
+  const kind = fit?.weights_from === 'shot' ? 'Shot noise' : 'Iteration SEM';
+  const v = applied === true ? kind : applied === false ? `None (${kind === 'Shot noise' ? 'no photon counts' : 'no per-iteration SEM'} for these points)` : 'None (equal)';
   return [h('span', { class: 'k', title: `Weighting used by this fit result (not the current setting).${tail ? ' Ramsey fits also count late points less.' : ''}` }, 'Weights'),
-    h('span', { class: 'v' }, tail ? `${applied === true ? 'Iteration SEM; ' : ''}${tail}` : v)];
+    h('span', { class: 'v' }, tail ? `${applied === true ? `${kind}; ` : ''}${tail}` : v)];
 }
 
 // Durbin–Watson beside the value this model would give for pure noise, which is 2 only when nothing is fitted.
@@ -128,15 +131,35 @@ export function dwRow(fit) {
 }
 
 // What the residuals say, in words. Returns { level: 'ok' | 'warn', lines: [text], outliers }, or null without a check.
-export function residualVerdict(fit, xText = (x) => fmt(x, 5)) {
+// `noise`: the scatter between iterations over the shot noise, when the file has several iterations.
+export const SHOT_LIMIT = 1.3;
+export const failsShotNoise = (fit) => !!fit?.shot_check && fit.shot_check.p < 0.001 && fit.shot_check.ratio > SHOT_LIMIT;
+export function residualVerdict(fit, xText = (x) => fmt(x, 5), noise = null) {
   const c = fit?.residual_check;
   if (!c || c.p_low === null || c.p_low === undefined) return null;
   if (fit.provenance?.fit_target === 'smoothed') return { level: 'ok', outliers: [], lines: ['Smoothing correlates neighbouring points, so the residual check does not apply to this fit.'] };
   const lines = [], chance = (p) => (p < 0.001 ? '< 0.1%' : `${fmt(100 * p, 2)}%`);
   if (c.p_low < 0.01) lines.push(`Neighbouring residuals follow each other (chance from noise alone: ${chance(c.p_low)}). The model misses a feature or a drift, and the quoted errors are probably too small.`);
   else if (c.p_high < 0.01) lines.push(`Residuals alternate from point to point more than noise does (chance: ${chance(c.p_high)}).`);
+  const shot = fit.shot_check;
+  if (failsShotNoise(fit)) lines.push(`The points scatter ${fmt(shot.ratio, 3)}× their shot noise around the fit. ${noise && noise.ratio < 1.15 ? 'The iterations agree with each other to within shot noise, so the curve really has a different shape from the model.' : 'Counting noise alone does not explain what is left.'}`);
   if (c.outliers.length) lines.push(`${c.outliers.length === 1 ? 'One point is' : `${c.outliers.length} points are`} far from the fit: ${c.outliers.slice(0, 4).map((o) => `x = ${xText(o.x)} (${Math.abs(o.t) > 20 ? 'over 20' : fmt(Math.abs(o.t), 2)}σ)`).join(', ')}${c.outliers.length > 4 ? ` and ${c.outliers.length - 4} more` : ''}.`);
-  return lines.length ? { level: 'warn', lines, outliers: c.outliers } : { level: 'ok', outliers: [], lines: ['Residuals look like independent noise, with no outliers.'] };
+  return lines.length ? { level: 'warn', lines, outliers: c.outliers } : { level: 'ok', outliers: [], lines: [shot && shot.ratio <= SHOT_LIMIT ? `Residuals look like independent noise at ${fmt(shot.ratio, 2)}× the shot noise, with no outliers.` : 'Residuals look like independent noise, with no outliers.'] };
+}
+
+// Residual scatter over the shot noise of the saved photon counts: an absolute goodness of fit that needs no weights.
+export function shotRow(fit) {
+  const c = fit?.shot_check;
+  if (!c) return [];
+  return [h('span', { class: 'k', title: `How far the points scatter around the fit, in units of their shot noise (${fmt(c.sigma, 2)} per point, from the saved photon counts). About 1: the fit leaves nothing but counting noise. Well above 1: the model misses something, or the signal drifted. Expect 1 ± ${fmt(1 / Math.sqrt(2 * c.dof), 2)}.` }, 'Residual / shot noise'),
+    h('span', { class: 'v' }, fmt(c.ratio, 3))];
+}
+// One sentence on the scatter between iterations. More than shot noise means drift or an unstable laser.
+export function noiseText(n) {
+  const r = `${fmt(n.ratio, 3)} ± ${fmt(n.error, 1)}`;
+  if (n.ratio - 3 * n.error <= 1.05) return `Iterations scatter ${r}× the shot noise: counting noise explains it, so only more photons will shrink the errors.`;
+  const level = n.ratio_steady && n.ratio_steady < 0.75 * n.ratio;
+  return `Iterations scatter ${r}× the shot noise: ${level ? `mostly because the whole curve moves up and down between iterations (${fmt(n.ratio_steady, 3)}× without that)` : 'something besides counting noise varies between iterations'}.`;
 }
 
 // kv rows for the result card (empty when the fit has no reduced chi-squared).
@@ -149,7 +172,7 @@ export function chi2Rows(fit) {
 export function chi2Note(fit) {
   const c = fit?.extras?.reduced_chi2;
   if (c === undefined || c === null || !Number.isFinite(c)) return null;
-  return note(`reduced χ² = ${fmt(c, 3)}: ≈ 1 is good; ≫ 1 means the model misses structure or the iteration SEM underestimates the noise.`
+  return note(`reduced χ² = ${fmt(c, 3)}: ≈ 1 is good; ≫ 1 means the model misses structure or the errors used as weights are too small.`
     + (c > 3 ? ' Analytic ± errors are probably optimistic here.' : ''));
 }
 

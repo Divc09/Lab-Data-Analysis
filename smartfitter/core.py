@@ -38,6 +38,7 @@ from nvfit.fit_engine import FitResult
 from nvfit.prepared_fit import PreparedFit, evaluate_result
 from nvfit.analysis_identity import analysis_descriptor, result_envelope, source_path
 from nvfit.units import compatibility, trace_units, unit_scale
+from nvfit.photon_noise import excess_noise, fit_check, mean_columns, shot_sem
 from nvfit.fit_workflows import FitWorkflowConfig, aligned_sem, fit_non_ramsey
 from nvfit.io_mat import DETECTOR_LABELS, ExperimentDataset, ExperimentTrace, load_experiment_dataset, load_mat_file
 from nvfit.iterations import (
@@ -785,6 +786,11 @@ def trace_payload(ws: Workspace, path: str, detector: str | None, mode: str, pro
     elif sem is not None and len(ps.source_groups) == len(ps.analysis_y) and not steps:
         proc_sem = np.array([math.sqrt(float(np.nansum(sem[g] ** 2))) / max(1, len(g)) for g in ps.source_groups])
     effective_window = smoothing_window(len(ps.analysis_y), smooth_w)
+    # Shot noise of the same means, from the photon counts saved with every measurement.
+    counts = None if out.get("baseline_note") else tr.photon_counts
+    chosen = indices if proc.get("iterations") is not None or info.get("combined") else None
+    columns = mean_columns(original.metadata, mode, chosen)
+    proc_shot = None if steps else shot_sem(counts, mode, columns, ps.source_groups)
     provenance = {
         "selected_iterations": [i + 1 for i in indices],
         "iteration_count": len(indices),
@@ -818,6 +824,7 @@ def trace_payload(ws: Workspace, path: str, detector: str | None, mode: str, pro
                 "groups": [g.tolist() for g in ps.source_groups],
                 "derived": list(ps.derived),
                 "sem": arr(proc_sem),
+                "shot": arr(proc_shot),
                 "sd": arr(proc_sd),
                 "smooth": arr(smooth_trace(ps.analysis_y, smooth_w)) if effective_window > 1 else None,
                 "smoothing_window": effective_window,
@@ -840,12 +847,16 @@ def trace_payload(ws: Workspace, path: str, detector: str | None, mode: str, pro
     if tr.experiment_type == "TimeTrace":
         out["time"] = _time_trace_extras(tr)
     elif tr.scan_dim == "time":
-        out["level"] = mean_level(x, y, None if plot_its is None else plot_its[:, indices], proc)
+        point_shot = shot_sem(counts, mode, columns)
+        out["level"] = mean_level(x, y, None if plot_its is None else plot_its[:, indices], proc, point_shot)
+    if its is not None and indices:
+        out["noise"] = excess_noise(its[:, indices], counts, mode, mean_columns(original.metadata, mode, indices))
     return clean(out)
 
 
-def mean_level(x, y, matrix, proc: dict | None) -> dict | None:
-    """Mean over the scan points (range and exclusions applied); its error from how the iterations' means scatter."""
+def mean_level(x, y, matrix, proc: dict | None, shot=None) -> dict | None:
+    """Mean over the scan points (range and exclusions applied); its error from how the iterations' means scatter,
+    or from the photon counts (``shot``, per point) when there is only one iteration."""
     use = selected_samples(x, y, proc)
     if not len(use):
         return None
@@ -855,7 +866,9 @@ def mean_level(x, y, matrix, proc: dict | None) -> dict | None:
         means = means[np.isfinite(means)]
         out["iterations"] = int(len(means))
         if len(means) > 1:
-            out["sem"] = float(np.std(means, ddof=1) / np.sqrt(len(means)))
+            out["sem"], out["sem_from"] = float(np.std(means, ddof=1) / np.sqrt(len(means))), "iterations"
+    if out["sem"] is None and shot is not None:
+        out["sem"], out["sem_from"] = float(np.sqrt(np.sum(shot[use] ** 2)) / len(use)), "shot"
     return out
 
 
@@ -1033,7 +1046,13 @@ def fit_inputs(ws: Workspace, path: str, detector: str | None, mode: str, proc: 
     sem = data["proc"].get("sem")
     sem = np.asarray(sem, float) if sem is not None else None
     usable_sem = sem is not None and sem.shape == keep.shape and not proc.get("steps") and not spec.get("fit_smoothed")
-    tr = replace(tr, x_ns=x.copy(), y=y.copy(), y_sem=sem[keep] if usable_sem else None)
+    shot = data["proc"].get("shot")
+    shot = None if shot is None or spec.get("fit_smoothed") else np.asarray(shot, float)
+    shot = shot[keep] if shot is not None and shot.shape == keep.shape else None
+    by_shot = spec.get("weights_from") == "shot"
+    if by_shot:
+        tr.metadata["weights_from"] = "shot"
+    tr = replace(tr, x_ns=x.copy(), y=y.copy(), y_shot=shot, y_sem=shot if by_shot else sem[keep] if usable_sem else None)
     if len(x) < 5:
         measured = int(np.count_nonzero(np.isfinite(ws.trace(path, detector, mode).y)))
         if measured < 5:
@@ -1319,10 +1338,14 @@ def _fit_payload(tr, x, y, exp_type, result, candidates=None, elapsed=0.0, analy
     mode = tr.mode
     profile_name = tr.experiment_type if tr.experiment_type in PROFILES else FIT_FAMILY.get(tr.experiment_type, "Rabi")
     profile = PROFILES.get(profile_name) or PROFILES.get("Rabi")
+    fitted_y = (result.extras or {}).get("plot_y")
+    residuals = np.asarray(y if fitted_y is None else fitted_y, float) - np.asarray(result.y_fit, float)
+    shot = fit_check(result, residuals, tr.y_shot)
     status, reason = classify_status(
         r2=float(result.r2) if np.isfinite(result.r2) else -1.0, bound_hits=int(sum(result.bound_hits)), profile=profile,
         on_bound=reported_on_bound(result.param_names, result.bound_hits),
         open_ended=undetermined(result.param_names, result.params, result.errors),
+        shot=shot if mode == "contrast" else None,
     )
     if not result.success:
         status, reason = (
@@ -1408,11 +1431,6 @@ def _fit_payload(tr, x, y, exp_type, result, candidates=None, elapsed=0.0, analy
                 "bound_hit": bool(result.bound_hits[i]) if i < len(result.bound_hits) else False,
             }
         )
-    residuals = (
-        y - np.asarray(result.y_fit, float)
-        if plot_y is None
-        else np.asarray(plot_y, float) - np.asarray(result.y_fit, float)
-    )
     return clean(
         {
             "analysis": analysis,
@@ -1430,6 +1448,8 @@ def _fit_payload(tr, x, y, exp_type, result, candidates=None, elapsed=0.0, analy
             "bic": result.bic,
             "dw": result.durbin_watson,
             "residual_check": result.residual_check,
+            "shot_check": shot,
+            "weights_from": (tr.metadata or {}).get("weights_from", "sem"),
             "bound_hits": int(sum(result.bound_hits)),
             "params": params,
             "intervals": _lifetime_intervals(tr, result, locks),
@@ -2323,15 +2343,18 @@ def _export_files(ws: Workspace, req: dict, out_dir: Path) -> tuple[list[str], l
                         "selected_iterations",
                         "iteration_sources",
                         "uncertainty_note",
+                        "sem_iterations",
+                        "shot_noise",
                     ]
                 )
+                bars = [data["proc"].get(k) or [None] * len(data["proc"]["x"]) for k in ("sem", "shot")]
                 sm = data["proc"].get("smooth") or [None] * len(data["proc"]["x"])
 
                 def at(key, i):
                     values = fit.get(key) or []
                     return values[i] if i is not None and i < len(values) else None
 
-                for xv, yv, sv in zip(data["proc"]["x"], data["proc"]["y"], sm):
+                for xv, yv, sv, sem, shot in zip(data["proc"]["x"], data["proc"]["y"], sm, *bars):
                     i = fx.get(round(xv, 12)) if xv is not None else None
                     w.writerow(
                         [
@@ -2349,6 +2372,8 @@ def _export_files(ws: Workspace, req: dict, out_dir: Path) -> tuple[list[str], l
                             json.dumps(fp.get("selected_iterations", [])),
                             json.dumps(fp.get("iteration_sources", [])),
                             fp.get("uncertainty_note", ""),
+                            sem,
+                            shot,
                         ]
                     )
             written.append(str(p))

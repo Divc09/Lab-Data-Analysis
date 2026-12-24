@@ -3,7 +3,7 @@ import { call } from './api.js';
 import { S, emit, commit, currentResult, DEFAULT_LAYER_KEYS } from './state.js';
 import { h, mount, icon, seg, select, input, check, field, fmt, num, toast, clone, typeName } from './util.js';
 import { PALETTE_OPTIONS, paletteColors, PRESETS, baseStyle, seriesStyle, resultLines } from './plotstyle.js';
-import { currentFigure, plotDiv, kindOf } from './analyze.js';
+import { currentFigure, plotDiv, kindOf, uncertaintyFields } from './analyze.js';
 import { seriesOptions, filePresentation, updateFilePresentation, comparisonFiles, seriesDetector, defaultLegendKeys, updateAllPresentations } from './seriescontrol.js';
 import { unitOptions, xDisplay, displayValue } from './unitdisplay.js';
 
@@ -318,7 +318,7 @@ function seriesTab(f) {
     }),
       h('div', { class: 'note' }, 'Click a colour swatch for line, marker and width options.')),
     field('Colour palette', select(PALETTE_OPTIONS, st.palette, (v) => { commit('palette'); f.style.palette = v; emit(); })),
-    kindOf(f) === '1d' ? field('Uncertainty display', seg([['band', 'Band'], ['bars', 'Error bars']], f.errorMode, (v) => { f.errorMode = v; f.layers.band = true; emit(); })) : null,
+    kindOf(f) === '1d' ? uncertaintyFields(f) : null,
     h('div', { class: 'g2' }, field('Default line width', input(st.line, (v) => { commit('line width'); f.style.line = num(v) ?? 1.6; emit(); }, { numeric: true })), field('Default marker size', input(st.marker, (v) => { commit('marker size'); f.style.marker = num(v) ?? 6; emit(); }, { numeric: true }))));
 }
 

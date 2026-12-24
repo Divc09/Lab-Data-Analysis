@@ -24,6 +24,7 @@ from .models import (
 )
 from .preprocess import smooth_trace
 from .profile_interval import lifetime_intervals
+from .photon_noise import fit_check, mean_columns, shot_sem
 from .profiles import PROFILES, classify_status, reported_on_bound, undetermined
 from .prepared_fit import PreparedFit
 from .batch_manifest import (
@@ -430,7 +431,7 @@ def _extract_nv_metrics(exp_type: str, result: FitResult, trace_metadata: dict |
 # ---------------------------------------------------------------------------
 
 
-def _fit_status(result: FitResult, profile, model_note: str = "") -> tuple[str, str]:
+def _fit_status(result: FitResult, profile, model_note: str = "", shot: dict | None = None) -> tuple[str, str]:
     """Separate optimizer/model outcomes from the fit-quality gate."""
     quality, reason = classify_status(
         r2=result.r2,
@@ -438,6 +439,7 @@ def _fit_status(result: FitResult, profile, model_note: str = "") -> tuple[str, 
         profile=profile,
         on_bound=reported_on_bound(result.param_names, result.bound_hits),
         open_ended=undetermined(result.param_names, result.params, result.errors),
+        shot=shot,
     )
     if not np.isfinite(result.r2) or not np.isfinite(result.rmse):
         quality, reason = "FAIL", "Nonfinite fit metrics"
@@ -548,6 +550,7 @@ def _build_result_row(
             "aic": result.aic,
             "bic": result.bic,
             "durbin_watson": result.durbin_watson,
+            "residual_over_shot_noise": ((result.extras or {}).get("shot_check") or {}).get("ratio", ""),
             "bound_hits_count": int(sum(result.bound_hits)),
             "success": result.success,
             "status": status,
@@ -1147,6 +1150,7 @@ def _run_batch_locked(
             try:
                 processed = process_series(trace.x_ns, trace.y, bin_size=bin_size, roi=(roi_min, roi_max))
                 x, y = processed.fit_x, processed.fit_y
+                sigma = shot_sem(getattr(trace, "photon_counts", None), trace.mode, mean_columns(trace.metadata, trace.mode), processed.source_groups)
                 if smooth_window > 1:
                     y = smooth_trace(y, smooth_window)
             except Exception as exc:
@@ -1334,6 +1338,7 @@ def _run_batch_locked(
                     if lit is not None:
                         provenance["lit_only"] = {"used": int(lit.sum()), "left_out": int((~lit).sum())}
                         x, y = x[lit], y[lit]
+                        sigma = None if sigma is None else sigma[lit]
                 if robust:
                     result = _run_robust_fit(
                         exp_type,
@@ -1396,7 +1401,12 @@ def _run_batch_locked(
 
             if smooth_window > 1:
                 result.residual_check = None  # smoothing correlates neighbours, so the noise test means nothing
-            status, reason = _fit_status(result, profile, model_note)
+            shot = None
+            if smooth_window <= 1 and sigma is not None and len(sigma) == len(result.y_fit):
+                target = result.extras.get("plot_y", y) if isinstance(result.extras, dict) else y
+                shot = fit_check(result, np.asarray(target, float) - np.asarray(result.y_fit, float), sigma)
+            result.extras["shot_check"] = shot
+            status, reason = _fit_status(result, profile, model_note, shot if trace.mode == "contrast" else None)
 
             _plot_fit(
                 fit_png,
