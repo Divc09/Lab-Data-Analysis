@@ -712,6 +712,16 @@ async function chooseFolder() {
   const p = await call('dialog', { kind: 'open_folder', title: 'Choose a data folder', directory: S.library.folder || '' });
   if (p) openFolder(p);
 }
+// The Start page offers the folder watched last; until one is chosen, the acquisition code's own save folder.
+const watchedFolder = () => S.settings.watch_folders?.[0] || 'D:\\BacklundLabResearch\\Code\\Backlund-Lab-Code-Base\\Saved Data';
+async function watchFolder(path) {
+  const p = path || await call('dialog', { kind: 'open_folder', title: 'Choose the folder MATLAB saves into', directory: S.library.folder || '' });
+  if (!p) return;
+  try { await openFolder(p); } catch { return; } // the failed call has already said why
+  S.library.watching = true; S.view = 'analyze'; S.libCollapsed = false;
+  S.settings = await call('remember', { kind: 'watch_folders', path: S.library.folder }, { quiet: true });
+  emit();
+}
 
 // ------------------------------------------------------------------ sessions
 export async function saveSession(path) { await call('save_session', { path, doc: sessionDoc() }, { label: 'Saving session' }); markClean(); toast(`Session saved: ${basename(path)}`, 'ok'); return path; }
@@ -751,7 +761,7 @@ function renderHome(main) {
         : h('div', { class: 'note', style: 'padding:0 10px' }, 'Nothing yet.')),
     h('section', { class: 'card', style: 'padding:14px 18px;display:flex;flex-direction:column;gap:10px' }, h('div', { class: 'lbl' }, 'Watch a folder while acquiring'),
       h('p', { class: 'muted', style: 'margin:0;line-height:1.5' }, 'Open the folder MATLAB saves into and press Watch in the Library. New files appear as they are written, and the open plot refreshes when its checkpoint file updates.'),
-      h('div', { class: 'row wrap' }, h('button', { class: 'btn', onclick: async () => { const p = 'D:\\BacklundLabResearch\\Code\\Backlund-Lab-Code-Base\\Saved Data'; await openFolder(p).then(() => { S.library.watching = true; S.view = 'analyze'; emit(); }).catch(() => {}); } }, 'Watch Saved Data'), h('button', { class: 'btn', onclick: async () => { await chooseFolder(); S.library.watching = true; S.view = 'analyze'; emit(); } }, 'Choose folder'))),
+      h('div', { class: 'row wrap' }, h('button', { class: 'btn', title: watchedFolder(), onclick: () => watchFolder(watchedFolder()) }, `Watch ${basename(watchedFolder())}`), h('button', { class: 'btn', onclick: () => watchFolder() }, 'Choose folder…'))),
     h('section', { class: 'card', style: 'padding:14px 18px;display:flex;flex-direction:column;gap:10px' }, h('div', { class: 'lbl' }, 'Keyboard shortcuts'),
       h('div', { class: 'kv' }, SHORTCUTS.flatMap(([a, b]) => [h('span', { class: 'k' }, a), h('span', {}, h('span', { class: 'kbd' }, b))]))),
     h('section', { class: 'card', style: 'padding:14px 18px;display:flex;flex-direction:column;gap:10px' }, h('div', { class: 'lbl' }, 'Mouse and modifier tricks'),

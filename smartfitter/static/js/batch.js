@@ -16,6 +16,9 @@ export async function saveBatchSummary() {
 }
 export const copyBatchSummary = () => copyText(batchTableText(S.batch.rows, '\t'), 'Batch summary copied');
 
+// A whole number inside sane limits; the default when the box holds no number.
+export const whole = (v, lo, hi, fallback) => Math.min(hi, Math.max(lo, Math.round(num(v) ?? fallback)));
+
 function defaults() {
   const folder = S.library.folder || '';
   return { input_dir: folder, output_dir: folder ? `${folder}\\SmartFitter batch` : '', recursive: false, skip_checkpoints: false, detector: 'all', model: '', mode: 'contrast',
@@ -60,8 +63,8 @@ export function renderBatch(root) {
     field('Detectors', seg([['all', 'Both'], ['detector1', 'Detector 1'], ['detector2', 'Detector 2']], o.detector, (v) => set({ detector: v }))),
     field('Model', select([['', 'Auto per experiment type'], 'Rabi', 'Ramsey', 'SpinEcho', 'DynamicDecoupling', 'T1', 'ODMR', 'DEERFrequency', 'DEERDuration', 'DEERDecay', 'DEERPosition', 'TimeTraceDecay', ['GaussianPeaks', 'Gaussian peak']], o.model, (v) => set({ model: v }))),
     field('Observable', select([['contrast', 'Contrast'], ['signal', 'Signal'], ['reference', 'Reference'], ['difference', 'Difference']], o.mode, (v) => set({ mode: v }))),
-    h('div', { class: 'g2' }, field('Bin size', input(o.bin, (v) => set({ bin: Math.max(1, num(v) || 1) }), { numeric: true })), field('Smoothing', input(o.smooth, (v) => set({ smooth: Math.max(1, num(v) || 1) }), { numeric: true })),
-      field('Multistart', input(o.multistart, (v) => set({ multistart: Math.max(1, num(v) || 12) }), { numeric: true })), field('Figure DPI', input(o.dpi, (v) => set({ dpi: num(v) || 180 }), { numeric: true })),
+    h('div', { class: 'g2' }, field('Bin size', input(o.bin, (v) => set({ bin: whole(v, 1, 10000, 1) }), { numeric: true })), field('Smoothing', input(o.smooth, (v) => set({ smooth: whole(v, 1, 10000, 1) }), { numeric: true })),
+      field('Multistart', input(o.multistart, (v) => set({ multistart: whole(v, 1, 200, 12) }), { numeric: true, title: 'Fit restarts per row, 1 to 200' })), field('Figure DPI', input(o.dpi, (v) => set({ dpi: whole(v, 50, 1200, 180) }), { numeric: true, title: '50 to 1200' })),
       field('D1 label', input(o.detector_labels.detector1, (v) => set({ detector_labels: { ...o.detector_labels, detector1: v } }))), field('D2 label', input(o.detector_labels.detector2, (v) => set({ detector_labels: { ...o.detector_labels, detector2: v } })))),
     o.smooth > 1 ? h('div', { class: 'note', style: 'color:var(--warn)' }, 'Batch fits the smoothed points. Smoothing links neighbours, so the ± errors come out too small. Use 1 for numbers you will quote.') : null,
     check('Robust fitting (subset comparison)', o.robust, (v) => set({ robust: v })), check('Write Origin bundles', o.origin, (v) => set({ origin: v })),
