@@ -201,7 +201,10 @@ _REPORTED = re.compile(r"^(T1|T2|T2_star|T|tau|tau_s|n|beta|f|f0|f1|x0(_\d+)?|w\
 
 
 def reported_on_bound(param_names, bound_hits) -> list[str]:
-    return [name for name, hit in zip(param_names, bound_hits) if hit and _REPORTED.match(name)]
+    """T and beta only shape the decay of a Rabi oscillation: a short scan leaves them open while the pi time is fine."""
+    param_names = list(param_names)
+    skip = ("T", "beta") if "beta" in param_names else ()
+    return [name for name, hit in zip(param_names, bound_hits) if hit and name not in skip and _REPORTED.match(name)]
 
 
 # The lifetimes a scan is taken to measure. The decay time T of a Rabi fit is left out: the pi time does not need it.
@@ -225,28 +228,38 @@ _LOOKED_FOR = {"Rabi": "oscillation", "Ramsey": "oscillation", "DEERDuration": "
                "DEERFrequency": "resonance", "LineScan": "peak", "Scan2D": "peak", "DEERPosition": "peak", "CustomSequence": "signal"}
 
 
-def nothing_found(result, profile: FitProfile) -> str:
-    """What the fit looked for ("resonance", "decay", ...) when a flat line describes the points at least as well, else "".
+CLEAR_SIGNAL_BIC = 10.0  # pure noise beat a flat line by this much in 2 of 750 simulated Rabi, T1, echo and ODMR scans
 
-    Compares the BIC of the fit with that of the mean: n ln(1 - R²) + (k - 1) ln n > 0. On pure noise this was the
-    case for 94-98 % of simulated scans of 26 points or more and for about 80 % of those with 12-21 points.
-    """
+
+def flat_line_gain(result) -> float:
+    """BIC of the mean minus BIC of the fit, -[n ln(1 - R²) + (k - 1) ln n]: positive when the fit is worth its
+    parameters; nan where there is nothing to compare."""
     n = len(np.asarray(result.y_fit))
     k = int(np.sum(result.free_mask)) if result.free_mask is not None else len(result.params)
     if n < 3 or k < 2 or not np.isfinite(result.r2):
-        return ""
-    gain = n * np.log(max(1.0 - float(result.r2), 1e-300)) + (k - 1) * np.log(n)
-    return _LOOKED_FOR.get(profile.name, "decay") if gain > 0 else ""
+        return float("nan")
+    return float(-n * np.log(max(1.0 - float(result.r2), 1e-300)) - (k - 1) * np.log(n))
 
 
-def classify_status(*, r2: float, bound_hits: int, profile: FitProfile, on_bound=(), open_ended=(), shot=None, shape="", nothing="") -> tuple[str, str]:
+def nothing_found(result, profile: FitProfile) -> str:
+    """What the fit looked for ("resonance", "decay", ...) when a flat line describes the points at least as well, else "".
+
+    On pure noise this was the
+    case for 94-98 % of simulated scans of 26 points or more and for about 80 % of those with 12-21 points.
+    """
+    return _LOOKED_FOR.get(profile.name, "decay") if flat_line_gain(result) < 0 else ""
+
+
+def classify_status(*, r2: float, bound_hits: int, profile: FitProfile, on_bound=(), open_ended=(), shot=None, shape="", nothing="", gain=0.0) -> tuple[str, str]:
     """``on_bound``: names from ``reported_on_bound``; ``open_ended``: names from ``undetermined``; ``shot``:
     ``photon_noise.fit_check`` of a contrast fit (counts also move with the laser, so they are not judged by it);
     ``shape``: ``peak_top.compare_with_fit``, what the brightest position says against a peak fit;
-    ``nothing``: ``nothing_found``."""
+    ``nothing``: ``nothing_found``; ``gain``: ``flat_line_gain``. A small signal that the photon noise fully accounts for
+    and that clearly beats a flat line is a warning, not a failure."""
     if nothing:
         return "FAIL" if r2 < profile.r2_min else "WARN", f"No {nothing} found: a flat line describes these points as well as the fit does (R² {r2:.2f})"
-    if r2 < profile.r2_min:
+    weak = r2 < profile.r2_min and shot is not None and shot["ratio"] <= FIT_RATIO and gain >= CLEAR_SIGNAL_BIC
+    if r2 < profile.r2_min and not weak:
         noisy = f". The points scatter only {shot['ratio']:.3g}x their shot noise around it, so the signal is small rather than the model wrong" if shot and shot["ratio"] <= FIT_RATIO else ""
         return "FAIL", f"The fit explains too little of the data: R² {r2:.2f}, at least {profile.r2_min:.2f} is expected for this experiment{noisy}"
     if bound_hits > profile.max_bound_hits:
@@ -257,6 +270,8 @@ def classify_status(*, r2: float, bound_hits: int, profile: FitProfile, on_bound
         return "WARN", f"{_listed(open_ended)} is not determined by these data: it is less than two errors from zero"
     if shape:
         return "WARN", shape
+    if weak:
+        return "WARN", f"Weak signal: R² {r2:.2f}, but the points scatter only {shot['ratio']:.3g}x their shot noise around the fit and a flat line is clearly worse. More averaging would raise R²"
     if exceeds_shot_noise(shot):
         return "WARN", f"Points scatter {shot['ratio']:.3g}x their shot noise around the fit: the model misses something"
     return "PASS", "Quality checks passed"

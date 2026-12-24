@@ -580,6 +580,7 @@ def _weighted_fit_quality(y: np.ndarray, y_fit: np.ndarray, weights: np.ndarray)
     return wr2, wrmse
 
 
+RABI_NESTED_BIC_GAIN = 2.0  # BIC a start-up ramp must gain over the plain damped cosine it contains
 RABI_MAX_NFEV = 3000  # converging starts need a few hundred
 
 
@@ -930,6 +931,12 @@ def _optional_candidate(fit, spare: int = 0):
     return result if len(result.y_fit) - free >= spare else None
 
 
+def _rate_known(result: FitResult) -> bool:
+    """The Rabi frequency is at least two of its errors from zero."""
+    i = next((k for k, name in enumerate(result.param_names) if name in ("f", "f0")), None)
+    return i is None or not result.errors[i] or abs(result.params[i]) > 2.0 * result.errors[i]
+
+
 def _choose_rabi_model(
     *,
     x: np.ndarray,
@@ -944,6 +951,13 @@ def _choose_rabi_model(
     if held:
         return _with_selection(held[0], HELD_NOTE)
 
+    # Extra freedom that leaves the frequency itself open describes the noise, not the drive.
+    if _rate_known(constant):
+        chirped = chirped if chirped is not None and _rate_known(chirped) else None
+        adaptive = adaptive if adaptive is not None and _rate_known(adaptive) else None
+        if not _rate_known(phase_ramp):
+            phase_ramp = constant
+
     if adaptive is not None:
         adaptive_reason = _rabi_adaptive_pathology(adaptive, x)
         alternatives = (
@@ -952,7 +966,8 @@ def _choose_rabi_model(
             + ([long_damped] if long_damped is not None else [])
         )
         best_alt = min(alternatives, key=lambda item: item.bic)
-        if not adaptive_reason and (adaptive.bic <= best_alt.bic - 4.0 or adaptive.r2 >= best_alt.r2 + 0.015):
+        # Four more parameters always raise R², on noisy scans by several percent: only BIC can tell whether they are real.
+        if not adaptive_reason and adaptive.bic <= best_alt.bic - 4.0:
             adaptive.extras["rabi_reference_model"] = best_alt.model_name
             adaptive.extras["rabi_reference_bic"] = float(best_alt.bic)
             return _with_selection(adaptive, "selected adaptive pulse-area Rabi model by BIC and residual improvement")
@@ -977,7 +992,7 @@ def _choose_rabi_model(
     ramp_peak_error = abs(ramp_first_peak - data_first_peak)
     ramp_rmse_improvement = phase_ramp.rmse / max(constant.rmse, 1e-12)
 
-    if ramp_peak_error <= 2.5 and ramp_rmse_improvement <= 0.85:
+    if ramp_peak_error <= 2.5 and ramp_rmse_improvement <= 0.85 and phase_ramp.bic < constant.bic - RABI_NESTED_BIC_GAIN:
         return _with_selection(phase_ramp, "selected phase-ramp Rabi model")
 
     if chirped is not None:
@@ -994,7 +1009,9 @@ def _choose_rabi_model(
             )
 
     # The ramp model contains the plain cosine, so its residuals are never larger; it has to earn its extra parameter.
-    if selection_score(constant) <= selection_score(phase_ramp):
+    # Plain BIC as well as selection_score: a cosine whose envelope sits on its limit (no visible decay) is still a good fit,
+    # and swapping it for the ramp model only moved the freedom into the frequency (3.4 ± 6.9 instead of 5.1 ± 0.3 MHz).
+    if constant.bic <= phase_ramp.bic + RABI_NESTED_BIC_GAIN or selection_score(constant) <= selection_score(phase_ramp):
         return _with_selection(constant, "selected constant-frequency Rabi model: a start-up ramp does not improve the fit")
     if phase_ramp.rmse < constant.rmse:
         return _with_selection(

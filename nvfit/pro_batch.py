@@ -25,7 +25,7 @@ from .models import (
 from .preprocess import smooth_trace
 from .profile_interval import lifetime_intervals
 from .photon_noise import fit_check, mean_columns, shot_sem
-from .profiles import PROFILES, classify_status, nothing_found, reported_on_bound, undetermined
+from .profiles import PROFILES, classify_status, flat_line_gain, nothing_found, reported_on_bound, undetermined
 from .prepared_fit import PreparedFit
 from .batch_manifest import (
     RunRecord,
@@ -442,6 +442,7 @@ def _fit_status(result: FitResult, profile, model_note: str = "", shot: dict | N
         shot=shot,
         shape=(result.extras or {}).get("shape_note", ""),
         nothing=nothing_found(result, profile),
+        gain=flat_line_gain(result),
     )
     if not np.isfinite(result.r2) or not np.isfinite(result.rmse):
         quality, reason = "FAIL", "Nonfinite fit metrics"

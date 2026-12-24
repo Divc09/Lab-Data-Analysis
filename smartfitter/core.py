@@ -55,7 +55,7 @@ from nvfit.map_comparison import axis_edges, axis_key, build_map_overlay, compat
 from nvfit.models import MODEL_REGISTRY
 from nvfit.preprocess import smooth_trace
 from nvfit.profile_interval import lifetime_intervals
-from nvfit.profiles import PROFILES, classify_status, nothing_found, reported_on_bound, undetermined
+from nvfit.profiles import PROFILES, classify_status, flat_line_gain, nothing_found, reported_on_bound, undetermined
 from nvfit.rabi_utils import rabi_envelope_bounds
 from nvfit.ramsey import fit_ramsey_physics_first
 from nvfit.scan_spots import SpotFit, detect_fluorescent_spots, match_offset, pixel_noise
@@ -1458,6 +1458,7 @@ def _fit_payload(tr, x, y, exp_type, result, candidates=None, elapsed=0.0, analy
         on_bound=reported_on_bound(result.param_names, result.bound_hits),
         open_ended=undetermined(result.param_names, result.params, result.errors),
         shot=shot if mode == "contrast" else None, shape=(result.extras or {}).get("shape_note", ""), nothing=nothing,
+        gain=flat_line_gain(result),
     )
     if not result.success:
         status, reason = (
