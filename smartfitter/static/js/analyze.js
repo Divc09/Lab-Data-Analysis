@@ -22,6 +22,7 @@ import { planningCard } from './planning.js';
 import { lightOf, lightSummary, ensureWindows, segmentsCard } from './ttlight.js';
 import { sequenceCard } from './sequence.js';
 import { runCard, logCard } from './runhistory.js';
+import { colourCard, colourNote } from './colourshift.js';
 import { measuredHere, kinds, tagName, sinceMap } from './mapmarks.js';
 
 let legendTimer = null, resizeTimer = null;
@@ -1233,6 +1234,7 @@ function residualNote(f, fit) {
   return h('div', { style: 'display:flex;flex-direction:column;gap:6px' },
     v.lines.map((t) => h('div', { class: 'note', style: v.level === 'warn' ? 'color:var(--warn)' : '' }, t)),
     alternativeNote(f, fit),
+    colourNote(f),
     v.level === 'warn' ? h('div', { class: 'row wrap', style: 'gap:6px' },
       f.layers.res ? null : h('button', { class: 'btn sm', onclick: () => { f.layers.res = true; f.layersTouched = true; emit(); } }, 'Show residuals'),
       at.length ? h('button', { class: 'btn sm', title: 'Pins the points on the plot. Pinned points can be excluded from the bar under the plot.', onclick: mark }, `Mark ${at.length === 1 ? 'the point' : 'the points'} on the plot`) : null) : null);
@@ -1627,6 +1629,7 @@ function infoTab(f) {
       i.detectors.map((d) => input(detLabel(f, d), (v) => { f.labels[d] = v; emit(); }))) : null,
     Object.keys(i.detector_errors || {}).length ? h('div', { class: 'note', style: 'color:var(--bad)' }, Object.entries(i.detector_errors).map(([k, v]) => `${k}: ${v}`).join('\n')) : null,
     runCard(f),
+    colourCard(f),
     sequenceCard(f),
     logCard(f),
     matParamsCard(f),

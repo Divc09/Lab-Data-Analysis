@@ -1,8 +1,9 @@
 // What happened while a scan ran: fluorescence, pauses and stage moves against the time each point was measured.
 import { call } from './api.js';
 import { emit, detLabel } from './state.js';
-import { h, fmt, modal, stem } from './util.js';
-import { copyImage, copyText, renderImage } from './export.js';
+import { h, fmt, stem } from './util.js';
+import { copyText } from './export.js';
+import { chartModal, chartAxis, chartLayout } from './chartmodal.js';
 
 const DET = { detector1: '#1F5FBF', detector2: '#C2571A' }, AXIS = { X: '#2E9E4F', Y: '#B0489E', Z: '#7A4FD6' };
 export const hasHistory = (f) => f.info.dim === 'time' && f.info.type !== 'TimeTrace' && !f.path.startsWith('combined:');
@@ -56,8 +57,8 @@ export function historyFigure(d, name = (k) => k) {
     data.push({ type: 'scatter', mode: 'lines', x, y, name: `${name(det)} · mean of each iteration`, line: { color: DET[det], width: 3 }, hoverinfo: 'skip' });
   }
   axes.forEach(([a, v]) => data.push({ type: 'scatter', mode: 'lines', x: t, y: v, yaxis: 'y2', name: `Stage ${a}`, line: { color: AXIS[a], width: a === 'X' ? 4 : 2, dash: a === 'Z' ? 'dash' : 'solid', shape: 'hv' }, hovertemplate: `${a} %{y:+.3f} µm<extra></extra>` }));
-  const axis = { showline: true, mirror: true, ticks: 'outside', gridcolor: '#ECEEF2', exponentformat: 'none', zeroline: false };
-  return { data, layout: { font: { family: 'Arial', size: 13, color: '#1D2330' }, paper_bgcolor: '#fff', plot_bgcolor: '#fff', margin: { l: 80, r: 20, t: 40, b: 66 },
+  const axis = chartAxis;
+  return { data, layout: { ...chartLayout,
     legend: { orientation: 'h', x: 0, y: 1.02, yanchor: 'bottom' },
     xaxis: { ...axis, mirror: axes.length ? 'all' : true, anchor: axes.length ? 'y2' : 'y', title: { text: `Time since the first point [${minutes ? 'min' : 's'}]` } },
     yaxis: { ...axis, domain: [axes.length ? 0.4 : 0, 1], title: { text: d.iterations > 1 ? 'Reference counts<br>[% of the point’s mean]' : 'Reference counts<br>[% of the mean]' } },
@@ -65,21 +66,15 @@ export function historyFigure(d, name = (k) => k) {
     shapes: d.pauses.map(([a, b]) => ({ type: 'rect', xref: 'x', yref: 'paper', x0: a * k, x1: b * k, y0: 0, y1: 1, line: { width: 0 }, fillcolor: '#F0A93C', opacity: 0.22, layer: 'below' })) } };
 }
 
-const csv = (d) => [['time_s', 'iteration', 'point', ...Object.keys(d.level).map((k) => `${k}_reference_relative`), ...Object.keys(d.moved).map((a) => `stage_${a}_move_um`)].join('\t'),
-  ...d.t.map((t, i) => [t, d.iteration[i] + 1, d.point[i] + 1, ...Object.values(d.level).map((v) => v[i]), ...Object.values(d.moved).map((v) => v[i])].join('\t'))].join('\n');
+const table = (d) => [['time_s', 'iteration', 'point', ...Object.keys(d.level).map((k) => `${k}_reference_relative`), ...Object.keys(d.moved).map((a) => `stage_${a}_move_um`)],
+  ...d.t.map((t, i) => [t, d.iteration[i] + 1, d.point[i] + 1, ...Object.values(d.level).map((v) => v[i]), ...Object.values(d.moved).map((v) => v[i])])];
 
 export function openRunHistory(f) {
   const d = load(f);
   if (!d) return;
-  const name = (k) => detLabel(f, k), fig = historyFigure(d, name), plot = h('div', { style: 'height:min(520px,62vh);background:#fff;border-radius:6px' });
-  const m = modal(h('div', { style: 'padding:14px;display:flex;flex-direction:column;gap:10px' },
-    h('div', { class: 'row' }, h('span', { style: 'font-weight:600' }, `During the run · ${stem(f.info.name)}`), h('span', { class: 'sp' }),
-      h('button', { class: 'btn sm', onclick: () => copyText(csv(d), 'Run history copied') }, 'Copy data'),
-      h('button', { class: 'btn sm', onclick: () => renderImage(fig, { width_in: 8.5, height_in: 5, dpi: 300 }).then(copyImage) }, 'Copy plot')),
-    plot,
-    h('div', { class: 'note' }, `${historyFacts(d, name).join(' ')}${d.pauses.length ? ` Shaded: ${d.recentring ? 're-centring (breaks between points while optimization was on)' : 'breaks between points'}.` : ''}`)), { onClose: () => Plotly.purge(plot) });
-  m.box.style.width = 'min(1000px,95vw)';
-  Plotly.newPlot(plot, fig.data, fig.layout, { responsive: true, displaylogo: false });
+  const name = (k) => detLabel(f, k);
+  chartModal({ title: `During the run · ${stem(f.info.name)}`, fig: historyFigure(d, name), table: table(d),
+    note: `${historyFacts(d, name).join(' ')}${d.pauses.length ? ` Shaded: ${d.recentring ? 're-centring (breaks between points while optimization was on)' : 'breaks between points'}.` : ''}` });
 }
 
 // The MATLAB console output saved with the run, read when opened.
