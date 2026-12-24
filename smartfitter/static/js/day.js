@@ -4,7 +4,7 @@ import { call } from './api.js';
 import { S, emit, openFile, acquisitionTime, byAcquisition, commitFigure } from './state.js';
 import { h, mount, fmt, fmtPm, fmtDate, fmtTime, toast, basename, tag, TAG_COLORS } from './util.js';
 import { displayValue } from './unitdisplay.js';
-import { resultLines } from './plotstyle.js';
+import { resultLines, openRange } from './plotstyle.js';
 import { runFit, kindOf } from './analyze.js';
 import { addCurrentPlot } from './figure.js';
 import { copyText } from './export.js';
@@ -50,7 +50,7 @@ function summaryOf(row) {
   const lines = resultLines(fit, f.info).filter((l) => l.key !== 'r2');
   out.lines = lines.filter((l) => !l.defaultOff).slice(0, 4);
   const main = lines.find((l) => !l.defaultOff) || lines[0];
-  if (main) Object.assign(out, { qty: main.label, value: main.value, err: main.err ?? null, unit: main.unit || '' });
+  if (main) Object.assign(out, { qty: main.label, value: main.value, err: main.err ?? null, unit: main.unit || '', main });
   out.r2 = fit.r2; out.status = fit.status || 'fit';
   return out;
 }
@@ -58,7 +58,8 @@ function summaryOf(row) {
 // Readable value in an auto-scaled display unit (e.g. 160 ± 750 µs); CSV keeps native units.
 const timeTitle = (s) => (s.fromName ? `Started ${fmtDate(s.time)} ${fmtTime(s.time)} (file name) · saved ${fmtDate(s.saved)} ${fmtTime(s.saved)}` : `Saved ${fmtDate(s.saved)} ${fmtTime(s.saved)}; the file name carries no start time`);
 const valText = (v, e, u) => (v === null || v === undefined ? '–' : displayValue(v, e ?? null, u || '').withUnit);
-const qtyText = (s) => (s.qty ? `${s.qty} ${valText(s.value, s.err, s.unit)}` : '');
+const lineText = (l) => openRange(l) || `${l.label} ${valText(l.value, l.err, l.unit)}`;
+const qtyText = (s) => (s.qty ? lineText(s.main) : '');
 // Compact status chip; the full status stays in the tooltip.
 function statusChip(s) {
   const st = s.status || '';
@@ -71,8 +72,8 @@ function tableText(rows, sep = '\t') {
     const s = v === null || v === undefined ? '' : String(v);
     return sep === ',' && /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
   };
-  const head = ['time', 'time_source', 'file', 'type', 'quantity', 'value', 'error', 'unit', 'R2', 'status'];
-  return [head.join(sep), ...rows.map((s) => [new Date(s.time * 1000).toLocaleString(), s.fromName ? 'file name (start)' : 'save time', s.name, s.type, s.qty, s.value, s.err, s.unit, s.r2, s.status].map(q).join(sep))].join('\n');
+  const head = ['time', 'time_source', 'file', 'type', 'quantity', 'value', 'error', 'low_68', 'high_68', 'unit', 'R2', 'status'];
+  return [head.join(sep), ...rows.map((s) => [new Date(s.time * 1000).toLocaleString(), s.fromName ? 'file name (start)' : 'save time', s.name, s.type, s.qty, s.value, s.err, s.main?.ranges?.[0]?.low, s.main?.ranges?.[0]?.high, s.unit, s.r2, s.status].map(q).join(sep))].join('\n');
 }
 
 async function saveCsv(rows) {
@@ -166,10 +167,12 @@ export function renderDay(root) {
         rows.map((s) => h('div', { class: 'frow', style: `border-left:3px solid ${fg}`, title: s.path, onclick: () => openFile(s.path).catch(() => {}) },
           h('span', { class: 'mono dim', style: 'flex:none;white-space:nowrap;min-width:64px', title: timeTitle(s) }, when(s)),
           h('div', { style: 'min-width:0;flex:1' }, h('div', { class: 'fname ellip' }, s.name.replace(/\.mat$/i, '')),
-            h('div', { class: 'sub' }, s.lines.length ? s.lines.map((l) => `${l.label} ${valText(l.value, l.err, l.unit)}`).join(' · ') : s.status)),
+            h('div', { class: 'sub' }, s.lines.length ? s.lines.map(lineText).join(' · ') : s.status)),
           s.r2 !== null ? h('span', { class: 'mono dim' }, `R² ${fmt(s.r2, 3)}`) : null,
           s.value !== null ? h('span', { class: `pill ${s.status}` }, s.status) : null)));
-    }) : h('div', { class: 'card pad note' }, 'No files yet. Open a data folder from the Analyze view; this view lists what that folder contains.'));
+    }) : h('div', { class: 'card pad', style: 'display:flex;flex-direction:column;gap:10px;align-items:flex-start' },
+      h('div', { class: 'note' }, lst ? `${lst.name} holds no .mat files itself.${lst.folders?.length ? ' Open one of its folders:' : ' Choose another folder in the Library.'}` : 'Open a data folder; this page lists what it contains, in the order it was measured.'),
+      lst?.folders?.length ? h('div', { class: 'row wrap', style: 'gap:6px' }, lst.folders.slice(0, 40).map((d) => h('button', { class: 'btn sm', title: d.path, onclick: async () => (await import('./app.js')).openFolder(d.path) }, d.name))) : null));
 
   const rows = sums.filter((s) => !D.onlyFitted || s.value !== null);
   const right = h('aside', { class: 'inspector' }, h('div', { class: 'insp-body' },

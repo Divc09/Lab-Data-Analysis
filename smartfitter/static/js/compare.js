@@ -1,7 +1,7 @@
 import { finiteExtent, maxAbs } from './numeric.js';
 // Compare workspace: overlay several files and track fitted values across them.
 import { call } from './api.js';
-import { S, emit, openFile, detLabel, compareFile, addCompareItem, refreshCompareItems, resultFreshness, recordResult, envelopeFor, reloadCompareItem, active, commit, removeOverlay, currentResult, acquisitionTime } from './state.js';
+import { S, emit, openFile, detLabel, compareFile, addCompareItem, refreshCompareItems, resultFreshness, recordResult, envelopeFor, reloadCompareItem, active, commit, removeOverlay, addOverlay, currentResult, acquisitionTime } from './state.js';
 import { comparisonFiles, seriesDetector, filePresentation, fitAllSeries } from './seriescontrol.js';
 import { openOverlayPicker } from './overlaypicker.js';
 import { h, mount, seg, select, input, field, fmt, toast, modal, basename, tag, num, trendStats, fmtTime, fmtDate, clone, shortNames } from './util.js';
@@ -242,11 +242,18 @@ export function renderCompare(root) {
   // prefer fitted parameters (they carry errors) over derived metrics such as T1_ns
   if (!c.param || !keys.includes(c.param)) c.param = keys.find((k) => /^(T1|T2|T2_star|tau|x0|center_1|tau_s)$/.test(k)) || keys.find((k) => /center_1|pi_time_ns$|T2_ns|T1_ns|T2_star_ns|center_freq|tau_s/.test(k)) || keys[0] || '';
   const follow = following(), mainFile = active(), canAdd = follow ? is1D(mainFile) : true;
+  // Files already open that belong on this plot: same experiment type, not yet compared.
+  const waiting = follow && canAdd ? Object.keys(S.files).filter((p) => p !== mainFile.path && !S.overlays.includes(p) && is1D(S.files[p]) && S.files[p].info.type === mainFile.info.type) : [];
+  const addWaiting = async () => {
+    commit('add open files');
+    for (const p of waiting) { try { await addOverlay(p, mainFile); } catch (e) { toast(`Cannot compare ${basename(p)}: ${e.message}`, 'err'); } }
+  };
   const left = h('aside', { class: 'library', style: 'padding:12px;gap:10px', 'data-drop': 'compareset' },
     seg([['analyze', 'Files in Analyze', 'Show exactly what you are comparing on the Analyze plot'], ['custom', 'Custom set', 'A separate hand-built list (batch imports, extra detectors, captured processing variants)']], follow ? 'analyze' : 'custom', setSource),
     h('div', { class: 'row' }, h('span', { class: 'lbl' }, follow ? `${set.length} file${set.length === 1 ? '' : 's'} from Analyze` : `Custom set · ${set.length} analyses`), h('span', { class: 'sp' }),
       canAdd ? h('button', { class: 'btn sm', title: follow ? 'Add files to the Analyze comparison' : 'Add files to this custom set', onclick: () => (follow ? openOverlayPicker(mainFile) : addFromLibrary()) }, 'Add files…') : null,
       follow && set.length > 1 ? h('button', { class: 'btn sm', title: 'Remove all compared files; keep only the main file (Ctrl+Z restores)', onclick: () => { commit('clear comparison'); S.overlays = []; emit(); } }, 'Main only') : null),
+    waiting.length ? h('button', { class: `btn block ${set.length < 2 ? 'primary' : ''}`, title: waiting.map(basename).join('\n'), onclick: addWaiting }, waiting.length === 1 ? `Add the other open ${mainFile.info.type} file` : `Add ${waiting.length} other open ${mainFile.info.type} files`) : null,
     h('div', { class: 'note' }, follow
       ? 'Same files, order, colours, detector, processing and fits as the Analyze plot. Add or remove files here or in Analyze; the unchecked box only hides a file on this page.'
       : 'Each row has its own detector and processing, independent of Analyze. Historical fits are excluded from curves and trends until refitted.'),
@@ -526,6 +533,8 @@ function drawTrend(pts, reg) {
   const layout = { separators: '.', margin: { l: 70, r: 16, t: 10, b: 50 }, font: { family: 'Arial', size: 12 }, showlegend: false,
     xaxis: { title: { text: { time: timeAxisTitle(pts.map((q) => q.p)), order: 'File order', name: `Value in file name${c.namePrefix ? ` (${c.namePrefix})` : ''}`, meta: c.metaKey || 'Saved parameter' }[c.against] }, showline: true, mirror: true, ticks: 'outside', showgrid: true, gridcolor: '#ECEEF2', type: isTime ? 'date' : 'linear' },
     yaxis: { title: { text: trendLabel() }, showline: true, mirror: true, ticks: 'outside', showgrid: true, gridcolor: '#ECEEF2', exponentformat: 'none' } };
+  // Files that share one time would be stretched over a millisecond: show half an hour either side.
+  if (isTime && pts.length) { const [lo, hi] = finiteExtent(pts.map((q) => q.x)); if (hi - lo < 1000) layout.xaxis.range = [new Date(lo - 18e5), new Date(hi + 18e5)]; }
   if (!pts.length) {
     const why = c.set.some((p) => freshResult(p)) ? 'No number to plot against here. Choose another “Against”.' : 'Fit the files to see how a fitted value changes across them.';
     Object.assign(layout, { xaxis: { visible: false }, yaxis: { visible: false },

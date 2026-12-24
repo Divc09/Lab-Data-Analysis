@@ -905,12 +905,14 @@ function resultHeader(f) {
   const status = f.fitStale ? 'STALE' : fit.status;
   // The same headline values as the results box and tiles (π for Rabi, T1, T2*, line centre and width).
   const key = resultLines(fit, f.info).filter((l) => !l.defaultOff && l.key !== 'r2').slice(0, 2)
-    .map((l) => (lopsided(l.ranges?.[0], l.value) ? `${l.label} ${rangeText(l.ranges[0], l.unit, filePresentation(f, f).units, l.value)} (68 %)`
-      : `${l.label} ${displayValue(l.value, l.err, l.unit === '-' ? '' : l.unit, filePresentation(f, f)).withUnit}`));
+    .map((l) => {
+      const show = filePresentation(f, f), uneven = lopsided(l.ranges?.[0], l.value);
+      return openRange(l, show.units) || `${l.label} ${displayValue(l.value, uneven ? null : l.err, l.unit === '-' ? '' : l.unit, show).withUnit}${uneven ? ` (68 %: ${rangeText(l.ranges[0], l.unit, show.units, l.value)})` : ''}`;
+    });
   return h('div', { class: 'result-head', role: 'status', 'aria-label': 'Shown result' },
     h('div', { class: 'row', style: 'gap:6px' }, h('b', { class: 'ellip', style: 'flex:1', title: f.path }, f.info.name), h('span', { class: `pill ${status}`, title: f.fitStale ? 'Processing or fit settings changed since this fit; refit to update it' : fit.reason || '' }, status)),
     h('div', { class: 'dim ellip', title: identity }, `${identity} · ${fit.model}`),
-    key.length ? h('div', { class: 'mono ellip' }, `${key.join(' · ')} · R² ${fmt(fit.r2, 4)}`) : h('div', { class: 'mono' }, `R² ${fmt(fit.r2, 4)}`));
+    key.length ? h('div', { class: 'mono ellip', title: key.join(' · ') }, `${key.join(' · ')} · R² ${fmt(fit.r2, 4)}`) : h('div', { class: 'mono' }, `R² ${fmt(fit.r2, 4)}`));
 }
 
 // chip: one on/off button for the toolbar; the Plot tab spells out both choices.

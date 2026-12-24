@@ -186,7 +186,8 @@ const flushPeeks = debounce(async () => {
   try {
     const res = await call('peek', { paths }, { quiet: true, label: 'Scanning files' });
     res.forEach((r) => { S.library.peeks[r.path] = r; });
-    renderLibrary();
+    // Day lists the same scanned details, so it has to follow the scan too.
+    if (S.view === 'day') emit(); else renderLibrary();
   } catch (e) { /* keep going */ }
   if (peekQueue.size) flushPeeks();
 }, 30);
