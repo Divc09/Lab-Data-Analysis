@@ -62,7 +62,7 @@ export function legendLabel(f, o) {
   // unless this entry's legend content was set by hand.
   const own = f.style?.comparison?.[o.path] || {};
   const boxShown = o === f && f.layers?.results && own.result === undefined && !own.params && !own.template && comparisonFiles(f).length < 2;
-  const results = cfg.result && !boxShown ? keys.map((k) => lines.find((l) => l.key === k)).filter(Boolean).map((l) => l.key === 'r2' ? `R² = ${fmt(l.value, 4)}` : ((cfg.format || 'pm') === 'pm' && openRange(l, cfg.units)) || `${l.label} = ${displayValue(l.value, l.err, l.unit, cfg).withUnit}`).join('; ') : '';
+  const results = cfg.result && !boxShown && fit?.nothing_found && !cfg.params ? `no ${fit.nothing_found} found` : cfg.result && !boxShown ? keys.map((k) => lines.find((l) => l.key === k)).filter(Boolean).map((l) => l.key === 'r2' ? `R² = ${fmt(l.value, 4)}` : ((cfg.format || 'pm') === 'pm' && openRange(l, cfg.units)) || `${l.label} = ${displayValue(l.value, l.err, l.unit, cfg).withUnit}`).join('; ') : '';
   const target = fit?.provenance?.fit_target === 'smoothed' ? ` [SMOOTHED ${fit.provenance.smoothing_window} pt]` : '';
   return (cfg.template || '{label}{results}').replaceAll('{label}', cfg.label).replaceAll('{results}', results ? ` — ${results}` : '').replaceAll('{model}', fit?.model || '').replaceAll('{detector}', detLabel(o, seriesDetector(f, o))) + target;
 }

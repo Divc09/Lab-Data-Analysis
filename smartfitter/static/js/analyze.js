@@ -945,7 +945,7 @@ function resultHeader(f) {
   if (!fit) return h('div', { class: 'result-head', role: 'status' }, h('div', { class: 'ellip', title: f.path }, h('b', {}, f.info?.name || f.path)), h('div', { class: 'dim ellip' }, `${identity} · not fitted`));
   const status = f.fitStale ? 'STALE' : fit.status;
   // The same headline values as the results box and tiles (π for Rabi, T1, T2*, line centre and width).
-  const key = resultLines(fit, f.info).filter((l) => !l.defaultOff && l.key !== 'r2').slice(0, 2)
+  const key = fit.nothing_found ? [`No ${fit.nothing_found} found`] : resultLines(fit, f.info).filter((l) => !l.defaultOff && l.key !== 'r2').slice(0, 2)
     .map((l) => {
       const show = filePresentation(f, f);
       return openRange(l, show.units)?.replace(' = ', ' ') || `${l.label} ${displayValue(l.value, l.err, l.unit === '-' ? '' : l.unit, show).withUnit}`;
@@ -1187,7 +1187,7 @@ function resultCard(f, fit) {
     modelSelectionCard(fit),
     rangesCard(f, fit, lines),
     h('details', {}, h('summary', {}, 'All derived values'), h('div', { class: 'kv', style: 'margin-top:6px' }, Object.entries(fit.metrics || {}).flatMap(([k, v]) => [h('span', { class: 'k' }, k), h('span', { class: 'v' }, typeof v === 'number' ? fmt(v, 6) : String(v))])),
-      h('pre', { class: 'note', style: 'white-space:pre-wrap;font-family:var(--mono);font-size:11px' }, fit.message)),
+      h('pre', { class: 'note', style: 'white-space:pre-wrap;font-family:var(--mono);font-size:11px' }, /^`\wtol`.* satisfied\.$/.test(fit.message || '') ? `The search for the best fit converged (${fit.message.match(/`.tol`/g).join(' and ').replaceAll('`', '')}).` : fit.message)),
     h('div', { class: 'row' }, h('button', { class: 'btn', style: 'flex:1;justify-content:center', onclick: () => copyText(slidesTable(f, fit), 'Results copied as a table for slides') }, 'Copy for slides'),
       h('button', { class: 'btn', style: 'flex:1;justify-content:center', onclick: () => copyText(notebookText(f, fit), 'Results copied for your notebook') }, 'Copy to notebook')));
   return card;
@@ -1301,13 +1301,16 @@ function peakReviewCard(fit, f) {
   const rows = fit.peak_review;
   if (!rows?.length) return null;
   const unit = f.info.x_unit || '';
-  const v = (x, e) => displayValue(x, e, unit, filePresentation(f, f));
+  const v = (x, e) => {
+    const d = displayValue(x, e, unit, filePresentation(f, f)), [value, err] = d.text.split(' ± '), u = d.unit ? ` ${prettyUnit(d.unit)}` : '';
+    return h('td', { style: 'white-space:nowrap' }, `${value}${u}`, err ? h('div', { class: 'dim' }, `± ${err}`) : null);
+  };
   return h('details', { open: rows.some((r) => r.flags.length) }, h('summary', {}, `Peaks · ${rows.length}${rows.some((r) => r.flags.length) ? ' · check flagged' : ''}`),
-    h('table', { class: 'tbl', style: 'margin-top:6px' }, h('tr', {}, ['#', 'Centre', 'FWHM', 'Amplitude', 'Local/overall RMS'].map((t) => h('th', {}, t))),
-      rows.map((r, i) => h('tr', { title: r.flags.join('\n') || `${r.points} points within ±2 FWHM` }, h('td', {}, String(i + 1)), h('td', {}, v(r.center, r.center_err).withUnit),
-        h('td', {}, v(r.fwhm, r.fwhm_err).withUnit), h('td', {}, fmt(r.amplitude, 3)), h('td', { style: r.flags.length ? 'color:var(--warn)' : '' }, r.rms_ratio == null ? '–' : `${fmt(r.rms_ratio, 2)}×${r.flags.length ? ' ⚠' : ''}`)))),
+    h('table', { class: 'tbl', style: 'margin-top:6px' }, h('tr', {}, [['#'], ['Centre'], ['FWHM'], ['Height'], ['Residual', 'Residual RMS near this peak over that of the whole scan']].map(([t, title = '']) => h('th', { title }, t))),
+      rows.map((r, i) => h('tr', { title: r.flags.join('\n') || `${r.points} points within ±2 FWHM` }, h('td', {}, String(i + 1)), v(r.center, r.center_err),
+        v(r.fwhm, r.fwhm_err), h('td', {}, fmt(r.amplitude, 3)), h('td', { style: r.flags.length ? 'color:var(--warn)' : '' }, r.rms_ratio == null ? '–' : `${fmt(r.rms_ratio, 2)}×${r.flags.length ? ' ⚠' : ''}`)))),
     ...rows.flatMap((r, i) => r.flags.map((t) => h('div', { class: 'note', style: 'color:var(--warn)' }, `Peak ${i + 1}: ${t}`))),
-    h('div', { class: 'note' }, 'FWHM = 2 × the Lorentzian half width w. Local RMS uses residuals within ±2 FWHM of each centre.'));
+    h('div', { class: 'note' }, 'FWHM = 2 × the Lorentzian half width w. Residual: the RMS within ±2 FWHM of the centre over that of the whole scan; well above 1× means the shape does not fit there.'));
 }
 
 // AN11: Rabi π / π/2 timing with definitions and the context needed to reuse the calibration later.
@@ -1701,7 +1704,7 @@ function statsTab(f) {
   const dt = d?.time?.dt || {};
   const st = tt.stats || {}, hasOff = f.info.detectors.some((det) => st[det]?.off);
   const share = (v) => (v != null ? `${(100 * v).toFixed(1)} %` : '–');
-  const change = (v) => (v >= 10 ? `×${fmt(1 + v, 3)}` : share(v)); // over ten times reads better as a factor: ×111, not 10980.0 %
+  const change = (v) => (v >= 10 ? `×${fmt(1 + v, 3)}` : `${v > 0 ? '+' : ''}${share(v)}`); // over ten times reads better as a factor: ×111, not 10980.0 %
   const statRow = (name, value, hint = '') => h('tr', { title: hint }, h('td', { class: 'txt' }, name), f.info.detectors.map((det) => h('td', {}, value(st[det] || {}) ?? '–')));
   return h('div', { style: 'display:flex;flex-direction:column;gap:12px' },
     h('div', { class: 'g2' }, h('div', { class: 'f' }, h('span', { class: 'lbl' }, 'Window A (s)'), h('div', { class: 'row' }, wIn('a', 0), '–', wIn('a', 1))),

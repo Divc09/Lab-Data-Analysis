@@ -55,7 +55,7 @@ from nvfit.map_comparison import axis_edges, axis_key, build_map_overlay, compat
 from nvfit.models import MODEL_REGISTRY
 from nvfit.preprocess import smooth_trace
 from nvfit.profile_interval import lifetime_intervals
-from nvfit.profiles import PROFILES, classify_status, reported_on_bound, undetermined
+from nvfit.profiles import PROFILES, classify_status, nothing_found, reported_on_bound, undetermined
 from nvfit.rabi_utils import rabi_envelope_bounds
 from nvfit.ramsey import fit_ramsey_physics_first
 from nvfit.scan_spots import SpotFit, detect_fluorescent_spots, match_offset, pixel_noise
@@ -1270,7 +1270,7 @@ DECAY_PARAMS = {"T1", "T2", "T2_star", "tau", "T", "tau_s"}
 STRONG_CORRELATION = 0.95
 
 
-def _identifiability(result: FitResult, x: np.ndarray) -> dict:
+def _identifiability(result: FitResult, x: np.ndarray, unit: str = "") -> dict:
     """Parameter correlations from the fit covariance, and warnings about weakly determined parameters.
 
     Correlations come from the same linearized covariance as the ± errors, so they are indicative, not exact.
@@ -1286,16 +1286,16 @@ def _identifiability(result: FitResult, x: np.ndarray) -> dict:
         if len(keep) >= 2:
             corr = cov[np.ix_(keep, keep)] / np.outer(sd[keep], sd[keep])
             out["correlation"] = {"names": [names[i] for i in keep], "matrix": np.clip(corr, -1.0, 1.0).tolist()}
-            for a in range(len(keep)):
-                for b in range(a + 1, len(keep)):
-                    r = float(corr[a, b])
-                    if abs(r) >= STRONG_CORRELATION:
-                        out["warnings"].append(
-                            f"{names[keep[a]]} and {names[keep[b]]} are strongly correlated (r = {r:+.3f}): "
-                            "the data constrain a combination of them better than either one."
-                        )
+            pairs = [f"{names[keep[a]]} and {names[keep[b]]} (r = {corr[a, b]:+.3f})" for a in range(len(keep)) for b in range(a + 1, len(keep))
+                     if abs(corr[a, b]) >= STRONG_CORRELATION]
+            if pairs:
+                out["warnings"].append(
+                    f"{', '.join(pairs)} {'are' if len(pairs) == 1 else 'are each'} strongly correlated: "
+                    "the data constrain a combination of the two better than either one."
+                )
     xs = np.asarray(x, float)
     xs = xs[np.isfinite(xs)]
+    u = f" {unit}" if unit else ""
     if xs.size >= 2:
         span = float(np.ptp(xs))
         steps = np.diff(np.unique(xs))
@@ -1305,16 +1305,16 @@ def _identifiability(result: FitResult, x: np.ndarray) -> dict:
                 continue
             if span > 0 and value > 3 * span:
                 out["warnings"].append(
-                    f"{name} = {value:.4g} is over 3x the measured span ({span:.4g}, same units): the decay is mostly "
+                    f"{name} = {value:.4g}{u} is over 3x the measured span ({span:.4g}{u}): the decay is mostly "
                     "extrapolated and largely unconstrained by these data."
                 )
             elif span > 0 and value > span:
                 out["warnings"].append(
-                    f"{name} = {value:.4g} exceeds the measured span ({span:.4g}, same units): part of the decay is extrapolated."
+                    f"{name} = {value:.4g}{u} exceeds the measured span ({span:.4g}{u}): part of the decay is extrapolated."
                 )
             elif step > 0 and value < step:
                 out["warnings"].append(
-                    f"{name} = {value:.4g} is shorter than the smallest x step ({step:.4g}): the decay is not resolved."
+                    f"{name} = {value:.4g}{u} is shorter than the smallest x step ({step:.4g}{u}): the decay is not resolved."
                 )
     return out
 
@@ -1452,11 +1452,12 @@ def _fit_payload(tr, x, y, exp_type, result, candidates=None, elapsed=0.0, analy
     fitted_y = (result.extras or {}).get("plot_y")
     residuals = np.asarray(y if fitted_y is None else fitted_y, float) - np.asarray(result.y_fit, float)
     shot = fit_check(result, residuals, tr.y_shot)
+    nothing = nothing_found(result, profile)
     status, reason = classify_status(
         r2=float(result.r2) if np.isfinite(result.r2) else -1.0, bound_hits=int(sum(result.bound_hits)), profile=profile,
         on_bound=reported_on_bound(result.param_names, result.bound_hits),
         open_ended=undetermined(result.param_names, result.params, result.errors),
-        shot=shot if mode == "contrast" else None, shape=(result.extras or {}).get("shape_note", ""),
+        shot=shot if mode == "contrast" else None, shape=(result.extras or {}).get("shape_note", ""), nothing=nothing,
     )
     if not result.success:
         status, reason = (
@@ -1557,6 +1558,7 @@ def _fit_payload(tr, x, y, exp_type, result, candidates=None, elapsed=0.0, analy
             "success": result.success,
             "status": status,
             "reason": reason,
+            "nothing_found": nothing,
             "r2": result.r2,
             "rmse": result.rmse,
             "aic": result.aic,
@@ -1577,7 +1579,7 @@ def _fit_payload(tr, x, y, exp_type, result, candidates=None, elapsed=0.0, analy
             "dense": {"x": arr(dense_x), "y": arr(dense_y), "band": arr(band)} if dense_y is not None else None,
             "envelope": envelope,
             "candidates": candidates or extras.pop("model_candidates", None),
-            "identifiability": _identifiability(result, x),
+            "identifiability": _identifiability(result, x, (tr.metadata or {}).get("x_unit") or ""),
             "peak_review": _odmr_peak_review(result, x, residuals),
             "rabi_calibration": _rabi_calibration(tr, result, metrics, x, status, analysis) if result.model_name.startswith("Rabi") else None,
             "odmr_sensitivity": _odmr_sensitivity(tr, result, x, residuals),

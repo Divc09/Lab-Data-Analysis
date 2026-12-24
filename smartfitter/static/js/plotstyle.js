@@ -241,6 +241,8 @@ export function resultLines(fit, info) {
     lines.push({ key: `p:${p.name}`, label: width ? `FWHM ${p.name.slice(2)}` : `f0 ${p.name.slice(3)}`, value: p.value * (width ? 2 : 1), err: p.error == null ? null : p.error * (width ? 2 : 1), unit: info.x_unit || 'GHz', defaultOff: false });
   }
   lines.push({ key: 'r2', label: 'R²', value: fit.r2, unit: '', defaultOff: false });
+  // Where a flat line does as well, the fitted values describe noise: they are written on plots only when ticked by hand.
+  if (fit.nothing_found) for (const l of lines) if (l.key !== 'r2') l.defaultOff = true;
   // A standard error many orders below the value comes from a degenerate covariance; do not show it. The value of a
   // position (z 10489 µm, 2.87 GHz) is no measure for that; the server compares those with the peak width.
   for (const l of lines) if (l.err && !/^(p:(center|x0)|center_|brightest)/.test(l.key) && Math.abs(l.err) < 1e-6 * Math.abs(l.value)) l.err = null;
@@ -261,12 +263,13 @@ export function resultsAnnotation(st, fit, info, color = '#1D2330') {
     if (open) return open;
     const d = displayValue(l.value, l.err, l.unit, { format: line.format || cfg.format || 'pm', precision: line.precision || cfg.precision || 2, units: line.units || 'auto' });
     return (line.template || '{label} = {value} {unit}').replaceAll('{label}', label).replaceAll('{value}', d.text).replaceAll('{unit}', prettyUnit(d.unit)).trim();
-  }).join('<br>');
+  });
+  if (fit?.nothing_found) txt.unshift(`No ${fit.nothing_found} found`);
   const pos = { ul: [0.01, 0.99, 'left', 'top'], ur: [0.99, 0.99, 'right', 'top'], ll: [0.01, 0.01, 'left', 'bottom'], lr: [0.99, 0.01, 'right', 'bottom'] }[cfg.pos] || [0.01, 0.99, 'left', 'top'];
   return {
     // A dragged box keeps the anchor it had during the drag (older saved styles: always its upper-left corner).
     xref: 'paper', yref: 'paper', x: cfg.x ?? pos[0], y: cfg.y ?? pos[1], xanchor: cfg.x != null ? cfg.xanchor || 'left' : pos[2], yanchor: cfg.y != null ? cfg.yanchor || 'top' : pos[3],
-    text: txt, showarrow: false, align: cfg.align || 'left', bgcolor: cfg.bg || 'rgba(255,255,255,0.92)', bordercolor: cfg.edge || '#D9DDE4', borderwidth: cfg.frame === false ? 0 : 1, borderpad: cfg.padding ?? 6,
+    text: txt.join('<br>'), showarrow: false, align: cfg.align || 'left', bgcolor: cfg.bg || 'rgba(255,255,255,0.92)', bordercolor: cfg.edge || '#D9DDE4', borderwidth: cfg.frame === false ? 0 : 1, borderpad: cfg.padding ?? 6,
     font: { family: 'IBM Plex Mono, Consolas, monospace', size: cfg.size || Math.round(st.base * 0.8), color: cfg.color || color }, name: 'results',
   };
 }

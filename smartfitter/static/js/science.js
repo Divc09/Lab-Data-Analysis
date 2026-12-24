@@ -108,10 +108,14 @@ async function run(f, key, fn) {
 // Rabi keeps its own switch (sem_weights, default on); every other model uses sem_weights_all (default off).
 export function weightsField(f, set, fam) {
   const key = fam === 'Rabi' ? 'sem_weights' : 'sem_weights_all';
-  const p = f.data[f.detector]?.proc, count = f.data[f.detector]?.iterations?.selected?.length, now = !f.fitSpec[key] ? 'none' : f.fitSpec.weights_from === 'shot' ? 'shot' : 'sem';
-  return [field('Weights', seg([['none', 'None (equal)'], ...(p?.sem || now === 'sem' || !p?.shot ? [['sem', 'Iteration SEM']] : []), ...(p?.shot || now === 'shot' ? [['shot', 'Shot noise']] : [])], now,
+  const p = f.data[f.detector]?.proc, count = f.data[f.detector]?.iterations?.selected?.length;
+  const wanted = !f.fitSpec[key] ? 'none' : f.fitSpec.weights_from === 'shot' ? 'shot' : 'sem';
+  // The fit falls back to equal weights when the file lacks the chosen errors; show what it will do, not the setting.
+  const missing = p && wanted !== 'none' && !p[wanted], now = missing ? 'none' : wanted;
+  return [field('Weights', seg([['none', 'None (equal)'], ...(!p || p.sem ? [['sem', 'Iteration SEM']] : []), ...(p?.shot || now === 'shot' ? [['shot', 'Shot noise']] : [])], now,
     (v) => set({ [key]: v !== 'none', weights_from: v === 'shot' ? 'shot' : undefined })),
     { title: 'Shot noise: weighted by the photons counted at every point, which also works with one iteration. None: every point counts equally and errors come from the residual scatter. Iteration SEM: weighted least squares with the per-point SEM of the iteration mean; errors come from the SEM and reduced χ² is reported. Needs per-iteration data in the file. The two can give different values; say which one a number came from.' }),
+    missing ? h('div', { class: 'note' }, wanted === 'sem' ? 'Iteration SEM needs the values of at least two iterations, which this file does not have, so every point counts equally.' : 'Shot noise needs the saved photon counts; this file has none, so every point counts equally.') : null,
     now === 'sem' && p?.shot && count < 5 && f.mode === 'contrast' ? h('div', { class: 'note' }, `The SEM of only ${count} iterations is itself uncertain; Shot noise gives steadier weights.`) : null,
     f.fitSpec.fit_smoothed ? h('div', { class: 'note' }, 'Ignored while fitting smoothed data (SEM weighting is disabled for smoothed fits).') : null];
 }

@@ -86,9 +86,9 @@ function summaryOf(row) {
   if (!fit) { out.status = f && (f.info.fit_allowed === false || f.info.type === 'LineScan') && f.fitSpec.model !== 'GaussianPeaks' ? 'plot-only' : 'not fitted'; return out; }
   const lines = resultLines(fit, f.info).filter((l) => l.key !== 'r2');
   out.lines = lines.filter((l) => !l.defaultOff).slice(0, 4);
-  const main = lines.find((l) => !l.defaultOff) || lines[0];
+  const main = fit.nothing_found ? null : lines.find((l) => !l.defaultOff) || lines[0];
   if (main) Object.assign(out, { qty: main.label, value: main.value, err: main.err ?? null, unit: main.unit || '', main });
-  out.r2 = fit.r2; out.status = fit.status || 'fit';
+  out.r2 = fit.r2; out.status = fit.status || 'fit'; out.nothing = fit.nothing_found ? `no ${fit.nothing_found} found` : '';
   return out;
 }
 
@@ -98,7 +98,7 @@ const valText = (v, e, u) => (v === null || v === undefined ? '–' : displayVal
 const lineText = (l) => openRange(l) || `${l.label} ${valText(l.value, l.err, l.unit)}`;
 // What an unfitted pulsed scan (a pulse check, a phase sweep) says without a fit.
 const levelText = (s) => (Number.isFinite(s.level?.mean) ? `mean contrast ${valText(s.level.mean, s.level.sem, '')}` : '');
-const qtyText = (s) => (s.qty ? lineText(s.main) : '');
+const qtyText = (s) => (s.qty ? lineText(s.main) : s.nothing || '');
 // Compact status chip; the full status stays in the tooltip.
 function statusChip(s) {
   const st = s.status || '';
@@ -112,7 +112,7 @@ function tableText(rows, sep = '\t') {
     return sep === ',' && /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
   };
   const head = ['time', 'time_source', 'file', 'type', 'quantity', 'value', 'error', 'low_68', 'high_68', 'unit', 'R2', 'status', 'mean_contrast', 'mean_contrast_error', 'stopped_early'];
-  return [head.join(sep), ...rows.map((s) => [new Date(s.time * 1000).toLocaleString(), s.from ? `${s.from} (start)` : 'save time', s.name, s.kind, s.qty, s.value, s.err, s.main?.ranges?.[0]?.low, s.main?.ranges?.[0]?.high, s.unit, s.r2, s.status, s.level?.mean, s.level?.sem, s.stopped].map(q).join(sep))].join('\n');
+  return [head.join(sep), ...rows.map((s) => [new Date(s.time * 1000).toLocaleString(), s.from ? `${s.from} (start)` : 'save time', s.name, s.kind, s.qty, s.value, s.err, s.main?.ranges?.[0]?.low, s.main?.ranges?.[0]?.high, s.unit, s.r2, s.nothing ? `${s.status}: ${s.nothing}` : s.status, s.level?.mean, s.level?.sem, s.stopped].map(q).join(sep))].join('\n');
 }
 
 async function saveCsv(rows) {
@@ -217,7 +217,7 @@ export function renderDay(root) {
           h('span', { class: 'mono dim', style: 'flex:none;white-space:nowrap;min-width:64px', title: timeTitle(s) }, when(s)),
           places ? tag(s.tag) : null,
           h('div', { style: 'min-width:0;flex:1' }, h('div', { class: 'fname ellip' }, s.name.replace(/\.mat$/i, '')),
-            h('div', { class: 'sub' }, [...(s.lines.length ? s.lines.map(lineText) : [s.light ? '' : s.status, levelText(s)]), s.light, s.stopped && `stopped early: ${s.stopped}`].filter(Boolean).join(' · '))),
+            h('div', { class: 'sub' }, [...(s.lines.length ? s.lines.map(lineText) : [s.nothing || (s.light ? '' : s.status), levelText(s)]), s.light, s.stopped && `stopped early: ${s.stopped}`].filter(Boolean).join(' · '))),
           s.r2 !== null ? h('span', { class: 'mono dim' }, `R² ${fmt(s.r2, 3)}`) : null,
           s.value !== null ? h('span', { class: `pill ${s.status}` }, s.status) : null)));
     }) : h('div', { class: 'card pad', style: 'display:flex;flex-direction:column;gap:10px;align-items:flex-start' },
@@ -231,7 +231,7 @@ export function renderDay(root) {
       h('button', { class: 'btn sm', disabled: !rows.length, onclick: () => saveCsv(rows).catch(() => {}) }, 'Save CSV')),
     rows.length ? h('div', { class: 'day-sum' }, rows.map((s) => h('div', { class: 'day-sum-row', title: `${s.path}\n${s.status}`, onclick: () => openFile(s.path).catch(() => {}) },
       h('div', { class: 'row', style: 'gap:6px' }, h('span', { class: 'mono dim', title: timeTitle(s) }, when(s)), h('span', { class: 'fname ellip', style: 'flex:1;min-width:0' }, s.name.replace(/\.mat$/i, '')), statusChip(s)),
-      h('div', { class: 'sub ellip' }, `${s.type}${s.qty ? ` · ${qtyText(s)}` : levelText(s) ? ` · ${levelText(s)}` : ''}${s.r2 === null ? '' : ` · R² ${fmt(s.r2, 3)}`}`))))
+      h('div', { class: 'sub ellip' }, `${s.type}${qtyText(s) ? ` · ${qtyText(s)}` : levelText(s) ? ` · ${levelText(s)}` : ''}${s.r2 === null ? '' : ` · R² ${fmt(s.r2, 3)}`}`))))
       : h('div', { class: 'note' }, 'Nothing to summarize yet.')));
 
   mount(root, left, main, right);
@@ -242,7 +242,7 @@ function drawStrip(sums) {
   if (!sums.length || !stripEl) return;
   const types = [...new Set(sums.map((s) => s.group))].sort((a, b) => (a === 'Other files') - (b === 'Other files'));
   const trace = { type: 'scatter', mode: 'markers', x: sums.map((s) => new Date(s.time * 1000)), y: sums.map((s) => s.group), customdata: sums.map((s) => s.path),
-    text: sums.map((s) => `${s.name}<br>${s.status}${s.qty ? '<br>' + qtyText(s) : levelText(s) ? '<br>' + levelText(s) : ''}`), hovertemplate: '%{text}<br>%{x|%H:%M:%S}<extra></extra>',
+    text: sums.map((s) => `${s.name}<br>${s.status}${qtyText(s) ? '<br>' + qtyText(s) : levelText(s) ? '<br>' + levelText(s) : ''}`), hovertemplate: '%{text}<br>%{x|%H:%M:%S}<extra></extra>',
     marker: { size: 11, color: sums.map((s) => (s.value !== null ? '#2E8B57' : '#FFFFFF')), line: { color: sums.map((s) => (TAG_COLORS[s.tag] || ['', '#555'])[1]), width: 2 } } };
   // Start to last save, when that is a plausible run length (a copied file can carry a much later save time).
   const runs = sums.filter((s) => s.from && s.saved > s.time && s.saved - s.time < 43200);
