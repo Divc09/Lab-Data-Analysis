@@ -116,4 +116,24 @@ def mat_params(ws, path):
     return {"sections": sections}
 
 
-ENDPOINTS = {"mat_params": mat_params}
+@core.plain_endpoint
+def numeric_settings(ws, paths):
+    """Single numbers of each file's ``params`` struct as stored, e.g. {"RFAmplitude": 10.0}: {path: {name: value}}."""
+    out = {}
+    for path in paths:
+        found = {}
+        try:
+            params = load_mat_file(path).get("params")
+            for name in getattr(params, "_fieldnames", ()):
+                value = getattr(params, name)
+                if isinstance(value, (int, float, np.number)) or (isinstance(value, np.ndarray) and value.size == 1 and value.dtype.kind in "iuf"):
+                    number = float(np.ravel(value)[0])
+                    if np.isfinite(number):
+                        found[name] = number
+        except Exception:
+            pass  # unreadable or combined: the trend then offers what the loaded file already carries
+        out[path] = found
+    return out
+
+
+ENDPOINTS = {"mat_params": mat_params, "numeric_settings": numeric_settings}

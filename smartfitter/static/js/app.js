@@ -1068,9 +1068,11 @@ const WATCH_RETRIES = 5;
 boot();
 
 // Short visible identity for rail badges, since several open files of one type would otherwise be identical badges:
-// the time stamp in the file name (0914_1613_… or …_20260324_044350), else the tail of the name.
+// the recorded start, else the time stamp in the file name (0914_1613_… or …_20260324_044350), else the tail of the name.
 function railId(p) {
   const name = basename(p).replace(/\.mat$/i, '').replace(/__?checkpoint\d*$/i, '·cp');
+  const started = (S.files[p]?.info || S.library.peeks[p])?.started;
+  if (Number.isFinite(started)) return `${new Date(started * 1000).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}${name.endsWith('·cp') ? '·cp' : ''}`;
   const stamp = name.match(/^\d{4}_([01]\d|2[0-3])([0-5]\d)(?!\d)/) || name.match(/20\d{6}[_-]?([01]\d|2[0-3])([0-5]\d)\d{2}(?!\d)/);
   if (stamp) return `${stamp[1]}:${stamp[2]}${name.endsWith('·cp') ? '·cp' : ''}`;
   const parts = name.split(/[_\s-]+/).filter(Boolean);

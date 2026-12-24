@@ -7,6 +7,7 @@ import { openOverlayPicker } from './overlaypicker.js';
 import { h, mount, seg, select, input, field, fmt, toast, modal, basename, tag, num, trendStats, fmtTime, fmtDate, clone, shortNames } from './util.js';
 import { PALETTES, baseStyle, friendlyAxis, MODE_LABEL } from './plotstyle.js';
 import { copyText, renderImage, copyImage } from './export.js';
+import { varyingSettings, settingValue, settingName, settingTitle } from './trendsettings.js';
 import { resultLines } from './plotstyle.js';
 import { isNormalizedT1, t1Normalization, toOriginal } from './fitdisplay.js';
 import { displayUnit, unitScale, displayValue, parameterUnit, prettyUnit } from './unitdisplay.js';
@@ -136,6 +137,25 @@ function trendValues(path) {
   return out;
 }
 
+// Settings of the compared files that a trend can run along. The numbers of the acquisition's params are read once
+// per file, the first time a trend needs them.
+const settingsRead = new Map(); // file path -> {name: number}, or null while it is being read
+const settingsOf = (p) => ({ metadata: compareFile(p)?.info.metadata, settings: settingsRead.get(itemPath(p)) });
+function trendSettings(set) {
+  const missing = [...new Set(set.map(itemPath))].filter((p) => !settingsRead.has(p));
+  if (missing.length) {
+    missing.forEach((p) => settingsRead.set(p, null));
+    call('numeric_settings', { paths: missing }, { label: 'Reading run settings' })
+      .then((found) => { missing.forEach((p) => settingsRead.set(p, found[p] || {})); emit(); })
+      .catch(() => missing.forEach((p) => settingsRead.delete(p)));
+  }
+  return varyingSettings(set.map(settingsOf));
+}
+const xTitle = (pts) => {
+  const c = C();
+  return { time: timeAxisTitle(pts.map((q) => q.p)), order: 'File order', name: `Value in file name${c.namePrefix ? ` (${c.namePrefix})` : ''}`, meta: c.metaKey ? settingTitle(c.metaKey) : 'Saved setting' }[c.against];
+};
+
 function xValue(path, i) {
   const c = C();
   const info = S.library.peeks[itemPath(path)] || compareFile(path)?.info || {};
@@ -146,7 +166,7 @@ function xValue(path, i) {
     const m = basename(itemPath(path)).replace(/\.mat$/i, '').match(re);
     return m ? Number(m[1].replace('_', '.')) : NaN;
   }
-  if (c.against === 'meta') { const v = Number((compareFile(path)?.info.metadata || {})[c.metaKey]); return Number.isFinite(v) ? v : NaN; }
+  if (c.against === 'meta') return settingValue(settingsOf(path), c.metaKey);
   return fileTime(path).ms;
 }
 
@@ -195,16 +215,17 @@ const labelled = (text, control) => h('span', { class: 'row labelled' }, h('span
 // Time unit in which a drift over `ms` milliseconds reads naturally.
 const slopeTimeUnit = (ms) => (ms > 3 * 86400000 ? ['day', 86400000] : ms > 3 * 3600000 ? ['hour', 3600000] : ['min', 60000]);
 
-function trendCard(stats, sel) {
+function trendCard(stats, sel, failed) {
   const c = C(), isTime = c.against === 'time', xs = sel.map((q) => q.x);
-  const [per, scale] = isTime ? slopeTimeUnit(Math.max(...xs) - Math.min(...xs)) : ['step', 1];
+  const [per, scale] = isTime ? slopeTimeUnit(Math.max(...xs) - Math.min(...xs)) : [(c.against === 'meta' && settingName(c.metaKey || '')[1]) || 'step', 1];
   const unit = c.trendUnit && c.trendUnit !== 'dimensionless' ? c.trendUnit : '';
   const pm = (v, e) => displayValue(v, e, '').text;
   const line = (label, text, note) => h('div', { class: 'trend-stat' }, h('span', { class: 'note' }, label), h('span', { class: 'mono' }, text), note ? h('span', { class: 'note' }, note) : null);
   const sigma = stats.slope_err > 0 ? Math.abs(stats.slope) / stats.slope_err : null;
   const chi = (v) => (Number.isFinite(v) ? `χ²ᵣ ${fmt(v, 3)}` : '');
   return h('div', { class: 'card pad', style: 'display:flex;flex-direction:column;gap:8px' },
-    h('div', { class: 'row' }, h('span', { style: 'font-weight:600' }, `${c.param} across ${stats.n} files`)),
+    h('div', { class: 'row' }, h('span', { style: 'font-weight:600' }, `${valueName(c.param)} across ${stats.n} files`)),
+    failed ? h('div', { class: 'note', style: 'color:var(--warn)' }, `${failed} failed fit${failed === 1 ? ' is' : 's are'} left out (hollow). Click ${failed === 1 ? 'it' : 'one'} to count it.`) : null,
     line(stats.weighted ? 'Weighted mean' : 'Mean', `${pm(stats.mean, stats.mean_err)} ${unit}`, chi(stats.mean_chi2r)),
     stats.slope === null ? null : line('Linear change', `${pm(stats.slope * scale, stats.slope_err === null ? null : stats.slope_err * scale)} ${unit} per ${per}`, chi(stats.chi2r)),
     sigma === null ? null : h('div', { class: 'note' }, sigma < 2 ? `The change is ${fmt(sigma, 2)}σ: no clear trend in these files.` : `The change is ${fmt(sigma, 2)}σ from zero.`),
@@ -269,7 +290,7 @@ export function renderCompare(root) {
         h('input', { type: 'checkbox', checked: !c.hidden.includes(p), onchange: (e) => { c.hidden = e.target.checked ? c.hidden.filter((q) => q !== p) : [...c.hidden, p]; emit(); } }),
         h('span', { style: `width:12px;height:12px;border-radius:3px;flex:none;background:${c.hidden.includes(p) ? '#3A4250' : colorOf(p, i)}` }),
         h('div', { style: 'min-width:0;flex:1' }, h('div', { class: 'fname ellip', title: itemPath(p) }, itemLabel(p)),
-          h('div', { class: 'sub ellip' }, r ? `${c.param}: ${tv ? displayValue(tv.v, tv.e, trendNativeUnit([p], c.param)).withUnit : '–'} · R² ${fmt(r.r2, 3)}${r.status !== 'PASS' ? ' · ' + r.status : ''}${shTxt}` : `${c.results[p] ? 'Out of date: refit' : 'Not fitted'}${shTxt}`))),
+          h('div', { class: 'sub ellip' }, r ? `${valueName(c.param)}: ${tv ? displayValue(tv.v, tv.e, trendNativeUnit([p], c.param)).withUnit : '–'} · R² ${fmt(r.r2, 3)}${r.status !== 'PASS' ? ' · ' + r.status : ''}${shTxt}` : `${c.results[p] ? 'Out of date: refit' : 'Not fitted'}${shTxt}`))),
         follow ? h('div', { class: 'compare-analysis-actions' },
           f.path === mainFile?.path ? h('span', { class: 'pill', title: 'Main file on the Analyze plot' }, 'Main')
             : h('button', { class: 'ibtn', title: 'Remove from the comparison (also from the Analyze plot)', onclick: (e) => { e.preventDefault(); commit('remove comparison'); removeOverlay(f.path); } }, '×'))
@@ -287,6 +308,9 @@ export function renderCompare(root) {
         h('div', { class: 'note' }, 'Or use Add files, right-click files in the Library ("Add to Compare set"), or send Batch results here.'));
     })());
 
+  const settings = c.against === 'meta' ? trendSettings(set) : [];
+  if (c.against === 'meta' && (!c.metaPicked || !settings.includes(c.metaKey))) { c.metaKey = settings[0] || ''; c.metaPicked = false; }
+
   // View: both figures (Split) or one of them using the whole area. Hidden figures stay mounted and redraw on show.
   const view = c.view || 'split', showOverlay = view !== 'trend', showTrend = view !== 'overlay';
   const shown = (on) => (on ? '' : 'display:none');
@@ -301,10 +325,10 @@ export function renderCompare(root) {
     h('section', { class: 'plotcard', style: `flex:1.2 0 auto;min-height:${c.layout === 'grid' ? Math.max(300, 90 + 165 * Math.ceil(visibleSet().length / (Math.ceil(Math.sqrt(visibleSet().length)) || 1))) : 300}px;${shown(showOverlay)}` }, overlayEl),
     alignNoteEl, // also carries trend-unit warnings, so it stays visible in every view
     h('div', { class: 'row wrap', style: shown(showTrend) }, h('h2', { style: 'margin:0;font-size:15px;font-weight:600;margin-right:auto' }, showOverlay ? 'Trend across files' : ''),
-      h('span', { class: 'lbl' }, 'Plot'), select(keys.length ? keys : [['', 'Fit files first']], c.param, (v) => { c.param = v; c.sel = null; emit(); }, { style: 'width:190px' }),
-      h('span', { class: 'lbl' }, 'Against'), select([['time', 'Time (file name / save time)'], ['order', 'File order'], ['name', 'Number in file name'], ['meta', 'Saved parameter']], c.against, (v) => { c.against = v; emit(); }, { style: 'width:170px' }),
+      labelled('Plot', select(keys.length ? valueOptions(keys) : [['', 'Fit files first']], c.param, (v) => { c.param = v; c.sel = null; emit(); }, { style: 'width:170px', 'aria-label': 'Fitted value to plot' })),
+      labelled('Against', select([['time', 'Run start'], ['meta', 'Saved setting'], ['order', 'File order'], ['name', 'Number in file name']], c.against, (v) => { c.against = v; emit(); }, { style: 'width:150px', 'aria-label': 'Trend x axis' })),
       c.against === 'name' ? input(c.namePrefix || '', (v) => { c.namePrefix = v; emit(); }, { placeholder: 'prefix, e.g. Z', style: 'width:110px' }) : null,
-      c.against === 'meta' ? select(Object.keys(compareFile(set[0])?.info.metadata || {}), c.metaKey, (v) => { c.metaKey = v; emit(); }, { style: 'width:160px' }) : null,
+      c.against === 'meta' ? select(settings.length ? settings.map((k) => [k, settingTitle(k)]) : [['', set.length > 1 ? 'None differ between these files' : 'Add more files']], c.metaKey, (v) => { c.metaKey = v; c.metaPicked = true; emit(); }, { style: 'width:170px', title: 'Numbers saved in the files that differ between them', 'aria-label': 'Saved setting' }) : null,
       h('button', { class: 'btn', onclick: () => renderImage({ data: trendEl.data, layout: trendEl.layout }, { width_in: 6, height_in: 3.6, dpi: 300 }).then(copyImage) }, 'Copy')),
     h('section', { class: 'plotcard', style: `flex:1;min-height:240px;${shown(showTrend)}` }, trendEl));
 
@@ -316,7 +340,7 @@ export function renderCompare(root) {
   const tdu = displayUnit(maxAbs(rawPts.map((q) => q.v)), trendNativeUnit(fitted, c.param));
   c.trendUnit = prettyUnit(tdu.unit);
   const pts = rawPts.map((q) => ({ ...q, v: q.v * tdu.scale, e: Number.isFinite(q.e) ? q.e * tdu.scale : q.e }));
-  const sel = c.sel ? pts.filter((q) => c.sel.includes(q.p)) : pts;
+  const sel = countedPoints(pts, c.sel, statusOf);
   const stats = sel.length >= 2 ? trendStats(sel.map((q) => q.x), sel.map((q) => q.v), sel.map((q) => q.e), c.trendWeighted !== false) : null;
   const reg = stats && stats.slope !== null ? stats : null;
   const multiDay = c.against === 'time' && new Set(pts.map((q) => new Date(q.x).toDateString())).size > 1;
@@ -337,7 +361,7 @@ export function renderCompare(root) {
       pts.length ? h('table', { class: 'tbl', style: 'margin-top:6px' }, h('tr', {}, h('th', {}, 'File'), h('th', {}, trendLabel()), h('th', {}, '±')),
         pts.map((q) => h('tr', { class: `click ${c.sel?.includes(q.p) ? 'sel' : ''}`, onclick: () => toggleSel(q.p, pts) }, h('td', { class: 'txt ellip', style: 'max-width:140px', title: q.p }, c.against === 'time' ? `${multiDay ? `${fmtDate(q.x / 1000)} ` : ''}${fmtTime(q.x / 1000)}` : itemLabel(q.p)), ...(() => { const [v, e] = displayValue(q.v, q.e, '').text.split(' ± '); return [h('td', {}, v), h('td', {}, e ?? '–')]; })())))
         : h('div', { class: 'note' }, 'Run Fit all to fill the table.')),
-    stats ? trendCard(stats, sel) : null));
+    stats ? trendCard(stats, sel, c.sel ? 0 : pts.length - sel.length) : null));
   mount(root, left, main, right);
   drawOverlay(set);
   drawTrend(pts, reg);
@@ -413,7 +437,7 @@ async function runGlobal() {
 
 function toggleSel(p, pts) {
   const c = C();
-  const cur = new Set(c.sel || pts.map((q) => q.p));
+  const cur = new Set(countedPoints(pts, c.sel, statusOf).map((q) => q.p));
   cur.has(p) ? cur.delete(p) : cur.add(p);
   c.sel = [...cur];
   emit();
@@ -427,12 +451,32 @@ function trendNativeUnit(paths, key) {
   }
   return (/_(ns|us|ms|s|GHz|MHz|kHz|Hz)$/.exec(key) || [])[1] || '';
 }
-const trendLabel = () => `${C().param}${C().trendUnit ? ` [${C().trendUnit}]` : ''}`;
+// The name the results box uses for a fitted value ("π" for pi_time_ns); names it does not know lose their unit suffix.
+function valueName(key) {
+  for (const p of C().set) {
+    const r = freshResult(p), line = r && compareFile(p) && resultLines(r, compareFile(p).info).find((l) => l.key === key || l.key === `p:${key}`);
+    if (line) return line.label;
+  }
+  return key.replace(/_(ns|us|ms|s|GHz|MHz|kHz|Hz|ghz|mhz)$/, '');
+}
+// Two values can share a name (T1 as parameter and as metric): those keep their key beside it.
+function valueOptions(keys) {
+  const names = keys.map(valueName);
+  return keys.map((k, i) => [k, names.filter((n) => n === names[i]).length > 1 && names[i] !== k ? `${names[i]} (${k})` : names[i]]);
+}
+const statusOf = (p) => (following() ? freshResult(p) : C().results[p])?.status;
+// Points that count in the mean and the line: the ones picked by hand, else every fit that did not fail.
+export function countedPoints(pts, picked, status) {
+  if (picked) return pts.filter((q) => picked.includes(q.p));
+  const good = pts.filter((q) => status(q.p) !== 'FAIL');
+  return good.length ? good : pts;
+}
+const trendLabel = () => `${C().param ? valueName(C().param) : ''}${C().trendUnit ? ` [${C().trendUnit}]` : ''}`;
 
 function trendTable(pts, sep = '\t') {
   const c = C();
   const esc = (v) => (sep === ',' && /[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : v);
-  return [['File','Analysis ID','Detector','Observable', c.against === 'time' ? 'Time' : 'x', trendLabel(), 'error'].join(sep), ...pts.map((q) => [itemLabel(q.p),q.p,compareFile(q.p)?.detector,compareFile(q.p)?.mode, c.against === 'time' ? new Date(q.x).toLocaleString() : q.x, q.v, q.e ?? ''].map(esc).join(sep))].join('\n');
+  return [['File','Analysis ID','Detector','Observable', c.against === 'time' ? 'Time' : c.against === 'meta' && c.metaKey ? settingTitle(c.metaKey) : 'x', trendLabel(), 'error'].join(sep), ...pts.map((q) => [itemLabel(q.p),q.p,compareFile(q.p)?.detector,compareFile(q.p)?.mode, c.against === 'time' ? new Date(q.x).toLocaleString() : q.x, q.v, q.e ?? ''].map(esc).join(sep))].join('\n');
 }
 
 async function saveCsv(pts) {
@@ -519,13 +563,13 @@ function drawOverlay(set) {
   Plotly.react(overlayEl, data, layout, { responsive: true, displayModeBar: false, scrollZoom: true, edits: { axisTitleText: true, legendPosition: true } });
 }
 
-function passed(p) { return (following() ? freshResult(p) : C().results[p])?.status === 'PASS'; }
+function passed(p) { return statusOf(p) === 'PASS'; }
 
 function drawTrend(pts, reg) {
   const c = C();
   const isTime = c.against === 'time';
   const xs = pts.map((q) => (isTime ? new Date(q.x) : q.x));
-  const sel = c.sel || pts.map((q) => q.p);
+  const sel = countedPoints(pts, c.sel, statusOf).map((q) => q.p);
   const data = [{ type: 'scatter', mode: 'markers', x: xs, y: pts.map((q) => q.v), error_y: { type: 'data', array: pts.map((q) => q.e || 0), visible: true, color: '#1D2330', thickness: 1.2, width: 4 },
     marker: { size: 10, color: pts.map((q) => (sel.includes(q.p) ? '#7A4FD6' : '#FFFFFF')), line: { color: pts.map((q) => (passed(q.p) ? '#1D2330' : '#C0392B')), width: pts.map((q) => (passed(q.p) ? 1 : 2)) } }, text: pts.map((q) => `${itemLabel(q.p)} · ${(following() ? freshResult(q.p) : C().results[q.p])?.status ?? 'no status'}`), hovertemplate: '%{text}<br>%{y:.6g}<extra></extra>', customdata: pts.map((q) => q.p), name: c.param }];
   if (reg) {
@@ -534,7 +578,7 @@ function drawTrend(pts, reg) {
     data.push({ type: 'scatter', mode: 'lines', x: isTime ? [new Date(lo), new Date(hi)] : [lo, hi], y: [reg.intercept + reg.slope * lo, reg.intercept + reg.slope * hi], line: { color: '#7A4FD6', dash: 'dash', width: 1.4 }, name: 'linear trend', hoverinfo: 'skip' });
   }
   const layout = { separators: '.', margin: { l: 70, r: 16, t: 10, b: 50 }, font: { family: 'Arial', size: 12 }, showlegend: false,
-    xaxis: { title: { text: { time: timeAxisTitle(pts.map((q) => q.p)), order: 'File order', name: `Value in file name${c.namePrefix ? ` (${c.namePrefix})` : ''}`, meta: c.metaKey || 'Saved parameter' }[c.against] }, showline: true, mirror: true, ticks: 'outside', showgrid: true, gridcolor: '#ECEEF2', type: isTime ? 'date' : 'linear' },
+    xaxis: { title: { text: xTitle(pts) }, zeroline: false, showline: true, mirror: true, ticks: 'outside', showgrid: true, gridcolor: '#ECEEF2', type: isTime ? 'date' : 'linear' },
     yaxis: { title: { text: trendLabel() }, showline: true, mirror: true, ticks: 'outside', showgrid: true, gridcolor: '#ECEEF2', exponentformat: 'none' } };
   // Files that share one time would be stretched over a millisecond: show half an hour either side.
   if (isTime && pts.length) { const [lo, hi] = finiteExtent(pts.map((q) => q.x)); if (hi - lo < 1000) layout.xaxis.range = [new Date(lo - 18e5), new Date(hi + 18e5)]; }

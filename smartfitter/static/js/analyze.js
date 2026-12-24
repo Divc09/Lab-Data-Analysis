@@ -92,7 +92,7 @@ export async function applyProcToCompared(f, keys, label) {
   toast(`Applied ${label} to ${others.length} compared file${others.length > 1 ? 's' : ''}${skipped.length ? `; data range skipped for ${skipped.join(', ')} (different x units)` : ''}.`);
 }
 
-export async function runFit(f, { robust = false, recordUndo = true } = {}) {
+export async function runFit(f, { robust = false, recordUndo = true, quiet = false } = {}) {
   if (!f.info.fit_allowed && kindOf(f) === '1d' && f.fitSpec.model !== 'GaussianPeaks' && f.fitSpec.model !== 'CustomModel') {
     toast('This scan type is plot-only. Choose Gaussian peaks or a custom model in the Fit tab to fit it.');
     return;
@@ -123,7 +123,7 @@ export async function runFit(f, { robust = false, recordUndo = true } = {}) {
     f.fitStale = signature !== JSON.stringify([f.mode, f.proc, prepareFitSpec(f)]);
     if (!f.layersTouched) { f.layers.fit = true; f.layers.results = kindOf(f) === '1d'; }
     const r = f.fit[f.detector];
-    if (r) toast(`${r.model}: R² ${fmt(r.r2, 4)} · ${r.status}${r.elapsed_s ? ` · ${r.elapsed_s.toFixed(1)} s` : ''}`, r.status === 'PASS' ? 'ok' : '');
+    if (r && !quiet) toast(`${r.model}: R² ${fmt(r.r2, 4)} · ${r.status}${r.elapsed_s ? ` · ${r.elapsed_s.toFixed(1)} s` : ''}`, r.status === 'PASS' ? 'ok' : '');
   } finally { f.fitting = false; emit(); }
 }
 

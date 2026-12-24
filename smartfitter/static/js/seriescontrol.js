@@ -118,7 +118,7 @@ export function fitPlan(f, o) {
       SpinEcho: `${fam} · stretched exponential` }[fam] || `${fam} · auto model`;
   return { model, source: o === f ? 'Fit tab settings' : own ? 'own settings' : 'primary’s Fit tab settings' };
 }
-export async function fitSeries(f, o, { recordUndo = true, robust } = {}) {
+export async function fitSeries(f, o, { recordUndo = true, robust, quiet = false } = {}) {
   if (recordUndo) commit(`fit ${o.info.name}`);
   if (o !== f) {
     await syncOverlay(o, f);
@@ -129,7 +129,7 @@ export async function fitSeries(f, o, { recordUndo = true, robust } = {}) {
     }
   }
   const { runFit } = await import('./analyze.js');
-  await runFit(o, { recordUndo: false, robust: robust ?? !!o.fitSpec.robust });
+  await runFit(o, { recordUndo: false, robust: robust ?? !!o.fitSpec.robust, quiet });
   const key = fileKeys(f, o.path)[1];
   f.style.series = f.style.series || {};
   f.style.series[key] = { ...(f.style.series[key] || {}), visible: true };
@@ -139,11 +139,18 @@ export async function fitSeries(f, o, { recordUndo = true, robust } = {}) {
 export async function fitAllSeries(f, { robust } = {}) {
   if (f.compareFitting) return;
   commit('fit all compared files'); f.compareFitting = true; emit();
+  const files = comparisonFiles(f), count = {};
   try {
-    for (const o of comparisonFiles(f)) {
-      try { await fitSeries(f, o, { recordUndo: false, robust }); }
+    for (const o of files) {
+      try {
+        await fitSeries(f, o, { recordUndo: false, robust, quiet: files.length > 1 });
+        const status = o.fit[o.detector]?.status;
+        if (status) count[status] = (count[status] || 0) + 1;
+      }
       catch (e) { toast(`Fit failed for ${o.info.name}: ${e.message}`, 'err'); }
     }
+    const done = Object.values(count).reduce((a, b) => a + b, 0);
+    if (files.length > 1 && done) toast(`Fitted ${done} files: ${['PASS', 'WARN', 'FAIL'].filter((k) => count[k]).map((k) => `${count[k]} ${k}`).join(', ')}`, count.FAIL ? '' : 'ok');
   } finally { f.compareFitting = false; emit(); }
 }
 // v1 "Make primary": swap the primary with a compared file, keeping the comparison set and every per-file presentation
