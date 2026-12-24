@@ -11,7 +11,6 @@ from . import core
 import numpy as np
 
 from nvfit import deer_tools, trace_tools
-from nvfit.analysis_tools import selected_samples
 from .core import arr, clean
 
 
@@ -42,7 +41,7 @@ def _load(ws, path, detector, mode, need_time=True, proc=None):
             f"({info['value_unit'] or 'native units'}), not a signal or contrast."
         )
     if proc:
-        use = selected_samples(x, y, proc)
+        use = core.trace_samples(tr, proc)
         x, y, sem = x[use], y[use], None if sem is None else sem[use]
     return x, y, sem, info
 

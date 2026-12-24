@@ -1,0 +1,185 @@
+"""When the 488 was on during a time trace, read from the switch log the acquisition saves (never from names or notes).
+
+The log holds the command times; the light follows by the saved delays. Compared on 300 recent traces, the brightness
+settles about 0.25 s after the logged light-on time and can start to fade 0.1 s before the logged light-off time, so
+samples count as steadily lit only from SETTLE_S after the first to FADE_S before the second.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+
+import numpy as np
+
+SETTLE_S = 0.3
+FADE_S = 0.15
+EDGE_POINTS = 7  # samples averaged at each end of a segment, as in the live log's SEG lines
+
+
+def _number(value):
+    try:
+        out = float(np.ravel(value)[0])
+    except (TypeError, ValueError, IndexError):
+        return None
+    return out if np.isfinite(out) else None
+
+
+def _delay(event: dict, fallback) -> float:
+    """Seconds from the command to the light, as logged for this switch."""
+    try:
+        light = datetime.fromisoformat(str((event.get("details") or {})["lightEstimated"]))
+        return (light - datetime.fromisoformat(str(event["startedAt"]))).total_seconds()
+    except (KeyError, TypeError, ValueError, AttributeError):
+        return _number(fallback) or 0.0
+
+
+def light_log(timing: dict, x) -> dict | None:
+    """Lit intervals, tracking pauses and a state per sample; None when the trace has neither.
+
+    ``state``: 1 steadily lit, 0 off, -1 while switching (or partly lit). Times are on the trace's own axis.
+    """
+    x = np.asarray(x, float)
+    events = [e for e in (timing.get("events") or []) if isinstance(e, dict)]
+    laser = timing.get("laser488") if isinstance(timing.get("laser488"), dict) else {}
+    tracking, intervals = [], []
+    switches = 0
+    for event in events:
+        span = np.ravel(np.asarray(event.get("elapsedSeconds", []), dtype=float)) if event.get("elapsedSeconds") is not None else np.array([])
+        if not span.size or not np.isfinite(span[0]):
+            continue
+        kind = event.get("type")
+        if kind == "optimization":
+            tracking.append({"start": float(span[0]), "end": float(span[-1])})
+        elif kind == "laser488On":
+            switches += 1
+            power = _number((event.get("details") or {}).get("setpoint_mW")) if isinstance(event.get("details"), dict) else None
+            intervals.append({
+                "start": float(span[0]) + _delay(event, laser.get("lightOnDelay_s")), "end": None,
+                "setpoint_mW": power if power is not None else _number(laser.get("setpoint_mW")),
+            })
+        elif kind == "laser488Off" and intervals and intervals[-1]["end"] is None:
+            switches += 1
+            intervals[-1]["end"] = float(span[0]) + _delay(event, laser.get("lightOffDelay_s"))
+    if not tracking and not switches and not laser:
+        return None
+    note = laser.get("note")
+    out = {
+        "scheduled": bool(laser), "note": note if isinstance(note, str) else "", "intervals": intervals,
+        "tracking": tracking, "spans": [], "state": None, "exposure_s": None,
+    }
+    if not (intervals or laser) or not x.size:
+        return out
+    state = np.zeros(len(x), int)
+    lit = np.asarray(timing.get("laser488Lit") or [], float)
+    exposure = 0.0
+    for interval in intervals:
+        start, end = interval["start"], interval["end"]
+        last = end if end is not None else float(x[-1])
+        exposure += max(0.0, last - start)
+        # The brightness is already moving at the command itself, so the off level stops before it.
+        state[(x > start - SETTLE_S) & (x < last + SETTLE_S)] = -1
+        steady = (x >= start + SETTLE_S) & (x <= last - (FADE_S if end is not None else 0.0))
+        if lit.shape == x.shape:
+            steady &= lit >= 1
+        state[steady] = 1
+    if lit.shape == x.shape:
+        state[(state == 0) & (lit > 0)] = -1
+    for interval in intervals:
+        last = interval["end"] if interval["end"] is not None else np.inf
+        inside = np.flatnonzero((state == 1) & (x >= interval["start"]) & (x <= last))
+        if inside.size:
+            out["spans"].append([float(x[inside[0]]), float(x[inside[-1]])])
+    out.update(state=state.tolist(), exposure_s=exposure)
+    return out
+
+
+def lit_samples(log: dict | None, x, bin_size: int = 1) -> np.ndarray | None:
+    """Mask of the (possibly binned) samples taken under steady 488 light; None when there is nothing to choose."""
+    if not log or not log["spans"] or log["state"] is None:
+        return None
+    x = np.asarray(x, float)
+    finite = np.unique(x[np.isfinite(x)])
+    # A bin counts only when all its samples do: its centre lies half a bin inside.
+    margin = 0.5 * (bin_size - 1) / bin_size * float(np.median(np.diff(finite))) if bin_size > 1 and finite.size > 1 else 0.0
+    keep = np.zeros(len(x), bool)
+    for lo, hi in log["spans"]:
+        tiny = 1e-9 * max(1.0, abs(hi))
+        keep |= (x >= lo + margin - tiny) & (x <= hi - margin + tiny)
+    return keep if keep.any() and not keep.all() else None
+
+
+def segments(log: dict | None, x, y) -> list[dict]:
+    """Each lit stretch between switches and re-centrings: its level at both ends, and what re-centring brought back."""
+    if not log or log["state"] is None or not log["spans"]:
+        return []
+    x, y = np.asarray(x, float), np.asarray(y, float)
+    out, before = [], None
+    for index, (lo, hi) in enumerate(log["spans"]):
+        cuts = [lo] + [p["start"] for p in log["tracking"] if lo < p["start"] < hi] + [np.inf if index == len(log["spans"]) - 1 else hi + 1e-9]
+        for a, b in zip(cuts, cuts[1:]):
+            inside = np.flatnonzero((x >= a) & (x < b) & (x <= hi) & np.isfinite(y))
+            m = min(EDGE_POINTS, inside.size // 2)
+            if m < 2:
+                continue
+            first, last = float(np.mean(y[inside[:m]])), float(np.mean(y[inside[-m:]]))
+            out.append({
+                "t0": float(x[inside[0]]), "t1": float(x[inside[-1]]), "n": int(inside.size), "edge_n": m,
+                "mean": float(np.mean(y[inside])), "start": first, "end": last,
+                "change": last / first - 1 if first else None,
+                "recovery": first / before - 1 if before else None,
+            })
+            before = last
+    return out
+
+
+def off_level(log: dict | None, x, y) -> dict | None:
+    """Mean of the samples taken with the 488 off."""
+    if not log or log["state"] is None:
+        return None
+    y = np.asarray(y, float)
+    values = y[(np.asarray(log["state"]) == 0) & np.isfinite(y)]
+    if values.size < 2:
+        return None
+    return {"mean": float(np.mean(values)), "sd": float(np.std(values, ddof=1)), "n": int(values.size)}
+
+
+def fitted_drop(result, x, off: float | None = None) -> dict:
+    """How far the fitted decay falls between the first and the last fitted sample, with its error.
+
+    Measured above ``off`` (the level with the 488 off) when that is known, else as a share of the whole level.
+    """
+    index = {n: i for i, n in enumerate(result.param_names)}
+    if not {"background", "amplitude", "tau_s"} <= set(index) or not len(x):
+        return {}
+    ends = np.array([np.min(x), np.max(x)], float)
+
+    def levels(p):
+        return p[index["background"]] + p[index["amplitude"]] * np.exp(-ends / p[index["tau_s"]])
+
+    def drop(p):
+        a, b = levels(p) - (off or 0.0)
+        return 100.0 * (1.0 - b / a)
+
+    p = np.asarray(result.params, float)
+    start, end = levels(p)
+    if not np.isfinite(start) or start - (off or 0.0) <= 0:
+        return {}
+    out = {"start_level": float(start), "end_level": float(end), "drop_percent": float(drop(p))}
+    if off is not None:
+        out["off_level"] = float(off)
+    if result.covariance is not None:
+        cov = np.asarray(result.covariance, float)
+        free = np.ones(len(p), bool) if result.free_mask is None else np.asarray(result.free_mask, bool)
+        slope = np.zeros(len(p))
+        for i in np.flatnonzero(free):
+            step = min((s for s in (1e-4 * abs(p[i]), 1e-2 * np.sqrt(max(cov[i, i], 0.0))) if s > 0), default=0.0)
+            if step:
+                up, down = p.copy(), p.copy()
+                up[i] += step
+                down[i] -= step
+                slope[i] = (drop(up) - drop(down)) / (2 * step)
+        part = np.ix_(free, free)
+        variance = float(slope[free] @ cov[part] @ slope[free]) if np.all(np.isfinite(cov[part])) else np.nan
+        if np.isfinite(variance) and variance > 0:
+            out["drop_percent_err"] = float(np.sqrt(variance))
+    return out

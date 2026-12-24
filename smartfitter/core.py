@@ -48,6 +48,7 @@ from nvfit.iterations import (
     matrix_stats,
     combine_datasets,
 )
+from nvfit.light_log import fitted_drop, light_log, lit_samples, off_level, segments
 from nvfit.map_comparison import axis_edges, axis_key, build_map_overlay, compatible_axes
 from nvfit.models import MODEL_REGISTRY
 from nvfit.preprocess import smooth_trace
@@ -827,6 +828,20 @@ def trace_payload(ws: Workspace, path: str, detector: str | None, mode: str, pro
     return clean(out)
 
 
+def light_of(tr: ExperimentTrace) -> dict | None:
+    """The saved 488 log of a time trace, on its own time axis."""
+    timing = (tr.metadata or {}).get("time_trace")
+    return light_log(timing, tr.x_ns) if isinstance(timing, dict) else None
+
+
+def trace_samples(tr: ExperimentTrace, proc: dict | None) -> np.ndarray:
+    """Raw samples left by the data range, the exclusions and, with ``lit_only``, the 488 log of a time trace."""
+    x, y = np.asarray(tr.x_ns, float), np.asarray(tr.y, float)
+    use = selected_samples(x, y, proc)
+    lit = lit_samples(light_of(tr), x) if (proc or {}).get("lit_only") else None
+    return use if lit is None else use[lit[use]]
+
+
 def _time_trace_extras(tr: ExperimentTrace) -> dict:
     meta = tr.metadata or {}
     timing = meta.get("time_trace") if isinstance(meta.get("time_trace"), dict) else {}
@@ -838,8 +853,8 @@ def _time_trace_extras(tr: ExperimentTrace) -> dict:
     try:
         fp = np.asarray(failed, float)
         for i, src in enumerate(idx):
-            if 0 <= int(src) < len(fp) and fp[int(src)] > 0 and i < len(x):
-                retries.append({"index": i, "t": float(x[i]), "count": float(fp[int(src)])})
+            if i < min(len(fp), len(x)) and fp[i] > 0:  # the loader already dropped unmeasured points
+                retries.append({"index": int(src), "t": float(x[i]), "count": float(fp[i])})
     except Exception:
         pass
     events = timing.get("events") or []
@@ -857,6 +872,7 @@ def _time_trace_extras(tr: ExperimentTrace) -> dict:
             },
             "retries": retries,
             "events": events,
+            "light": light_log(timing, x),
             "scheduled": timing.get("scheduledSeconds"),
             "lateness": timing.get("latenessSeconds"),
         }
@@ -977,6 +993,11 @@ def fit_inputs(ws: Workspace, path: str, detector: str | None, mode: str, proc: 
         keep &= x >= float(lo)
     if hi is not None:
         keep &= x <= float(hi)
+    if tr.experiment_type == "TimeTrace" and spec.get("lit_only", True):
+        lit = lit_samples(light_of(tr), x, int(proc.get("bin", 1) or 1))
+        if lit is not None:
+            tr.metadata["fit_provenance"]["lit_only"] = {"used": int(np.sum(keep & lit)), "left_out": int(np.sum(keep & ~lit))}
+            keep &= lit
     x, y = x[keep], y[keep]
     sem = data["proc"].get("sem")
     sem = np.asarray(sem, float) if sem is not None else None
@@ -1080,7 +1101,7 @@ def run_fit(ws: Workspace, path: str, detector: str | None, mode: str, proc: dic
     result, candidates = fit_dispatch(tr, x, y, exp_type, cfg, locks, spec)
     elapsed = time.perf_counter() - t0
 
-    return _fit_payload(tr, x, y, exp_type, result, candidates, elapsed, analysis, locks)
+    return _fit_payload(tr, x, y, exp_type, result, candidates, elapsed, analysis, locks, ws.trace(path, detector, mode))
 
 
 # Decay/lifetime parameters, in the same native units as the fitted x axis.
@@ -1262,7 +1283,8 @@ def _lifetime_intervals(tr, result, locks=None) -> dict:
     return lifetime_intervals(result, [name for name, (_, _, low, high) in (locks or {}).items() if low is not None or high is not None])
 
 
-def _fit_payload(tr, x, y, exp_type, result, candidates=None, elapsed=0.0, analysis=None, locks=None):
+def _fit_payload(tr, x, y, exp_type, result, candidates=None, elapsed=0.0, analysis=None, locks=None, ws_trace=None):
+    """``ws_trace``: the measured trace before any selection, for the level with the 488 off."""
     mode = tr.mode
     profile_name = tr.experiment_type if tr.experiment_type in PROFILES else FIT_FAMILY.get(tr.experiment_type, "Rabi")
     profile = PROFILES.get(profile_name) or PROFILES.get("Rabi")
@@ -1279,6 +1301,9 @@ def _fit_payload(tr, x, y, exp_type, result, candidates=None, elapsed=0.0, analy
         metrics = pro_batch._extract_nv_metrics(exp_type, result, tr.metadata)
     except Exception as exc:
         metrics = {"metrics_error": str(exc)}
+    if result.model_name == "TimeTraceDecay" and mode in ("signal", "reference"):
+        dark = off_level(light_of(ws_trace), ws_trace.x_ns, ws_trace.y) if ws_trace is not None else None
+        metrics.update(fitted_drop(result, x, dark["mean"] if dark else None))
 
     dense_x = curve_axis(x, dict(zip(result.param_names, np.asarray(result.params, float))))
     dense_y = _evaluate(result, dense_x, x)
@@ -1680,13 +1705,19 @@ def time_stats(ws: Workspace, path: str, mode: str, windows: dict, proc: dict | 
     out = {}
     for det, tr in ds.detectors.items():
         x, y = np.asarray(tr.x_ns, float), np.asarray(tr.y, float)
-        ok = selected_samples(x, y, proc)
+        # Levels with the light off are reported next to the statistics, so they never need the lit samples dropped.
+        light, chosen = light_of(tr), selected_samples(x, y, proc)
+        if light and light["state"] is not None:
+            light = {**light, "state": np.asarray(light["state"])[chosen]}
+        off, parts = off_level(light, x[chosen], y[chosen]), segments(light, x[chosen], y[chosen])
+        ok = trace_samples(tr, proc)
         x, y = x[ok], y[ok]
         if not len(y):
             out[det] = {"n": 0}
             continue
         row = {"mean": float(np.mean(y)), "sd": float(np.std(y, ddof=1)) if len(y) > 1 else None, "n": int(len(y))}
         row["cv"] = row["sd"] / row["mean"] if row["sd"] is not None and row["mean"] else None
+        row["off"], row["segments"] = off, parts
         for key in ("a", "b"):
             w = windows.get(key)
             if w:
@@ -1695,6 +1726,9 @@ def time_stats(ws: Workspace, path: str, mode: str, windows: dict, proc: dict | 
                 row[f"{key}_n"] = int(sel.sum())
         if row.get("a_mean") and row.get("b_mean") is not None:
             row["change"] = row["b_mean"] / row["a_mean"] - 1.0
+            above = row["a_mean"] - row["off"]["mean"] if row["off"] and mode in ("signal", "reference") else 0.0
+            if above > 0:
+                row["net_change"] = (row["b_mean"] - row["off"]["mean"]) / above - 1.0
         out[det] = row
     return clean(out)
 
@@ -1705,7 +1739,7 @@ def periodogram(ws: Workspace, path: str, detector: str, mode: str, proc: dict |
 
     tr = ws.trace(path, detector, mode)
     x, y = np.asarray(tr.x_ns, float), np.asarray(tr.y, float)
-    ok = selected_samples(x, y, proc)
+    ok = trace_samples(tr, proc)
     x, y = x[ok], y[ok]
     trimmed, middle = 0, float(np.median(y)) if len(y) else 0.0
     if mode in ("signal", "reference") and middle > 0:
@@ -2339,6 +2373,7 @@ def _export_files(ws: Workspace, req: dict, out_dir: Path) -> tuple[list[str], l
                     "lateness_s",
                     "retries",
                     "n_points",
+                    "laser488_lit_fraction",
                     "recorded_units",
                 ]
             )
@@ -2369,10 +2404,11 @@ def _export_files(ws: Workspace, req: dict, out_dir: Path) -> tuple[list[str], l
                             "" if ref_only else val(tr.signal, i),
                             "" if ref_only or not np.isfinite(contrast) else contrast,
                             "" if ref_only else ref - sig,
-                            val(timing.get("scheduledSeconds") or [], src_i),
-                            val(timing.get("latenessSeconds") or [], src_i),
-                            val(timing.get("failedPoints") or [], src_i),
-                            val(timing.get("nPoints") or [], src_i),
+                            val(timing.get("scheduledSeconds") or [], i),
+                            val(timing.get("latenessSeconds") or [], i),
+                            val(timing.get("failedPoints") or [], i),
+                            val(timing.get("nPoints") or [], i),
+                            val(timing.get("laser488Lit") or [], i),
                             meta.get("value_unit", "counts"),
                         ]
                     )

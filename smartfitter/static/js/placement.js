@@ -19,7 +19,9 @@ export function legendSize(data, layout) {
   if (!shown.length) return null;
   const width = Math.max(...shown.flatMap((t) => lines(t.name).map((s) => textWidth(s, size)))) + 52;
   const height = shown.reduce((sum, t) => sum + Math.max(21, lines(t.name).length * size * 1.3 + 5), 0) + (L.title?.text ? size * 1.5 : 0) + 9;
-  return { w: width, h: height };
+  // The same entries side by side, for a strip above the axes.
+  const row = { w: shown.reduce((sum, t) => sum + textWidth(lines(t.name)[0], size) + 58, 8), h: Math.max(21, size * 1.3 + 5) + 9 };
+  return { w: width, h: height, row: shown.length > 1 && !L.title?.text && shown.every((t) => lines(t.name).length === 1) ? row : null };
 }
 export function annotationSize(a) {
   const size = a.font?.size || 12, rows = lines(a.text), pad = (a.borderpad ?? 1) * 2 + 2;
@@ -101,6 +103,7 @@ export function autoPlace(fig, width, height) {
   // Placing the same figure again for another size starts from the multi-line text.
   if (results) { if (auto.text) results.text = auto.text; else auto.text = results.text; }
   const legend = auto.legend && layout.showlegend !== false ? legendSize(fig.data, layout) : null;
+  if (legend && auto.row) { delete layout.legend.orientation; auto.row = false; }
   if (auto.marginTop !== undefined) layout.margin = { ...layout.margin, t: auto.marginTop };
   else auto.marginTop = layout.margin?.t ?? 18;
   if (!results && !legend) return fig;
@@ -113,13 +116,14 @@ export function autoPlace(fig, width, height) {
   const R = results && candidates('results', size.w / pw, size.h / ph, dom, points, mx, my);
   let best = null;
   const crowded = (list) => !list.length || Math.min(...list.map((c) => c.hits)) > CROWDED;
-  const above = legend && crowded(L) && legend.h < height * 0.3;
+  const flat = legend?.row && legend.row.w < pw ? legend.row : null;
+  const above = legend && crowded(L) && (flat || legend).h < height * 0.3;
   const oneLine = results && { ...results, text: lines(results.text).join('   ') };
   const lineSize = results && annotationSize(oneLine), resultsAbove = results && crowded(R) && lineSize.w < pw;
   if (above || resultsAbove) {
     if (!above && legend) place(layout.legend, L[0]);
     if (!resultsAbove && results) place(results, R[0]);
-    return strip(fig, { width, height, pw, m, base, points, legend: above ? legend : null, results: resultsAbove ? results : null, oneLine, lineSize });
+    return strip(fig, { width, height, pw, m, base, points, legend: above ? flat || legend : null, flat: above && !!flat, results: resultsAbove ? results : null, oneLine, lineSize });
   }
   if (L?.length && R?.length) {
     for (const a of L.slice(0, 25)) for (const b of R.slice(0, 25)) {
@@ -132,9 +136,9 @@ export function autoPlace(fig, width, height) {
   return fig;
 }
 // Legend right-aligned and results left-aligned above the axes: side by side when they fit, otherwise stacked.
-function strip(fig, { width, height, pw, m, base, legend, results, oneLine, lineSize }) {
+function strip(fig, { width, height, pw, m, base, legend, flat, results, oneLine, lineSize }) {
   const layout = fig.layout;
-  const notes = (layout.annotations || []).filter((a) => a !== results && a.yref === 'paper' && a.y > 1 && a.yanchor === 'bottom');
+  const notes = (layout.annotations || []).filter((a) => a !== results && a.yref === 'paper' && a.y >= 1 && a.yanchor === 'bottom');
   const note = notes.length ? Math.max(...notes.map((a) => annotationSize(a).h)) + 8 : 0;
   const sideBySide = legend && results && legend.w + lineSize.w + 12 < pw;
   const gap = 5, tall = (legend?.h || 0), row = results ? lineSize.h : 0;
@@ -142,6 +146,7 @@ function strip(fig, { width, height, pw, m, base, legend, results, oneLine, line
   layout.margin = { ...m, t: Math.round(Math.max(layout.meta.auto.marginTop, note + (layout.title?.text ? base * 2 : 0) + total + gap + 6)) };
   const ph = Math.max(60, height - layout.margin.t - Math.max(m.b ?? 58, base * 4)), at = (px) => 1 + (note + gap + px) / ph;
   if (results) Object.assign(results, { text: oneLine.text, x: 0, xanchor: 'left', y: at(sideBySide ? (total - row) / 2 : 0), yanchor: 'bottom' });
+  if (flat) { layout.legend.orientation = 'h'; layout.meta.auto.row = true; }
   if (legend) Object.assign(layout.legend, { x: 1, xanchor: 'right', y: at(sideBySide || !results ? 0 : row + gap), yanchor: 'bottom' });
   return fig;
 }

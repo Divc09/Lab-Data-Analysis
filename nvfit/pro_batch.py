@@ -12,6 +12,7 @@ from scipy.signal import find_peaks
 
 from .diagnostics import aic, bic, durbin_watson, r_squared, residual_warning, rmse
 from .analysis_tools import process_series
+from .light_log import light_log, lit_samples
 from .fit_engine import FitResult, fit_model_multistart
 from .fit_workflows import FitWorkflowConfig, fit_non_ramsey
 from .headline import COLUMNS as HEADLINE_COLUMNS, headline
@@ -1335,6 +1336,12 @@ def _run_batch_locked(
                     "CustomModel",
                 }:
                     raise ValueError("Elapsed-time data require TimeTraceDecay or a custom model with x in seconds.")
+                if trace.experiment_type == "TimeTrace":
+                    # Dark samples before and after the 488 are no part of a decay (same rule as the app).
+                    lit = lit_samples(light_log((trace.metadata or {}).get("time_trace") or {}, trace.x_ns), x, bin_size)
+                    if lit is not None:
+                        provenance["lit_only"] = {"used": int(lit.sum()), "left_out": int((~lit).sum())}
+                        x, y = x[lit], y[lit]
                 if robust:
                     result = _run_robust_fit(
                         exp_type,

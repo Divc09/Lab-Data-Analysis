@@ -222,6 +222,10 @@ export function sampleSelection(f) {
     ...(roi_min != null ? { roi_min } : {}), ...(roi_max != null ? { roi_max } : {}) });
 }
 
+// For the time-trace tools: also leaves out what was measured with the 488 off, when the file has its switch log.
+export const litOnly = (f) => f.fitSpec?.lit_only !== false && Object.values(f.data || {}).some((d) => d?.time?.light?.spans?.length);
+export const traceSelection = (f) => ({ ...sampleSelection(f), ...(litOnly(f) ? { lit_only: true } : {}) });
+
 export function envelopeFor(f, det = f.detector, settings = f.fitSpec || {}, kind = 'fit', hints = {}) {
   const dependencies = { ...hints, ...(f.data?.[det]?.analysis?.dependencies || {}) };
   for (const dep of Object.keys(dependencies)) {
@@ -257,7 +261,7 @@ export function resultFreshness(f, result, det = f.detector, settings = null) {
   if (!f.info?.source_revision) return { fresh: false, reason: 'Source revision unavailable' };
   const expected = settings || (env.kind === 'fit' ? { ...(f.fitSpec || {}), robust: !!env.settings.robust } : env.settings);
   const context = env.kind === 'deer_ratio' ? { ...f, proc: env.descriptor.processing }
-    : ['tt_steps', 'tt_drift', 'tt_ratio'].includes(env.kind) ? { ...f, proc: sampleSelection(f), data: {} } : f;
+    : ['tt_steps', 'tt_drift', 'tt_ratio'].includes(env.kind) ? { ...f, proc: traceSelection(f), data: {} } : f;
   const now = envelopeFor(context, det, expected, env.kind, env.dependencies);
   return {
     fresh: now.signature === env.signature,

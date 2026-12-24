@@ -169,6 +169,7 @@ details[open] > summary::before { content: '▾ '; }
 .tbl th:first-child, .tbl td:first-child { text-align: left; }
 .tbl td { padding: 5px 4px; border-top: 1px solid #222731; text-align: right; font-family: var(--mono); }
 .tbl td.txt { font-family: var(--sans); }
+.tbl.tight td, .tbl.tight th { white-space: nowrap; padding: 5px 3px; font-size: 11px; }
 .tbl tr.sel td { background: var(--sel); }
 .tbl tr.click { cursor: pointer; }
 .tbl tr.click:hover td { background: var(--hover); }

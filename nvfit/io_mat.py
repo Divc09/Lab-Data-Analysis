@@ -1305,11 +1305,14 @@ def _load_time_trace_snapshot(
     sequence_time = _safe_float_attr(params, "sequenceTimePerDataPoint")
     if sequence_time is not None:
         metadata["sequence_time_per_data_point_s"] = sequence_time
+    green = _safe_int_attr(params, "AOMOn")
+    if green is not None:
+        metadata["laser_532_on"] = bool(green)
     if requested_mode != mode:
         metadata["observable_fallback"] = f"{requested_mode} unavailable for reference-only fluorescence; using reference"
     time_metadata: dict[str, object] = {}
     for obj in (saved_timing, timing):
-        for name in ("schemaVersion", "sourceExperiment", "sourceScan", "fixedValue", "timing", "durationSeconds", "cadenceSeconds", "checkpointSeconds", "events"):
+        for name in ("schemaVersion", "sourceExperiment", "sourceScan", "fixedValue", "timing", "durationSeconds", "cadenceSeconds", "checkpointSeconds", "events", "laser488"):
             if hasattr(obj, name):
                 time_metadata[name] = _time_trace_saved_value(getattr(obj, name))
     if isinstance(time_metadata.get("events"), dict):
@@ -1317,7 +1320,7 @@ def _load_time_trace_snapshot(
     for name, parameter_name in (("timing", "timeTraceTiming"), ("durationSeconds", "timeTraceDurationSeconds"), ("cadenceSeconds", "timeTraceCadenceSeconds"), ("fixedValue", "timeTraceFixedValue")):
         if name not in time_metadata and hasattr(params, parameter_name):
             time_metadata[name] = _time_trace_saved_value(getattr(params, parameter_name))
-    for field in ("scheduledSeconds", "latenessSeconds"):
+    for field in ("scheduledSeconds", "latenessSeconds", "laser488Lit"):
         array = _time_trace_numeric(timing, field)
         if array.size >= n:
             time_metadata[field] = array[:n][keep].tolist()

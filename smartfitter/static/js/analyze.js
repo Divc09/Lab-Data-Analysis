@@ -2,7 +2,7 @@ import { finiteExtent } from './numeric.js';
 // Analyze workspace: 1D experiments, time traces and 2D maps, with their inspectors.
 import { call } from './api.js';
 import { canonical, sourcePath } from './analysisidentity.js';
-import { S, emit, active, commit, markDirty, loadData, detLabel, defaultFitSpec, syncOverlays, syncOverlay, removeOverlay, subscribe, recordResult, resultFreshness, currentResult, envelopeFor, followFinalFile, sampleSelection, openFile } from './state.js';
+import { S, emit, active, commit, markDirty, loadData, detLabel, defaultFitSpec, syncOverlays, syncOverlay, removeOverlay, subscribe, recordResult, resultFreshness, currentResult, envelopeFor, followFinalFile, traceSelection, sampleSelection, openFile } from './state.js';
 import { openOverlayPicker, browseOverlays } from './overlaypicker.js';
 import { isNormalizedT1, isDirectT1, t1Normalization, displaySpace, displayProvenance } from './fitdisplay.js';
 import { h, mount, icon, seg, select, input, check, field, fmt, fmtPm, fmtCounts, num, toast, clone, tag, basename, dirname, stem, contextMenu } from './util.js';
@@ -19,6 +19,7 @@ import { seriesPanel, comparisonRows, comparisonCSV, comparisonFiles, filePresen
 import { xDisplay, displayValue, displayUnit, unitOptions, parameterUnit, unitScale, prettyUnit } from './unitdisplay.js';
 import { iterationCard, iterationFitActions, iterationProvenance, iterationCSV, openCombineDialog, fitTargetLabel } from './iterations.js';
 import { planningCard } from './planning.js';
+import { lightOf, lightSummary, ensureWindows, segmentsCard } from './ttlight.js';
 import { measuredHere, kinds, tagName, sinceMap } from './mapmarks.js';
 
 let legendTimer = null, resizeTimer = null;
@@ -233,7 +234,11 @@ function header(f) {
     if (m) bits.push(`${m.x.length} × ${m.y.length} · ${friendlyAxis(m.x_label).split(' [')[0]} ${fmt(finiteExtent(m.x)[0], 6)} to ${fmt(finiteExtent(m.x)[1], 6)}, ${friendlyAxis(m.y_label).split(' [')[0]} ${fmt(finiteExtent(m.y)[0], 6)} to ${fmt(finiteExtent(m.y)[1], 6)}`);
   } else {
     const x = f.data[f.detector]?.raw?.x || [];
-    if (x.length && i.type === 'TimeTrace') bits.push(`${x.length} points · ${fmt(x[0], 5)}–${fmt(x[x.length - 1], 5)} s`);
+    if (x.length && i.type === 'TimeTrace') {
+      bits.push(`${x.length} points · ${fmt(x[0], 5)}–${fmt(x[x.length - 1], 5)} s`);
+      const light = lightSummary(f);
+      if (light) bits.push(h('span', { title: 'From the switch log saved with the trace. The power is the setpoint at the laser head, before any filter.' }, light));
+    }
     else if (x.length) {
       // Same unit as the plot axis, measured values (no display calibration).
       const u = displayUnit(finiteExtent(x.map((v) => (v === null ? NaN : Math.abs(v))))[1], i.x_unit || '', f.display?.xunit || 'auto');
@@ -241,7 +246,7 @@ function header(f) {
     }
   }
   if (meta.save_type === 'checkpoint' || meta.run_status === 'checkpoint') bits.push(`Checkpoint, ${meta.completed_iterations}/${meta.target_iterations} iterations`);
-  else if (meta.target_iterations) bits.push(`${meta.completed_iterations}/${meta.target_iterations} iterations`);
+  else if (meta.target_iterations && !(i.type === 'TimeTrace' && meta.target_iterations === 1)) bits.push(`${meta.completed_iterations}/${meta.target_iterations} iterations`);
   // Where the stage stood when the run started; an axis this scan moved is left out.
   const moved = new Set((i.axes || []).map((a) => String(a).trim().toLowerCase()));
   const stage = Object.entries(i.stage || {}).filter(([a]) => !moved.has(a)).map(([a, v]) => `${a} ${v.toFixed(2)}`);
@@ -309,7 +314,7 @@ function moreLayers(f, fit) {
 function toolbar(f) {
   const d = f.data[f.detector];
   const fit = f.fit[f.detector];
-  const tt = kindOf(f) === 'tt';
+  const tt = kindOf(f) === 'tt', light = tt ? lightOf(f) : null;
   const chips = h('div', { class: 'grow' });
   if (tt) {
     chips.append(seg([['stacked', 'Stacked'], ['shared', 'Shared axis'], ['right', 'Right axis'], ['percent', '% of A'], ['single', 'Active only']].filter(([k]) => f.info.detectors.length > 1 || k === 'single' || k === 'percent'),
@@ -317,8 +322,9 @@ function toolbar(f) {
     chips.append(layerChip(f, 'fit', 'Decay fit', '#F08A3C', { disabled: !fit }),
       h('button', { class: `chip ${f.tt.showRolling ? 'on' : ''}`, onclick: () => { f.tt.showRolling = !f.tt.showRolling; emit(); } }, h('span', { class: 'sw', style: 'background:#E6E8EC' }), `Rolling mean ${f.tt.rolling} s`),
       h('button', { class: `chip ${f.tt.showWindows ? 'on' : ''}`, onclick: () => { f.tt.showWindows = !f.tt.showWindows; emit(); } }, h('span', { class: 'sw', style: 'background:#9B7BEA;height:8px' }), 'Windows A / B'),
-      h('button', { class: `chip ${f.tt.showRetries ? 'on' : ''}`, onclick: () => { f.tt.showRetries = !f.tt.showRetries; emit(); } }, `Retries ${d?.time?.retries?.length || 0}`),
-      h('button', { class: `chip ${f.tt.showEvents ? 'on' : ''}`, onclick: () => { f.tt.showEvents = !f.tt.showEvents; emit(); } }, `Events ${d?.time?.events?.length || 0}`),
+      d?.time?.retries?.length ? h('button', { class: `chip ${f.tt.showRetries ? 'on' : ''}`, onclick: () => { f.tt.showRetries = !f.tt.showRetries; emit(); } }, `Retries ${d.time.retries.length}`) : '',
+      light?.intervals.length || light?.tracking.length ? h('button', { class: `chip ${f.tt.showEvents ? 'on' : ''}`, title: 'Shades when the 488 was on (blue) and when the stage was being re-centred (amber), from the log saved with the trace',
+        onclick: () => { f.tt.showEvents = !f.tt.showEvents; emit(); } }, h('span', { class: 'sw', style: `background:${light.intervals.length ? '#2A8CFF' : '#E0A400'};height:8px` }), [light.intervals.length ? '488 on' : '', light.tracking.length ? `${light.tracking.length} re-centring${light.tracking.length > 1 ? 's' : ''}` : ''].filter(Boolean).join(' · ')) : '',
       layerChip(f, 'legend', 'Legend'));
   } else {
     // Only layers this file can show: a chip that could never turn on (no fit yet, no per-point SEM, a single
@@ -1076,7 +1082,8 @@ function fitTab(f) {
       h('button', { class: 'btn sm', title: 'Use the current zoomed x range', onclick: () => { const r = f.xrange?.map(f.info.type === 'TimeTrace' ? (v) => v * (f.tt.unit === 'min' ? 60 : 1) : xDisplay(f, comparisonFiles(f)).inverse).sort((a, b) => a - b); set({ range_min: r?.[0] ?? null, range_max: r?.[1] ?? null }); } }, 'Use view'),
       h('button', { class: 'btn sm', onclick: () => set({ range_min: null, range_max: null }) }, 'All'),
       h('button', { class: 'btn sm', disabled: !fr.length, title: 'Fit only the first 20 % of the x range', onclick: () => { const [lo, hi] = finiteExtent(fr); set({ range_min: null, range_max: lo + 0.2 * (hi - lo) }); } }, 'Head 20%'),
-      h('button', { class: 'btn sm', title: 'Profile default: clear the range so the experiment profile chooses it', onclick: () => set({ range_min: null, range_max: null }) }, 'Profile'))));
+      h('button', { class: 'btn sm', title: 'Profile default: clear the range so the experiment profile chooses it', onclick: () => set({ range_min: null, range_max: null }) }, 'Profile')),
+    kindOf(f) === 'tt' && lightOf(f)?.spans?.length ? check('Only while the 488 was on', s.lit_only !== false, (v) => set({ lit_only: v })) : null));
   // options
   const opts = h('details', { class: 'card pad', open: !!f.display.fitOptions, ontoggle: (e) => { f.display.fitOptions = e.target.open; } }, h('summary', {}, `Options · multistart ${s.multistart}${s.apply_both ? ' · both detectors' : ''}`),
     h('div', { style: 'display:flex;flex-direction:column;gap:8px;margin-top:8px' },
@@ -1619,28 +1626,34 @@ function matParamsCard(f) {
 function statsTab(f) {
   const tt = f.tt;
   const d = f.data[f.detector];
-  const x = d?.raw?.x || [];
-  const tmax = x.length ? x[x.length - 1] : 0;
-  if (!tt.windows.a && tmax) { tt.windows.a = [0, Math.min(60, tmax / 4)]; tt.windows.b = [Math.max(0, tmax - Math.min(60, tmax / 4)), tmax]; }
-  const selection = sampleSelection(f), picked = Object.keys(selection).length > 0;
+  const lit = lightOf(f)?.spans?.length;
+  ensureWindows(f);
+  const selection = traceSelection(f), picked = Object.keys(sampleSelection(f)).length > 0;
   const statsKey = JSON.stringify([tt.windows, f.mode, selection]);
   if (!tt.stats || tt.statsKey !== statsKey) {
     tt.statsKey = statsKey;
     call('time_stats', { path: f.path, mode: f.mode, windows: tt.windows, proc: selection }, { quiet: true }).then((r) => { if (tt.statsKey === statsKey) { tt.stats = r; emit('insp'); } });
   }
-  const wIn = (key, j) => input(tt.windows[key] ? fmt(tt.windows[key][j], 6) : '', (v) => { commit('window'); tt.windows[key] = [...(tt.windows[key] || [0, 0])]; tt.windows[key][j] = num(v) ?? 0; emit(); }, { numeric: true, style: 'width:70px' });
+  const wIn = (key, j) => input(tt.windows[key] ? fmt(tt.windows[key][j], 4) : '', (v) => { commit('window'); tt.windows[key] = [...(tt.windows[key] || [0, 0])]; tt.windows[key][j] = num(v) ?? 0; emit(); }, { numeric: true, style: 'width:70px' });
   const dt = d?.time?.dt || {};
-  const st = tt.stats || {};
+  const st = tt.stats || {}, hasOff = f.info.detectors.some((det) => st[det]?.off);
+  const share = (v) => (v != null ? `${(100 * v).toFixed(1)} %` : '–');
+  const statRow = (name, value, hint = '') => h('tr', { title: hint }, h('td', { class: 'txt' }, name), f.info.detectors.map((det) => h('td', {}, value(st[det] || {}) ?? '–')));
   return h('div', { style: 'display:flex;flex-direction:column;gap:12px' },
     h('div', { class: 'g2' }, h('div', { class: 'f' }, h('span', { class: 'lbl' }, 'Window A (s)'), h('div', { class: 'row' }, wIn('a', 0), '–', wIn('a', 1))),
       h('div', { class: 'f' }, h('span', { class: 'lbl' }, 'Window B (s)'), h('div', { class: 'row' }, wIn('b', 0), '–', wIn('b', 1)))),
     h('div', { class: 'row' }, h('button', { class: 'btn sm', onclick: () => { if (f.xrange) { commit('window'); tt.windows.a = [...f.xrange].map((v) => v * (tt.unit === 'min' ? 60 : 1)); emit(); } else toast('Zoom the plot to the range you want first.'); } }, 'A = current view'),
       h('button', { class: 'btn sm', onclick: () => { if (f.xrange) { commit('window'); tt.windows.b = [...f.xrange].map((v) => v * (tt.unit === 'min' ? 60 : 1)); emit(); } else toast('Zoom the plot to the range you want first.'); } }, 'B = current view')),
-    h('div', { class: 'card pad' }, h('table', { class: 'tbl' }, h('tr', {}, h('th', {}, ''), h('th', {}, 'Mean'), h('th', {}, 'SD'), h('th', {}, 'CV'), h('th', {}, 'A→B')),
-      f.info.detectors.map((det) => { const r = st[det] || {}; return h('tr', {}, h('td', { class: 'txt' }, detLabel(f, det)), h('td', {}, fmtCounts(r.mean)), h('td', {}, fmtCounts(r.sd)), h('td', {}, r.cv != null ? (100 * r.cv).toFixed(1) + ' %' : '–'), h('td', {}, r.change != null ? (100 * r.change).toFixed(1) + ' %' : '–')); })),
-    h('div', { class: 'note', style: 'margin-top:6px' }, picked ? 'Without the samples you excluded or left out of the data range. A→B compares window means.' : 'Whole trace; A→B compares window means.',
+    h('div', { class: 'card pad' }, h('table', { class: 'tbl' }, h('tr', {}, h('th', {}, ''), f.info.detectors.map((det) => h('th', {}, detLabel(f, det)))),
+      statRow('Mean', (r) => fmtCounts(r.mean)), statRow('SD', (r) => fmtCounts(r.sd)), statRow('CV', (r) => share(r.cv), 'SD divided by the mean'),
+      statRow('Mean in A', (r) => fmtCounts(r.a_mean)), statRow('Mean in B', (r) => fmtCounts(r.b_mean)), statRow('A→B', (r) => share(r.change)),
+      hasOff ? statRow('488 off', (r) => fmtCounts(r.off?.mean), 'Mean with the 488 off, measured in this trace') : null,
+      hasOff ? statRow('A→B above 488 off', (r) => share(r.net_change), 'The same change after subtracting the level with the 488 off') : null),
+    h('div', { class: 'note', style: 'margin-top:6px' }, picked ? 'Without the samples you excluded or left out of the data range. A→B compares window means.' : selection.lit_only ? 'Only while the 488 was on. A→B compares window means.' : 'Whole trace; A→B compares window means.',
       ['a', 'b'].filter((k) => Object.values(st).some((r) => r?.[`${k}_n`] === 0)).map((k) => ` Window ${k.toUpperCase()} holds no samples${picked ? ' of this selection' : ''}.`)),
-    h('button', { class: 'btn sm', style: 'margin-top:6px', onclick: () => copyText(['Detector\tMean\tSD\tCV\tA mean\tB mean\tA→B'].concat(f.info.detectors.map((det) => { const r = st[det] || {}; return [detLabel(f, det), r.mean, r.sd, r.cv, r.a_mean, r.b_mean, r.change].join('\t'); })).join('\n'), 'Stats copied') }, 'Copy table')),
+    h('button', { class: 'btn sm', style: 'margin-top:6px', onclick: () => copyText([`Detector\tMean\tSD\tCV\tA mean\tB mean\tA→B${hasOff ? '\t488 off\tA→B net' : ''}`].concat(f.info.detectors.map((det) => { const r = st[det] || {}; return [detLabel(f, det), r.mean, r.sd, r.cv, r.a_mean, r.b_mean, r.change, ...(hasOff ? [r.off?.mean, r.net_change] : [])].join('\t'); })).join('\n'), 'Stats copied') }, 'Copy table')),
+    lit ? check('Leave out what was measured with the 488 off', f.fitSpec.lit_only !== false, (v) => { commit('488 samples'); f.fitSpec.lit_only = v; emit(); }) : null,
+    segmentsCard(f, st, detLabel, fmtCounts),
     h('div', { class: 'card pad', style: 'display:flex;flex-direction:column;gap:6px' }, h('span', { style: 'font-weight:600' }, 'Sampling'),
       h('div', { class: 'kv' }, h('span', { class: 'k' }, 'Median Δt'), h('span', { class: 'v' }, `${fmt(dt.median, 4)} s`), h('span', { class: 'k' }, '5–95 % Δt'), h('span', { class: 'v' }, `${fmt(dt.p5, 4)}–${fmt(dt.p95, 4)} s`),
         h('span', { class: 'k' }, 'Longest gap'), h('span', { class: 'v' }, `${fmt(dt.max, 4)} s`), h('span', { class: 'k' }, 'Retries'), h('span', { class: 'v' }, String(d?.time?.retries?.length || 0))),
@@ -1678,7 +1691,7 @@ async function showPeriodogram(f) {
   m.box.style.width = 'min(900px,94vw)';
   const data = [], results = [];
   for (const [i, det] of f.info.detectors.entries()) {
-    const r = await call('periodogram', { path: f.path, detector: det, mode: f.mode, proc: sampleSelection(f) }, { label: 'Periodogram' });
+    const r = await call('periodogram', { path: f.path, detector: det, mode: f.mode, proc: traceSelection(f) }, { label: 'Periodogram' });
     results.push([det, r]);
     const color = ['#1F5FBF', '#0E8A7E'][i];
     data.push({ type: 'scatter', mode: 'lines', x: r.freq_hz, y: r.power, name: detLabel(f, det), line: { width: 1.2, color } });

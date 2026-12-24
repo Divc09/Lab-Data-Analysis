@@ -2,7 +2,7 @@
 // DEER reference normalisation + resonance helper, and time-trace step / ratio / drift tools.
 // Everything here states its method and assumptions next to the numbers. State lives on f._sci / f.boot / f.deerRatio.
 import { call } from './api.js';
-import { S, emit, detLabel, envelopeFor, recordResult, resultFreshness, sampleSelection } from './state.js';
+import { S, emit, detLabel, envelopeFor, recordResult, resultFreshness, sampleSelection, traceSelection, litOnly } from './state.js';
 import { h, input, check, field, select, seg, fmt, fmtPm, num } from './util.js';
 import { filePresentation } from './seriescontrol.js';
 import { displayUnit, displayValue, parameterUnit, prettyUnit, unitGroup } from './unitdisplay.js';
@@ -396,13 +396,14 @@ export function ttSciCard(f) {
   syncStepMarks(f);
   const unit = f.info.unit || 'signal units';
   const out = h('div', { class: 'card pad', style: 'display:flex;flex-direction:column;gap:10px' }, title('Time-trace analysis'),
-    Object.keys(sampleSelection(f)).length ? note('Uses the samples left by your exclusions and data range. Binning, smoothing and transforms do not apply here.') : null);
+    Object.keys(sampleSelection(f)).length ? note('Uses the samples left by your exclusions and data range. Binning, smoothing and transforms do not apply here.') : null,
+    litOnly(f) ? note('Uses only what was measured while the 488 was on.') : null);
 
   // --- steps
   const stepsBusy = !!s.stepsBusy;
   const detect = () => run(f, 'steps', async () => {
     s.stepsErr = null;
-    t.steps = await call('tt_steps', { path: f.path, detector: f.detector, mode: f.mode, proc: sampleSelection(f), opts: { min_size_sigma: t.sigma, min_segment: Math.max(2, Math.round(t.minSeg)) } }, { label: 'Detect steps' });
+    t.steps = await call('tt_steps', { path: f.path, detector: f.detector, mode: f.mode, proc: traceSelection(f), opts: { min_size_sigma: t.sigma, min_segment: Math.max(2, Math.round(t.minSeg)) } }, { label: 'Detect steps' });
     markSteps(f, filteredSteps(t));
   });
   const nMarked = (f.style.shapes || []).filter((d) => d.stepT !== undefined).length;
@@ -439,7 +440,7 @@ export function ttSciCard(f) {
   // --- ratio D2/D1
   if (f.info.detectors.length > 1) {
     const rb = !!s.ratioBusy;
-    const rgo = () => run(f, 'ratio', async () => { s.ratioErr = null; t.ratio = await call('tt_ratio', { path: f.path, mode: f.mode, proc: sampleSelection(f) }, { label: 'Detector ratio' }); });
+    const rgo = () => run(f, 'ratio', async () => { s.ratioErr = null; t.ratio = await call('tt_ratio', { path: f.path, mode: f.mode, proc: traceSelection(f) }, { label: 'Detector ratio' }); });
     const ratio = h('div', { class: 'f', style: 'border-top:1px solid #222731;padding-top:8px' }, h('span', { class: 'lbl' }, 'Detector ratio D2 / D1'),
       h('button', { class: 'btn', disabled: rb, onclick: rgo }, rb ? spin() : null, 'Ratio D2/D1'),
       s.ratioErr ? note(s.ratioErr, 'color:var(--bad)') : null);
@@ -466,7 +467,7 @@ export function ttSciCard(f) {
   const dgo = () => run(f, 'drift', async () => {
     s.driftErr = null;
     const window = t.driftWin === 'a' && wa ? wa : null;
-    t.drift = { ...(await call('tt_drift', { path: f.path, detector: f.detector, mode: f.mode, window, proc: sampleSelection(f) }, { label: 'Drift rate' })), win: window ? 'window A' : 'whole trace' };
+    t.drift = { ...(await call('tt_drift', { path: f.path, detector: f.detector, mode: f.mode, window, proc: traceSelection(f) }, { label: 'Drift rate' })), win: window ? 'window A' : 'whole trace' };
   });
   const drift = h('div', { class: 'f', style: 'border-top:1px solid #222731;padding-top:8px' }, h('span', { class: 'lbl' }, `Drift rate · ${detLabel(f, f.detector)}`),
     h('div', { class: 'row' }, seg([['whole', 'Whole trace'], ['a', 'Window A']], t.driftWin, (v) => { t.driftWin = v; emit('insp'); }),

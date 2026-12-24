@@ -203,6 +203,7 @@ export function resultLines(fit, info) {
       if (p.name.startsWith('amplitude_')) continue;
       lines.push({ key: `p:${p.name}`, label, value, err, unit });
     }
+    if (typeof m.drop_percent === 'number') lines.push({ key: 'drop_percent', label: m.off_level != null ? 'Drop above the 488-off level' : 'Drop over the fit', value: m.drop_percent, err: m.drop_percent_err, unit: '%' });
   }
   // Derived metrics often omit errors. Reuse a matching fitted parameter (and exact linear factor), never invent covariance.
   const aliases = { T2_ns: ['T2', 1], T2_dd_ns: ['T2', 1], T2_star_ns: [fit.params.some((p) => p.name === 'T2_star') ? 'T2_star' : 'tau', 1], stretch_n: ['n', 1], center_freq_units: ['x0', 1], fwhm_units: ['w', 2], detuning_MHz: ['f', 1000] };

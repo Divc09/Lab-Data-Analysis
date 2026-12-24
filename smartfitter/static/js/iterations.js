@@ -34,7 +34,7 @@ export const selectedIterations = (f) => f.data[f.detector]?.iterations?.selecte
 export function fitTargetLabel(fit) {
   const p = fit?.provenance;
   if (!p) return '';
-  return `${p.fit_target === 'smoothed' ? `SMOOTHED ${p.smoothing_window} pt` : 'Raw mean'}${p.iteration_count !== undefined && p.iteration_sources?.length ? ` · iterations ${formatIterationRange((p.selected_iterations || []).map((i) => i - 1))}` : ''}`;
+  return `${p.fit_target === 'smoothed' ? `SMOOTHED ${p.smoothing_window} pt` : 'Raw mean'}${p.lit_only ? ` · 488 on only, ${p.lit_only.left_out} samples left out` : ''}${p.iteration_count !== undefined && p.iteration_sources?.length ? ` · iterations ${formatIterationRange((p.selected_iterations || []).map((i) => i - 1))}` : ''}`;
 }
 export function iterationProvenance(f) {
   const d = f.data[f.detector], it = d?.iterations;
