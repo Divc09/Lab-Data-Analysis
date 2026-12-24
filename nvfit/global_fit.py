@@ -6,13 +6,18 @@ Conventions
   Parameters carry the units of the x axis / y axis of the data (e.g. T2 in the x unit,
   frequency in 1/x-unit).  Nothing is rescaled.
 * Residuals are ``sqrt(w) * (model - y)`` concatenated over datasets.  ``w`` is
-  ``1/sem**2`` when *every* dataset has a finite positive SEM, otherwise 1; user
-  ``weights`` multiply this.  Total chi2 is therefore a true chi2 only when SEM is given.
+  ``1/sem**2`` when *every* dataset has a finite positive SEM.  Otherwise it is ``1/s_j**2`` with s_j the
+  residual scatter of dataset j in its own independent fit, sqrt(RSS_j/(n_j - P)), so that a noisy file does
+  not outweigh a clean one (feasible generalised least squares).  All s_j are taken equal when Bartlett's test
+  finds no difference between them (p > 0.05) or a dataset has no more points than parameters.  User
+  ``weights`` multiply this.  Total chi2 is a true chi2 only when SEM is given.
 * Parameter errors: ``nvfit.fit_engine._estimate_covariance`` with cost = 0.5 * sum(res**2)
   (errors are scaled by the reduced chi2, i.e. they do not assume SEM is absolute).
 * AIC/BIC use the pooled Gaussian form ``N ln(RSS/N) + 2k`` / ``N ln(RSS/N) + k ln N`` for
   both the global fit and the sum of independent fits, so they are directly comparable.
   Delta = global - independent; negative favours sharing.
+* ``sharing_p`` is the extra-sum-of-squares F test of the same comparison: the probability of losing at least
+  this much fit quality by sharing if the parameters really were common.  Small values speak against sharing.
 """
 from __future__ import annotations
 
@@ -20,9 +25,12 @@ from typing import Callable, Sequence
 
 import numpy as np
 from scipy.optimize import least_squares
+from scipy.stats import chi2 as chi2_distribution
+from scipy.stats import f as f_distribution
 
-from .fit_engine import _estimate_covariance
+from .fit_engine import _estimate_covariance, bound_hit_flags
 from .models import MODEL_REGISTRY
+from .seeding import OscillationGuess, nyquist, scan_damped_oscillation
 
 # Parameter names of the models supported for global fitting (signature f(x, *params)).
 MODEL_PARAMS: dict[str, list[str]] = {
@@ -41,23 +49,26 @@ MODEL_PARAMS: dict[str, list[str]] = {
 }
 
 
-def _dominant_frequency(x: np.ndarray, y: np.ndarray) -> float:
-    """Dominant oscillation frequency (1/x-unit) from an FFT on a uniform resampling."""
-    order = np.argsort(x)
-    xs, ys = x[order], y[order] - np.mean(y)
-    n = len(xs)
-    if n < 6 or xs[-1] <= xs[0]:
-        return 1.0 / max(np.ptp(x), 1e-12)
-    xu = np.linspace(xs[0], xs[-1], n)
-    yu = np.interp(xu, xs, ys)
-    spec = np.abs(np.fft.rfft(yu * np.hanning(n)))
-    freqs = np.fft.rfftfreq(n, d=xu[1] - xu[0])
-    spec[0] = 0.0
-    return float(freqs[int(np.argmax(spec))]) or 1.0 / max(np.ptp(x), 1e-12)
+def _oscillations(x: np.ndarray, y: np.ndarray, count: int = 3) -> list[OscillationGuess]:
+    """The best damped oscillations below the sampling limit, best first (empty if the scan is too short)."""
+    if np.unique(x).size < 6:
+        return []
+    return scan_damped_oscillation(x, y, f_min=0.25 / float(np.ptp(x)), f_max=nyquist(x), count=count)
 
 
-def _defaults(model: str, x: np.ndarray, y: np.ndarray):
-    """Return (seed, lower, upper) arrays for one dataset."""
+def _scatters_differ(scatter: Sequence[float], dof: Sequence[int], level: float = 0.05) -> bool:
+    """Bartlett's test: could these residual scatters come from one common noise level?"""
+    if len(scatter) < 2:
+        return False
+    var, nu = np.asarray(scatter, float) ** 2, np.asarray(dof, float)
+    pooled = float(nu @ var / nu.sum())
+    stat = nu.sum() * np.log(pooled) - nu @ np.log(var)
+    stat /= 1.0 + (np.sum(1.0 / nu) - 1.0 / nu.sum()) / (3.0 * (len(var) - 1))
+    return bool(chi2_distribution.sf(stat, len(var) - 1) < level)
+
+
+def _defaults(model: str, x: np.ndarray, y: np.ndarray, f0: float | None = None):
+    """Return (seed, lower, upper) arrays for one dataset; ``f0`` is the likeliest oscillation frequency."""
     span = max(float(np.ptp(x)), 1e-12)
     ymed = float(np.median(y))
     yamp = float(np.percentile(y, 95) - np.percentile(y, 5)) or 1.0
@@ -78,14 +89,14 @@ def _defaults(model: str, x: np.ndarray, y: np.ndarray):
         if model == "T1Stretch":
             s.append(1.0); lo.append(0.2); hi.append(6.0)
     elif model == "RamseySimple":
-        s = [ymed, yamp / 2, _dominant_frequency(x, y), 0.0, span / 2, 1.0]
+        s = [ymed, yamp / 2, f0 or 1.0 / span, 0.0, span / 2, 1.0]
         lo = [ylo, -amp, 0.0, -2 * np.pi, tlo, 0.2]
-        hi = [yhi, amp, 50.0 * s[2] + 10.0 / span, 2 * np.pi, thi, 6.0]
+        hi = [yhi, amp, 1.02 * nyquist(x), 2 * np.pi, thi, 6.0]  # above it, a fit is an alias
     elif model == "RabiCosine":
-        f0 = _dominant_frequency(x, y)
+        f0 = f0 or 1.0 / span
         s = [ymed, yamp / 2, span, 1.0, f0, 0.0]
         lo = [ylo, -amp, tlo, 0.2, 0.0, -2 * np.pi]
-        hi = [yhi, amp, thi, 4.0, 5.0 * f0 + 10.0 / span, 2 * np.pi]
+        hi = [yhi, amp, thi, 4.0, 1.02 * nyquist(x), 2 * np.pi]
     elif model == "ODMR":
         pol = 1.0 if (np.max(y) - ymed) >= (ymed - np.min(y)) else -1.0
         i = int(np.argmax(pol * (y - ymed)))
@@ -191,8 +202,9 @@ def global_fit(
 
     # --- per-dataset defaults and bounds ------------------------------------
     base = []
+    waves = [_oscillations(x, y) if "phi" in names else [] for x, y, _ in data]
     for j, (x, y, _) in enumerate(data):
-        s, lo, hi = _defaults(model_name, x, y)
+        s, lo, hi = _defaults(model_name, x, y, waves[j][0].f if waves[j] else None)
         for k, n in enumerate(names):
             if n in seed_over[j]:
                 s[k] = float(seed_over[j][n])
@@ -205,6 +217,9 @@ def global_fit(
     nsh, nfr = len(sh_idx), len(free_idx)
     lo_sh = np.array([max(b[1][i] for b in base) for i in sh_idx])
     hi_sh = np.array([min(b[2][i] for b in base) for i in sh_idx])
+    if "f" in shared and not any("f" in bo for bo in bound_over):
+        # the finest scan can identify a shared frequency that the others only see as an alias
+        hi_sh[shared.index("f")] = max(b[2][names.index("f")] for b in base)
     bad = lo_sh >= hi_sh  # no common open interval for a shared parameter
     for pos in np.flatnonzero(bad):
         k = sh_idx[pos]
@@ -245,6 +260,11 @@ def global_fit(
         trial = s + rng.normal(0.0, scale, size=s.shape) * np.minimum(np.abs(s) + 1e-12 * span, 0.2 * span + np.abs(s))
         return np.clip(trial, lo, hi)
 
+    def wave_start(j, g):
+        decay, power = ("tau", "n") if "tau" in names else ("T", "beta")
+        guess = {names[0]: float(g.base[0]), names[1]: g.amplitude, "f": g.f, "phi": g.phase, decay: g.tau, power: g.n}
+        return np.array([seed_over[j].get(n, guess[n]) for n in names], float)
+
     # --- independent fits (also supply seeds) ---------------------------------
     indep = []
     for j, (x, y, _) in enumerate(data):
@@ -253,6 +273,7 @@ def global_fit(
         if "phi" in names:
             for ph in (-np.pi / 2, np.pi / 2, np.pi):
                 t = s.copy(); t[names.index("phi")] = ph; starts.append(t)
+        starts += [wave_start(j, g) for g in waves[j]]
         best = None
         for st in starts:
             r = run(lambda p, j=j: w[j] * (_call(model_name, data[j][0], p) - data[j][1]), st, lo, hi)
@@ -262,12 +283,35 @@ def global_fit(
             raise RuntimeError(f"Independent fit failed for dataset {j}.")
         indep.append(best)
 
+    # --- without SEMs, weight every dataset by the scatter about its own fit -------
+    scatter = None
+    if not use_sem and all(len(d[1]) > P for d in data):
+        scatter = [max(float(np.sqrt(np.sum(r.fun**2) / (len(d[1]) - P))), 1e-6 * float(np.ptp(d[1])), 1e-300)
+                   for r, d in zip(indep, data)]
+        if not _scatters_differ(scatter, [len(d[1]) - P for d in data]):
+            scatter = None
+    if scatter:
+        for j, (r, s) in enumerate(zip(indep, scatter)):
+            w[j] = w[j] / s
+            r.fun, r.jac = r.fun / s, r.jac / s
+
     # --- global multistart -------------------------------------------------------
     ind_params = [r.x for r in indep]
     starts = []
     mean_sh = np.mean([p[sh_idx] for p in ind_params], axis=0) if nsh else np.zeros(0)
     def theta_from(sh_vals, perds):
         return np.concatenate([sh_vals] + [p[free_idx] for p in perds])
+    if "f" in shared and all(waves):
+        # One noisy file can prefer a wrong frequency; rank every file's candidates by how well they suit all files.
+        joint = []
+        for f in dict.fromkeys(g.f for guesses in waves for g in guesses):
+            near = [scan_damped_oscillation(x, y, f_min=max(f - 0.25 / np.ptp(x), 1e-3 * f), f_max=f + 0.25 / np.ptp(x), count=1)
+                    for x, y, _ in data]
+            if all(near):
+                loss = sum(g[0].rss / max(float(np.sum((r.fun / w[j]) ** 2)), 1e-300) for j, (g, r) in enumerate(zip(near, indep)))
+                joint.append((loss, [wave_start(j, g[0]) for j, g in enumerate(near)]))
+        for _, perds in sorted(joint, key=lambda item: item[0])[:2]:
+            starts.append(theta_from(np.mean([p[sh_idx] for p in perds], axis=0), perds))
     starts.append(theta_from(mean_sh, ind_params))
     for p in ind_params:
         starts.append(theta_from(p[sh_idx], ind_params))
@@ -279,7 +323,7 @@ def global_fit(
             starts.append(theta_from(mean_sh, perds))
     while len(starts) < n_starts:
         starts.append(perturbed(starts[0], lower, upper, 0.3))
-    starts = starts[: max(n_starts, 1 + nd)]
+    starts = starts[: max(n_starts, 3 + nd)]
     best = None
     for st in starts:
         r = run(resid, st, lower, upper)
@@ -342,6 +386,13 @@ def global_fit(
         })
 
     d_aic, d_bic = aic_g - aic_i, bic_g - bic_i
+    sharing_p = None
+    if k_ind > k_glob and N > k_ind and rss_ind > 0:
+        ratio = max(rss_glob - rss_ind, 0.0) / (k_ind - k_glob) / (rss_ind / (N - k_ind))
+        sharing_p = float(f_distribution.sf(ratio, k_ind - k_glob, N - k_ind))
+    at_bound = bound_hit_flags(best.x, lower, upper)
+    limited = [n for i, n in enumerate(shared) if at_bound[i]]
+    limited += [f"{names[i]} (file {j + 1})" for j in range(nd) for k, i in enumerate(free_idx) if at_bound[nsh + j * nfr + k]]
     if not shared:
         verdict = "No parameters shared: global fit equals independent fits."
     elif d_aic < 0 and d_bic < 0:
@@ -360,6 +411,10 @@ def global_fit(
         "n_points": N,
         "n_params": k_glob,
         "weighted_by_sem": bool(use_sem),
+        "weighting": "sem" if use_sem else ("scatter" if scatter else "equal"),
+        "scatter": scatter,
+        "sharing_p": sharing_p,
+        "at_bound": limited,
         "total_chi2": rss_glob,
         "reduced_chi2": rss_glob / max(1, N - k_glob),
         "aic": float(aic_g),
