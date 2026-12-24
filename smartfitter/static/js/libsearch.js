@@ -9,6 +9,7 @@ export const FIELDS = {
   rf: ['RF', 'GHz', saved('rf')], rfamp: ['RF amplitude', 'dBm', saved('rfamp')], rf2: ['RF2', 'GHz', saved('rf2')],
   pi: ['π pulse', 'ns', saved('pi')], pulses: ['π pulses', '', saved('pulses')], tau: ['τ', 'ns', saved('tau')],
   488: ['488 nm', 'mW', saved('488')], '488s': ['488 exposure', 's', saved('488s')], 532: ['532 on', '', saved('532')],
+  change: ['Change over a time trace', '%', (info) => info.change?.[0]?.value],
   dwell: ['Time per point', 's', saved('dwell')], run: ['Run time', 's', saved('run')],
   x: ['Stage x', 'µm', stage('x')], y: ['Stage y', 'µm', stage('y')], z: ['Stage z', 'µm', stage('z')],
   points: ['Points', '', (info) => info.points], it: ['Iterations', '', iterations],

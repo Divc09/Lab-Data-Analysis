@@ -12,8 +12,11 @@ import { followPlaces } from './places.js';
 import { span } from './runhistory.js';
 import { driftOf, openDrift } from './drift.js';
 
-const D = { fitting: '', adding: false, onlyFitted: false, by: 'type', day: null, folder: null }; // day: a dayKey, 'all', or null for the newest
-const dayFiles = () => shownDay(folderFiles());
+const D = { fitting: '', adding: false, onlyFitted: false, steps: false, by: 'type', day: null, folder: null }; // day: a dayKey, 'all', or null for the newest
+// The scans a re-hone took on its way to a particle: many per run, so they are listed only on request.
+const isStep = (r) => r.step;
+const withoutSteps = (files) => (D.steps || files.every(isStep) ? files : files.filter((r) => !isStep(r)));
+const dayFiles = () => withoutSteps(shownDay(folderFiles()));
 const daySummaryRows = () => dayFiles().map(summaryOf).filter((s) => !D.onlyFitted || s.value !== null);
 export const hasDaySummary = () => !!daySummaryRows().length;
 export const saveDaySummary = () => saveCsv(daySummaryRows());
@@ -69,7 +72,7 @@ function folderFiles() {
   const lst = S.library.listing;
   if (!lst) return [];
   // Rehone_* run scans (listed under their parent folder in the Library) belong to the same day's timeline.
-  const runs = S.library.mergeRehone === false ? [] : (lst.groups || []).flatMap((g) => g.files);
+  const runs = S.library.mergeRehone === false ? [] : (lst.groups || []).flatMap((g) => g.files.map((f) => ({ ...f, step: true })));
   return [...lst.files, ...runs].map((m) => ({ ...m, start: startOf(m), info: infoFor(m) }))
     .sort((a, b) => a.start.t - b.start.t || a.name.localeCompare(b.name, undefined, { numeric: true }));
 }
@@ -78,7 +81,7 @@ function folderFiles() {
 function summaryOf(row) {
   const f = S.files[row.path];
   const info = row.info || {};
-  const out = { time: row.start.t, saved: info.ended ?? row.mtime, level: info.level, stopped: info.stopped || (info.run_status === 'aborted' ? 'reason not recorded' : ''), from: row.start.from, path: row.path, name: basename(row.path), type: typeName(info.type) || 'Not read yet', kind: info.type || '', tag: info.tag, qty: '', value: null, err: null, unit: '', r2: null, status: '', lines: [] };
+  const out = { time: row.start.t, saved: info.ended ?? row.mtime, level: info.level, change: info.change, stopped: info.stopped || (info.run_status === 'aborted' ? 'reason not recorded' : ''), from: row.start.from, path: row.path, name: basename(row.path), type: typeName(info.type) || 'Not read yet', kind: info.type || '', tag: info.tag, qty: '', value: null, err: null, unit: '', r2: null, status: '', lines: [] };
   if (info.light) out.light = `488 light ${span(Math.round(info.light.seconds))}${info.light.mW == null ? '' : ` at ${fmt(info.light.mW, 3)} mW`}${info.light.note ? `, ${info.light.note}` : ''}`;
   if (info.error) { out.status = info.stopped ? 'no data' : 'unreadable'; return out; }
   if (info.dim === 'scan2d') { out.status = '2D map (not fitted here)'; out.nothing = mapSize(info); return out; }
@@ -97,12 +100,14 @@ const timeTitle = (s) => (s.from ? `Started ${fmtDate(s.time)} ${fmtTime(s.time)
 const valText = (v, e, u) => (v === null || v === undefined ? '–' : displayValue(v, e ?? null, u || '').withUnit);
 const lineText = (l) => openRange(l) || `${l.label} ${valText(l.value, l.err, l.unit)}`;
 // What an unfitted pulsed scan (a pulse check, a phase sweep) says without a fit.
-const levelText = (s) => (Number.isFinite(s.level?.mean) ? `mean contrast ${valText(s.level.mean, s.level.sem, '')}` : '');
+const levelText = (s) => (Number.isFinite(s.level?.mean) ? `mean contrast ${valText(s.level.mean, s.level.sem, '')}` : changeText(s.change));
+// What a time trace says without a fit: "D1 −10.8 ± 1.1 %, D2 −31.2 ± 1.6 % over 59 s".
+export const changeText = (rows) => (rows?.length ? `${rows.map((c) => `${rows.length > 1 ? `${c.detector.replace('detector', 'D')} ` : ''}${c.value > 0 ? '+' : ''}${valText(c.value, c.error, '%').replace('-', '−')}`).join(', ')} over ${span(Math.round(rows[0].seconds))}` : '');
 const qtyText = (s) => (s.qty ? lineText(s.main) : s.nothing || '');
 // Compact status chip; the full status stays in the tooltip.
 function statusChip(s) {
   const st = s.status || '';
-  const [txt, cls] = st === 'unreadable' ? ['Error', 'FAIL'] : st === 'no data' ? ['Empty', ''] : st.startsWith('2D map') ? ['Map', ''] : st === 'plot-only' ? ['Plot', ''] : st === 'not fitted' ? ['Unfit', ''] : [st.toUpperCase() === 'FIT' ? 'Fit' : st, st];
+  const [txt, cls] = st === 'unreadable' ? ['Error', 'FAIL'] : st === 'no data' ? ['Empty', ''] : st.startsWith('2D map') ? ['Map', ''] : st === 'plot-only' ? ['Plot', ''] : st === 'not fitted' ? [s.change ? 'Trace' : 'Unfit', ''] : [st.toUpperCase() === 'FIT' ? 'Fit' : st, st];
   return h('span', { class: `pill ${cls}`, title: st }, txt);
 }
 
@@ -111,8 +116,8 @@ function tableText(rows, sep = '\t') {
     const s = v === null || v === undefined ? '' : String(v);
     return sep === ',' && /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
   };
-  const head = ['time', 'time_source', 'file', 'type', 'quantity', 'value', 'error', 'low_68', 'high_68', 'unit', 'R2', 'status', 'mean_contrast', 'mean_contrast_error', 'stopped_early'];
-  return [head.join(sep), ...rows.map((s) => [fmtStamp(s.time), s.from ? `${s.from} (start)` : 'save time', s.name, s.kind, s.qty, s.value, s.err, s.main?.ranges?.[0]?.low, s.main?.ranges?.[0]?.high, s.unit, s.r2, s.nothing ? `${s.status}: ${s.nothing}` : s.status, s.level?.mean, s.level?.sem, s.stopped].map(q).join(sep))].join('\n');
+  const head = ['time', 'time_source', 'file', 'type', 'quantity', 'value', 'error', 'low_68', 'high_68', 'unit', 'R2', 'status', 'mean_contrast', 'mean_contrast_error', 'stopped_early', 'trace_change_D1_percent', 'trace_change_D1_error', 'trace_change_D2_percent', 'trace_change_D2_error', 'trace_seconds'];
+  return [head.join(sep), ...rows.map((s) => [fmtStamp(s.time), s.from ? `${s.from} (start)` : 'save time', s.name, s.kind, s.qty, s.value, s.err, s.main?.ranges?.[0]?.low, s.main?.ranges?.[0]?.high, s.unit, s.r2, s.nothing ? `${s.status}: ${s.nothing}` : s.status, s.level?.mean, s.level?.sem, s.stopped, ...['detector1', 'detector2'].flatMap((d) => { const c = s.change?.find((r) => r.detector === d); return [c?.value, c?.error]; }), s.change?.[0]?.seconds].map(q).join(sep))].join('\n');
 }
 
 async function saveCsv(rows) {
@@ -165,7 +170,7 @@ async function addAllPlots(rows) {
 
 // ------------------------------------------------------------------ view
 export function renderDay(root) {
-  const all = folderFiles(), files = shownDay(all);
+  const all = folderFiles(), ofDay = shownDay(all), files = withoutSteps(ofDay), steps = ofDay.filter(isStep).length;
   const sums = files.map(summaryOf);
   const lst = S.library.listing;
   const peeked = files.filter((r) => r.info).length;
@@ -199,6 +204,7 @@ export function renderDay(root) {
     h('button', { class: 'btn block', disabled: !fitted.length || D.adding, onclick: () => addAllPlots(fitted) }, D.adding ? 'Adding…' : `Add all fitted plots to Figure composer (${fitted.length})`),
     drift ? h('button', { class: 'btn block', title: 'How far each particle moved between the re-hones that found it again', onclick: () => openDrift(drift) }, `Drift between re-hones (${drift.runs})…`) : null,
     h('label', { class: 'ck' }, h('input', { type: 'checkbox', checked: D.onlyFitted, onchange: (e) => { D.onlyFitted = e.target.checked; emit(); } }), 'Show fitted files only'),
+    steps && steps < ofDay.length ? h('label', { class: 'ck', title: 'The XY and Z scans each re-hone took to find its particle again. Fit all leaves them out too while they are hidden.' }, h('input', { type: 'checkbox', checked: D.steps, onchange: (e) => { D.steps = e.target.checked; emit(); } }), `Show the ${steps} re-hone scans`) : null,
     h('div', { class: 'note' }, unnamed ? `Times are the acquisition start, recorded in the file or from its name. ${unnamed} file${unnamed === 1 ? ' has' : 's have'} neither, so ${unnamed === 1 ? 'its' : 'their'} save time is used (marked ≈).` : 'Times are the acquisition start, recorded in the file or from its name.'));
 
   stripEl = stripEl || fitToCard(h('div', { class: 'plot' }));
@@ -217,7 +223,7 @@ export function renderDay(root) {
           h('span', { class: 'mono dim', style: 'flex:none;white-space:nowrap;min-width:64px', title: timeTitle(s) }, when(s)),
           places ? tag(s.tag) : null,
           h('div', { style: 'min-width:0;flex:1' }, h('div', { class: 'fname ellip' }, s.name.replace(/\.mat$/i, '')),
-            h('div', { class: 'sub' }, [...(s.lines.length ? s.lines.map(lineText) : [s.nothing || (s.light ? '' : s.status), levelText(s)]), s.light, s.stopped && `stopped early: ${s.stopped}`].filter(Boolean).join(' · '))),
+            h('div', { class: 'sub' }, [...(s.lines.length ? s.lines.map(lineText) : [s.nothing || (s.light || s.change ? '' : s.status), levelText(s)]), s.light, s.stopped && `stopped early: ${s.stopped}`].filter(Boolean).join(' · '))),
           s.r2 !== null ? h('span', { class: 'mono dim' }, `R² ${fmt(s.r2, 3)}`) : null,
           s.value !== null ? h('span', { class: `pill ${s.status}` }, s.status) : null)));
     }) : h('div', { class: 'card pad', style: 'display:flex;flex-direction:column;gap:10px;align-items:flex-start' },
