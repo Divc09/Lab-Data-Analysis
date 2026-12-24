@@ -171,7 +171,7 @@ SETTINGS_DIR = (Path.home() / "Library" / "Application Support" / "SmartFitter" 
 SETTINGS_PATH = SETTINGS_DIR / "settings.json"
 PEEK_CACHE_NAME = "peek_cache.json"
 PEEK_CACHE_MAX = 20000
-PEEK_VERSION = 12  # raise it when a file's description changes, so stored ones are read again
+PEEK_VERSION = 13  # raise it when a file's description changes, so stored ones are read again
 MODES = ("contrast", "signal", "reference", "difference")
 FWHM_PER_SIGMA = 2.0 * math.sqrt(2.0 * math.log(2.0))
 
@@ -484,6 +484,7 @@ class Workspace:
                     "sequence": str(meta.get("sequence_name") or ""),
                     "dim": tr.scan_dim,
                     "detectors": len(ds.available_detectors),
+                    "x": [float(tr.x_ns[0]), float(tr.x_ns[-1])] if tr.scan_dim == "time" and len(tr.x_ns) else None,
                     "points": int(tr.z2d.size if tr.scan_dim == "scan2d" and tr.z2d is not None else len(tr.x_ns)),
                     "grid": list(tr.z2d.shape) if tr.z2d is not None and tr.scan_dim == "scan2d" else None,
                     "axes": list(tr.scan_axes),
@@ -998,7 +999,12 @@ def trace_ends(tr: ExperimentTrace, proc: dict | None = None, seconds: float | N
 
 def trace_changes(ds) -> list[dict] | None:
     """The change over a time trace per detector, for lists that do not open the file: above the level with the 488
-    off where that was measured."""
+    off where that was measured, like the level at the ``start`` and the ``end`` {v, e}."""
+    def above(level, dark):
+        if not dark:
+            return {"v": level["mean"], "e": level["sem"]}
+        return {"v": level["mean"] - dark["mean"], "e": None if level["sem"] is None else float(np.hypot(level["sem"], dark["sem"]))}
+
     out = []
     for det, tr in ds.detectors.items():
         ends = trace_ends(tr) if tr.experiment_type == "TimeTrace" else None
@@ -1007,7 +1013,8 @@ def trace_changes(ds) -> list[dict] | None:
             out.append({"detector": det, "dark": True})
         elif change:
             a, b = ends["windows"]["a"], ends["windows"]["b"]
-            out.append({"detector": det, **change, "above_off": bool(ends["net_change"]), "seconds": b[1] - a[0]})
+            out.append({"detector": det, **change, "above_off": bool(ends["net_change"]), "seconds": b[1] - a[0],
+                        **{end: above(ends[end], ends["off"] and ends["off"][end]) for end in ("start", "end")}})
     return out or None
 
 

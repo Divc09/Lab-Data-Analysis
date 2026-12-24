@@ -20,8 +20,8 @@ export function followPlaces(files) {
   return out;
 }
 
-// What the operator called each place, where its file names say so: the parts found in every name of that place and in
-// no name of another ("M5s1"). Only a hint beside the measured position. names: Map path -> file name.
+// What the operator called each place: the parts found in every label of that place and in no label of another ("M5s1").
+// Only a hint beside the measured position. names: Map path -> label (runLabel).
 export function placeNames(places, names) {
   const parts = new Map(), owners = new Map();
   for (const place of new Set(places.values())) {
@@ -32,10 +32,17 @@ export function placeNames(places, names) {
   return new Map([...parts].map(([place, words]) => [place, words.filter((w) => owners.get(w) === 1).slice(0, 2).join(' ')]));
 }
 
+// The label of a run: the one its saved notes start with ("M5s1_MEA_First60s: 488 200 mW ..."), else its file name.
+export const runLabel = (info, name) => (info?.notes || '').match(/^\s*([\w.+-]+):\s/)?.[1] || name;
+
 // The runs of one kind at the place of `path`, oldest first; a checkpoint only while it has no finished file.
 export function sameParticle(path, infos) {
   const all = Object.entries(infos).map(([p, info]) => ({ path: p, info })), tag = infos[path]?.tag;
-  const paths = (followPlaces(all).get(path)?.paths || []).filter((p) => infos[p].tag === tag);
+  return finishedOnly((followPlaces(all).get(path)?.paths || []).filter((p) => infos[p].tag === tag), infos);
+}
+
+// Without the checkpoints whose finished run is there too.
+export function finishedOnly(paths, infos) {
   const finished = new Set(paths.filter((p) => !isCheckpoint(p)).map((p) => runKey(p, infos[p])));
   return paths.filter((p) => !(isCheckpoint(p) && finished.has(runKey(p, infos[p]))));
 }

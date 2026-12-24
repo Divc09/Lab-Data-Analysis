@@ -8,9 +8,10 @@ import { resultLines, openRange } from './plotstyle.js';
 import { runFit, kindOf } from './analyze.js';
 import { addCurrentPlot } from './figure.js';
 import { copyText } from './export.js';
-import { followPlaces, placeNames } from './places.js';
+import { followPlaces, placeNames, runLabel } from './places.js';
 import { span } from './runhistory.js';
 import { driftOf, openDrift } from './drift.js';
+import { comparableKinds, openRepeats, repeatsOf } from './repeats.js';
 
 const D = { fitting: '', adding: false, onlyFitted: false, steps: false, by: 'type', day: null, folder: null }; // day: a dayKey, 'all', or null for the newest
 // The scans a re-hone took on its way to a particle: many per run, so they are listed only on request.
@@ -81,7 +82,7 @@ function folderFiles() {
 function summaryOf(row) {
   const f = S.files[row.path];
   const info = row.info || {};
-  const out = { time: row.start.t, saved: info.ended ?? row.mtime, level: info.level, change: info.change, stopped: info.stopped || (info.run_status === 'aborted' ? 'reason not recorded' : ''), from: row.start.from, path: row.path, name: basename(row.path), type: typeName(info.type) || 'Not read yet', kind: info.type || '', tag: info.tag, qty: '', value: null, err: null, unit: '', r2: null, status: '', lines: [] };
+  const out = { info, time: row.start.t, saved: info.ended ?? row.mtime, level: info.level, change: info.change, stopped: info.stopped || (info.run_status === 'aborted' ? 'reason not recorded' : ''), from: row.start.from, path: row.path, name: basename(row.path), type: typeName(info.type) || 'Not read yet', kind: info.type || '', tag: info.tag, qty: '', value: null, err: null, unit: '', r2: null, status: '', lines: [] };
   if (info.light) out.light = `488 light ${span(Math.round(info.light.seconds))}${info.light.mW == null ? '' : ` at ${fmt(info.light.mW, 3)} mW`}${info.light.note ? `, ${info.light.note}` : ''}`;
   if (info.error) { out.status = info.stopped ? 'no data' : 'unreadable'; return out; }
   if (info.dim === 'scan2d') { out.status = '2D map (not fitted here)'; out.nothing = mapSize(info); return out; }
@@ -194,7 +195,7 @@ export function renderDay(root) {
 
   // Followed through the whole folder, so a particle keeps its number and its place from day to day.
   const places = D.by === 'place' ? followPlaces(all) : null;
-  const called = places && placeNames(places, new Map(all.map((r) => [r.path, r.name])));
+  const called = places && placeNames(places, new Map(all.map((r) => [r.path, runLabel(r.info, r.name)])));
   const groups = [];
   sums.forEach((s) => {
     const p = places?.get(s.path);
@@ -205,6 +206,7 @@ export function renderDay(root) {
   });
   if (places) groups.sort((a, b) => !a.place - !b.place); // the maps between the runs last
 
+  const repeats = places && comparableKinds(repeatsOf(sums, places, called));
   const day = currentDay(daysOf(all)), drift = driftOf((lst?.groups || []).filter((g) => day === 'all' || dayKey(g.start) === day));
   const left = h('aside', { class: 'library', style: 'padding:12px;gap:10px' },
     h('span', { class: 'lbl' }, 'Day'),
@@ -216,6 +218,7 @@ export function renderDay(root) {
     h('div', { class: 'note' }, 'Each file is opened in the background and fitted with its current Fit settings (Auto model for its experiment type). 2D maps and plot-only scans are skipped.'),
     h('button', { class: 'btn block', disabled: !fitted.length || D.adding, onclick: () => addAllPlots(fitted) }, D.adding ? 'Adding…' : `Add all fitted plots to Figure composer (${fitted.length})`),
     drift ? h('button', { class: 'btn block', title: 'How far each particle moved between the re-hones that found it again', onclick: () => openDrift(drift) }, `Drift between re-hones (${drift.runs})…`) : null,
+    repeats?.length ? h('button', { class: 'btn block', title: 'Each particle that was measured more than once: its first run next to the later ones, and the average change over all particles', onclick: () => openRepeats(repeats) }, `First run against repeats (${Math.max(...repeats.map((k) => k.particles.length))} particles)…`) : null,
     h('label', { class: 'ck' }, h('input', { type: 'checkbox', checked: D.onlyFitted, onchange: (e) => { D.onlyFitted = e.target.checked; emit(); } }), 'Show fitted files only'),
     steps && steps < ofDay.length ? h('label', { class: 'ck', title: 'The XY and Z scans each re-hone took to find its particle again. Fit all leaves them out too while they are hidden.' }, h('input', { type: 'checkbox', checked: D.steps, onchange: (e) => { D.steps = e.target.checked; emit(); } }), `Show the ${steps} re-hone scans`) : null,
     h('div', { class: 'note' }, unnamed ? `Times are the acquisition start, recorded in the file or from its name. ${unnamed} file${unnamed === 1 ? ' has' : 's have'} neither, so ${unnamed === 1 ? 'its' : 'their'} save time is used (marked ≈).` : 'Times are the acquisition start, recorded in the file or from its name.'));
@@ -270,7 +273,7 @@ function drawStrip(sums) {
     x: runs.flatMap((s) => [new Date(s.time * 1000), new Date(s.saved * 1000), null]), y: runs.flatMap((s) => [s.group, s.group, null]) };
   const layout = { separators: '.', margin: { l: 120, r: 16, t: 8, b: 40 }, font: { family: 'Arial', size: 12, color: '#1D2330' }, showlegend: false, paper_bgcolor: '#fff', plot_bgcolor: '#fff',
     xaxis: { automargin: true, title: { text: 'Acquisition start' }, showline: true, mirror: true, ticks: 'outside', gridcolor: '#ECEEF2' },
-    yaxis: { categoryorder: 'array', categoryarray: types.slice().reverse(), showline: true, mirror: true, gridcolor: '#ECEEF2', automargin: true } };
+    yaxis: { categoryorder: 'array', categoryarray: types.slice().reverse(), range: [-0.7, types.length - 0.3], showline: true, mirror: true, gridcolor: '#ECEEF2', automargin: true } };
   Plotly.react(stripEl, [bars, trace], layout, { responsive: true, displayModeBar: false });
   if (!stripEl._bound) {
     stripEl._bound = true;
