@@ -79,12 +79,12 @@ function convergenceSection(f, spec) {
   const p = plan(f), v = p.view, r = p.conv[f.detector], it = f.data[f.detector]?.iterations;
   const enough = (it?.selected?.length || 0) >= 3;
   const old = r && stale(f, r, spec);
-  const perIter = Number.isFinite(v.minutesPerIteration) ? v.minutesPerIteration * 60 : r?.timing?.per_iteration_s;
+  const perIter = Number.isFinite(v.minutesPerIteration) ? v.minutesPerIteration * 60 : r?.timing?.per_iteration_s ?? f.info.metadata?.measured_iteration_seconds;
   const n = r?.selected?.length;
   const head = h('div', { class: 'row wrap', style: 'gap:6px;align-items:flex-end' },
     field('Target ± (%)', input(v.target, (x) => { const t = num(x); if (t > 0) { v.target = t; emit('insp'); } }, { numeric: true, style: 'width:64px', 'aria-label': 'Target relative error percent' })),
     field('Time / iteration (min)', input(Number.isFinite(v.minutesPerIteration) ? v.minutesPerIteration : '', (x) => { v.minutesPerIteration = num(x) ?? undefined; emit('insp'); },
-      { numeric: true, style: 'width:80px', placeholder: r?.timing?.per_iteration_s ? fmt(r.timing.per_iteration_s / 60, 3) : 'unknown', 'aria-label': 'Minutes per iteration' })),
+      { numeric: true, style: 'width:80px', placeholder: Number.isFinite(perIter) ? fmt(perIter / 60, 3) : 'unknown', 'aria-label': 'Minutes per iteration' })),
     h('button', { class: 'btn sm', disabled: !!p.busy || !enough || f.fitting, onclick: () => runConvergence(f) }, p.busy === 'conv' ? 'Fitting…' : r ? 'Rerun' : 'Check convergence'),
     r ? h('button', { class: 'btn sm', onclick: () => openConvergencePlot(f) }, 'Plot…') : null);
   const auto = check('Rerun when the file updates (live acquisition)', !!v.auto, (x) => { v.auto = x; emit('insp'); },

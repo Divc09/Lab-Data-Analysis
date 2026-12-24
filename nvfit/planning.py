@@ -26,15 +26,20 @@ def acquisition_timing(source_path, iterations, points, metadata=None) -> dict:
     """Wall-clock duration from the run start to the last save: both as recorded in the file (``metadata``), else from
     the start stamp in the file name to the file's modification time.
 
-    The files record no per-iteration timestamps, so this is the only timing available. It includes every overhead
-    (sweeps, RF switching, saves); a value derived from it is conservative. Returns nulls when no start stamp exists
-    or the span is implausible (e.g. a copied file whose mtime is the copy time).
+    Recent files record when every point started and finished (``run_history.run_timing``); that is used first. All of
+    these include every overhead (sweeps, re-centring, saves), so a value derived from them is conservative. Returns
+    nulls when no start stamp exists or the span is implausible (e.g. a copied file whose mtime is the copy time).
     """
     import os
     from .scan_stack import RECORDED_START, parse_file_time
 
     out = {"duration_s": None, "per_iteration_s": None, "per_point_s": None,
            "source": "no start time in the file or its name; enter the time yourself"}
+    run, each = ((metadata or {}).get(k) for k in ("measured_run_seconds", "measured_iteration_seconds"))
+    if run:
+        out.update(duration_s=run, per_iteration_s=each, per_point_s=run / points if points else None,
+                   source="measured: the start and finish of every point are recorded in the file; includes re-centring and other pauses")
+        return out
     try:
         saved = os.path.getmtime(source_path)  # also fails for combined runs, whose metadata is one member's
         start, source = parse_file_time(source_path, metadata)

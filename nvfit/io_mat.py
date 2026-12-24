@@ -12,6 +12,7 @@ from scipy.io import loadmat
 
 from .matlab_objects import decode_loaded
 from .photon_noise import read_counts, take
+from .run_history import recentring_on, run_timing
 from .pulse_sequence import describe_sequence, read_sequence
 
 
@@ -1936,6 +1937,8 @@ def load_experiment_dataset(path: str | Path, mode: DataMode = "contrast", raw: 
             trace = _attach_detector_context(loaders[detector_id](), detector_id, available_detectors)
             if "Data" in raw:
                 _attach_photon_counts(trace, raw["Data"])
+                if trace.scan_dim == "time" and trace.experiment_type != "TimeTrace":
+                    trace.metadata.update(run_timing(raw["Data"], recentring_on(raw)))
             detectors[detector_id] = trace
         except Exception as exc:
             detector_errors[detector_id] = _detector_failure(detector_id, exc, metadata)

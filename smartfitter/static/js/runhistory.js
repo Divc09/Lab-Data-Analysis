@@ -1,0 +1,84 @@
+// What happened while a scan ran: fluorescence, pauses and stage moves against the time each point was measured.
+import { call } from './api.js';
+import { emit, detLabel } from './state.js';
+import { h, fmt, modal, stem } from './util.js';
+import { copyImage, copyText, renderImage } from './export.js';
+
+const DET = { detector1: '#1F5FBF', detector2: '#C2571A' }, AXIS = { X: '#2E9E4F', Y: '#B0489E', Z: '#7A4FD6' };
+export const hasHistory = (f) => f.info.dim === 'time' && f.info.type !== 'TimeTrace' && !f.path.startsWith('combined:');
+export const span = (s) => (s >= 5400 ? `${fmt(s / 3600, 3)} h` : s >= 90 ? `${fmt(s / 60, 3)} min` : `${fmt(s, 3)} s`);
+
+function load(f) {
+  const st = (f.history ||= {});
+  if (!('data' in st) && !st.loading) {
+    st.loading = true;
+    call('run_history', { path: f.path }, { quiet: true }).then((r) => { st.data = r; }, () => { st.data = null; }).finally(() => { st.loading = false; emit('insp'); });
+  }
+  return st.data;
+}
+
+// Change of the fluorescence from the first to the last complete iteration and its standard error, in percent of the first.
+export function levelChange(per, error) {
+  const seen = (per || []).map((v, j) => [v, error?.[j]]).filter(([v, e]) => Number.isFinite(v) && Number.isFinite(e));
+  if (seen.length < 2) return null;
+  const [[a, da], [b, db]] = [seen[0], seen[seen.length - 1]];
+  return { change: 100 * (b / a - 1), error: 100 * (b / a) * Math.hypot(da / a, db / b) };
+}
+export function historyFacts(d, name = (k) => k) {
+  const out = [`${span(d.duration)} from the first point to the last${d.iterations > 1 ? `, ${span(d.duration / d.iterations)} per iteration` : ''}; ${fmt(100 * d.measuring / d.duration, 2)}% of it measuring.`];
+  for (const [det, per] of Object.entries(d.per_iteration || {})) {
+    const c = levelChange(per, d.error?.[det]);
+    if (!c) continue;
+    out.push(Math.abs(c.change) > 3 * c.error ? `${name(det)}: fluorescence ${c.change < 0 ? 'fell' : 'rose'} ${fmt(Math.abs(c.change), 2)} ± ${fmt(c.error, 1)}% from the first iteration to the last.`
+      : `${name(det)}: no change of the fluorescence from the first iteration to the last beyond the scatter (±${fmt(c.error, 1)}%).`);
+  }
+  if (d.pauses.length) out.push(`${d.pauses.length} ${d.recentring ? 're-centring' : 'pause'}${d.pauses.length > 1 ? 's' : ''}, ${span(d.pauses.reduce((s, [a, b]) => s + b - a, 0))} in all.`);
+  const moved = Object.entries(d.moved || {}).map(([a, v]) => { const last = v[v.length - 1]; return `${a} ${last < 0 ? '−' : '+'}${fmt(Math.abs(last), 3)} µm`; });
+  if (moved.length) out.push(`The stage ended at ${moved.join(', ')} from where it started.`);
+  return out;
+}
+
+export function historyFigure(d, name = (k) => k) {
+  const minutes = d.duration > 180, k = minutes ? 1 / 60 : 1, t = d.t.map((v) => v * k), axes = Object.entries(d.moved || {});
+  const data = Object.entries(d.level).map(([det, y]) => ({ type: 'scattergl', mode: 'markers', x: t, y: y.map((v) => (v === null ? null : 100 * v)), name: name(det), marker: { size: 4, color: DET[det], opacity: 0.55 },
+    customdata: d.t.map((_, i) => [d.iteration[i] + 1, d.point[i] + 1]), hovertemplate: 'iteration %{customdata[0]}, point %{customdata[1]}<br>%{y:.4g}%<extra></extra>' }));
+  if (d.iterations > 1) for (const [det, per] of Object.entries(d.per_iteration)) {
+    // one step per iteration, over the time it took
+    const x = [], y = [];
+    per.forEach((v, j) => { const own = t.filter((_, i) => d.iteration[i] === j); if (v !== null && own.length) { x.push(own[0], own[own.length - 1], null); y.push(100 * v, 100 * v, null); } });
+    data.push({ type: 'scatter', mode: 'lines', x, y, name: `${name(det)} · mean of each iteration`, line: { color: DET[det], width: 3 }, hoverinfo: 'skip' });
+  }
+  axes.forEach(([a, v]) => data.push({ type: 'scatter', mode: 'lines', x: t, y: v, yaxis: 'y2', name: `Stage ${a}`, line: { color: AXIS[a], width: 2, shape: 'hv' }, hovertemplate: `${a} %{y:+.3f} µm<extra></extra>` }));
+  const axis = { showline: true, mirror: true, ticks: 'outside', gridcolor: '#ECEEF2', exponentformat: 'none', zeroline: false };
+  return { data, layout: { font: { family: 'Arial', size: 13, color: '#1D2330' }, paper_bgcolor: '#fff', plot_bgcolor: '#fff', margin: { l: 80, r: 20, t: 40, b: 66 },
+    legend: { orientation: 'h', x: 0, y: 1.02, yanchor: 'bottom' },
+    xaxis: { ...axis, mirror: axes.length ? 'all' : true, anchor: axes.length ? 'y2' : 'y', title: { text: `Time since the first point [${minutes ? 'min' : 's'}]` } },
+    yaxis: { ...axis, domain: [axes.length ? 0.4 : 0, 1], title: { text: d.iterations > 1 ? 'Reference counts<br>[% of the point’s mean]' : 'Reference counts<br>[% of the mean]' } },
+    ...(axes.length ? { yaxis2: { ...axis, domain: [0, 0.32], title: { text: 'Stage move [µm]' } } } : {}),
+    shapes: d.pauses.map(([a, b]) => ({ type: 'rect', xref: 'x', yref: 'paper', x0: a * k, x1: b * k, y0: 0, y1: 1, line: { width: 0 }, fillcolor: '#F0A93C', opacity: 0.22, layer: 'below' })) } };
+}
+
+const csv = (d) => [['time_s', 'iteration', 'point', ...Object.keys(d.level).map((k) => `${k}_reference_relative`), ...Object.keys(d.moved).map((a) => `stage_${a}_move_um`)].join('\t'),
+  ...d.t.map((t, i) => [t, d.iteration[i] + 1, d.point[i] + 1, ...Object.values(d.level).map((v) => v[i]), ...Object.values(d.moved).map((v) => v[i])].join('\t'))].join('\n');
+
+export function openRunHistory(f) {
+  const d = load(f);
+  if (!d) return;
+  const name = (k) => detLabel(f, k), fig = historyFigure(d, name), plot = h('div', { style: 'height:min(520px,62vh);background:#fff;border-radius:6px' });
+  const m = modal(h('div', { style: 'padding:14px;display:flex;flex-direction:column;gap:10px' },
+    h('div', { class: 'row' }, h('span', { style: 'font-weight:600' }, `During the run · ${stem(f.info.name)}`), h('span', { class: 'sp' }),
+      h('button', { class: 'btn sm', onclick: () => copyText(csv(d), 'Run history copied') }, 'Copy data'),
+      h('button', { class: 'btn sm', onclick: () => renderImage(fig, { width_in: 8.5, height_in: 5, dpi: 300 }).then(copyImage) }, 'Copy plot')),
+    plot,
+    h('div', { class: 'note' }, `${historyFacts(d, name).join(' ')}${d.pauses.length ? ` Shaded: ${d.recentring ? 're-centring (breaks between points while optimization was on)' : 'breaks between points'}.` : ''}`)), { onClose: () => Plotly.purge(plot) });
+  m.box.style.width = 'min(1000px,95vw)';
+  Plotly.newPlot(plot, fig.data, fig.layout, { responsive: true, displaylogo: false });
+}
+
+export function runCard(f) {
+  if (!hasHistory(f)) return null;
+  const d = load(f);
+  if (!d) return null;
+  return h('div', { class: 'f' }, h('div', { class: 'row' }, h('span', { class: 'lbl' }, 'During the run'), h('span', { class: 'sp' }), h('button', { class: 'btn sm', onclick: () => openRunHistory(f) }, 'Plot…')),
+    historyFacts(d, (k) => detLabel(f, k)).map((t) => h('div', { class: 'note' }, t)));
+}

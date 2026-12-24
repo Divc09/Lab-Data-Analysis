@@ -21,6 +21,7 @@ import { iterationCard, iterationFitActions, iterationProvenance, iterationCSV, 
 import { planningCard } from './planning.js';
 import { lightOf, lightSummary, ensureWindows, segmentsCard } from './ttlight.js';
 import { sequenceCard } from './sequence.js';
+import { runCard } from './runhistory.js';
 import { measuredHere, kinds, tagName, sinceMap } from './mapmarks.js';
 
 let legendTimer = null, resizeTimer = null;
@@ -1624,6 +1625,7 @@ function infoTab(f) {
     i.detectors.length > 1 ? h('div', { class: 'f' }, h('span', { class: 'lbl' }, 'Detector labels (this session, saved in exports)'),
       i.detectors.map((d) => input(detLabel(f, d), (v) => { f.labels[d] = v; emit(); }))) : null,
     Object.keys(i.detector_errors || {}).length ? h('div', { class: 'note', style: 'color:var(--bad)' }, Object.entries(i.detector_errors).map(([k, v]) => `${k}: ${v}`).join('\n')) : null,
+    runCard(f),
     sequenceCard(f),
     matParamsCard(f),
     h('details', { open: true }, h('summary', {}, `File metadata (${Object.keys(meta).length})`),

@@ -8,7 +8,8 @@ const KNOWN = {
   RF2Amplitude: ['RF2 amplitude', 'dBm'], rf2_frequency_ghz: ['RF2 frequency', 'GHz'], rf2_duration_ns: ['RF2 pulse', 'ns'],
   laser488Power_mW: ['488 nm power', 'mW'], stage_z_um: ['Stage z', 'µm'], stage_x_um: ['Stage x', 'µm'], stage_y_um: ['Stage y', 'µm'],
   completed_iterations: ['Iterations', ''], collection_duration_ns: ['Collection window', 'ns'], repolarization_ns: ['Repolarization', 'ns'],
-  sequenceTimePerDataPoint: ['Time per point', 's'],
+  sequenceTimePerDataPoint: ['Time per point', 's'], measured_run_seconds: ['Run time', 's'],
+  recentring_move_x_um: ['Re-centring moved X', 'µm'], recentring_move_y_um: ['Re-centring moved Y', 'µm'], recentring_move_z_um: ['Re-centring moved Z (focus drift)', 'µm'],
 };
 // Counters of the run and display or tracking options: never a reason for a trend.
 const HIDDEN = new RegExp('^(odometer|(current|complete|target)_iterations?|checkpoint_count|acquired_raw_points|valid_iteration_points|iteration_capacity'
