@@ -61,7 +61,7 @@ class PreparedFit:
             modes = {
                 "normalized_1_minus_data": "Normalize then 1-data",
                 "direct_decay": "Direct decay",
-                "direct": "Direct T1",
+                "direct": "Direct rise",
             }
             cfg = replace(
                 cfg,

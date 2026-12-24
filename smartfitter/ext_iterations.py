@@ -39,7 +39,7 @@ RABI_MODES = {
     "long_damped": "Long damped Rabi",
     "constant": "Constant-frequency damped cosine",
 }
-T1_PREPS = {"direct": "Direct T1", "direct_decay": "Direct decay", "normalized_1_minus_data": "Normalize then 1-data"}
+T1_PREPS = {"direct": "Direct rise", "direct_decay": "Direct decay", "normalized_1_minus_data": "Normalize then 1-data"}
 
 
 def lock_model_choice(spec: dict, reference: dict) -> tuple[dict, dict]:

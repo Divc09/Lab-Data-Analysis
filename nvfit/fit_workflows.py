@@ -356,15 +356,17 @@ def _prepare_t1_series(
 ) -> tuple[np.ndarray, str]:
     mode = prep_mode.lower().strip()
     if mode.startswith("direct decay"):
-        # Explicit form of Auto's falling-trace branch (used to keep per-iteration fits on one model).
+        # Explicit forms of the two directions below (used to keep per-iteration fits on one model).
         return y, "direct_decay"
-    auto = mode == "auto"
+    if mode.startswith("direct rise"):
+        return y, "direct"
     corr = float(np.corrcoef(x, y)[0, 1]) if len(x) > 2 else 0.0
     # Auto fits directly: 1 - data is an affine rescale (same T1) and breaks on falling traces.
     use_normalized = mode.startswith("normalize")
     if not use_normalized:
         # A falling T1 trace (e.g. MW pi-referenced T1 contrast) is fitted directly with the decay model.
-        if auto and corr < -0.25:
+        # The rise model can only answer it with a flat line, so "Direct" follows the direction as well.
+        if corr < -0.25:
             return y, "direct_decay"
         return y, "direct"
     base = y.copy()
