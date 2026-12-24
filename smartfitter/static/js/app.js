@@ -475,13 +475,17 @@ function breadcrumbs(path) {
     }));
 }
 
+// In a small window the plot needs the room more than the file list; the rail still opens files, and one click brings the list back.
+const SMALL = 1120;
+const libFolded = () => S.libCollapsed ?? (window.innerWidth < SMALL && S.view === 'analyze' && !!active());
+
 function renderLibrary() {
   const focused = els.lib.contains(document.activeElement) ? document.activeElement : null;
   const focusId = focused?.id, focusPath = focused?.closest('.frow')?.dataset.path;
   const cursor = focused?.tagName === 'INPUT' && focused.type === 'text' ? [focused.selectionStart, focused.selectionEnd] : null;
   const folderTop = els.lib.querySelector('.lib-folders-list')?.scrollTop || 0;
   const lib = S.library;
-  if (S.libCollapsed || !['analyze', 'home'].includes(S.view)) {
+  if (libFolded() || !['analyze', 'home'].includes(S.view)) {
     els.lib.className = 'library rail';
     mount(els.lib, h('button', { class: 'ibtn', title: 'Show library', 'aria-label': 'Show library', onclick: () => { S.libCollapsed = false; if (!['analyze', 'home'].includes(S.view)) S.view = 'analyze'; emit(); } }, icon('folder', 18)),
       Object.keys(S.files).slice(0, 14).map((p) => h('button', { class: 'ibtn', title: `${basename(p)}
@@ -569,7 +573,11 @@ function panelWidth(name) {
   return Number.isFinite(w) && w > 0 ? Math.min(hi, Math.max(lo, w)) : (window.innerWidth < 1500 ? lo : def);
 }
 // Unsaved (responsive) panel widths follow the window as it is resized, not only on the next unrelated render.
-window.addEventListener('resize', debounce(() => applyPanelWidths(), 120));
+let wasSmall = window.innerWidth < SMALL;
+window.addEventListener('resize', debounce(() => {
+  const small = window.innerWidth < SMALL;
+  if (small !== wasSmall) { wasSmall = small; emit(); } else applyPanelWidths();
+}, 120));
 
 // An action that fails outside a server call must not fail silently. Server errors are already in the tray, and the
 // two notices below only say that a plot was hidden or resized while it was drawing.
@@ -861,7 +869,7 @@ function commands() {
     ['Close all open files', '', closeAllFiles],
     ['Switch between dark and light theme', '', toggleTheme],
     ['Larger interface', 'Ctrl +', () => zoomBy(1)], ['Smaller interface', 'Ctrl −', () => zoomBy(-1)], ['Normal interface size', 'Ctrl 0', () => zoomBy(0)],
-    ['Toggle library', '', () => { S.libCollapsed = !S.libCollapsed; emit(); }],
+    ['Toggle library', '', () => { S.libCollapsed = !libFolded(); emit(); }],
     ['Watch current folder', '', () => { S.library.watching = !S.library.watching; emit(); }],
     ['Show file in folder', '', () => f && call('reveal', { path: f.path })],
     ['Next file in library', 'Alt Down', () => stepLibrary(1)], ['Previous file in library', 'Alt Up', () => stepLibrary(-1)],
@@ -953,7 +961,7 @@ document.addEventListener('keydown', (e) => {
   const k = e.key.toLowerCase();
   const f = active();
   const ctrl = e.ctrlKey || e.metaKey;
-  if (ctrl && k === 'k') { e.preventDefault(); if (S.view === 'analyze' && !S.libCollapsed) document.getElementById('lib-filter')?.focus(); else openPalette(); return; }
+  if (ctrl && k === 'k') { e.preventDefault(); if (S.view === 'analyze' && !libFolded()) document.getElementById('lib-filter')?.focus(); else openPalette(); return; }
   if (S.desktop && ctrl && !e.altKey && ['+', '=', '-', '_', '0'].includes(k)) { e.preventDefault(); zoomBy(k === '0' ? 0 : k === '-' || k === '_' ? -1 : 1); return; }
   if (ctrl && e.shiftKey && k === 'p') { e.preventDefault(); openPalette(); return; }
   if (ctrl && e.altKey && k === 'o') { e.preventDefault(); openSessionDialog(); return; }

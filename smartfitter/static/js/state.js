@@ -7,7 +7,7 @@ import { canonical, scientificRevision, sourcePath, analysisDescriptor, analysis
 export const S = {
   version: '', desktop: false, settings: {},
   view: 'home',
-  libCollapsed: false,
+  libCollapsed: null, // null: folded away by itself while a small window shows a plot; true/false: as the user chose
   library: { folder: null, listing: null, peeks: {}, filter: '', chip: 'all', extra: [], seen: {}, newSince: {} },
   files: {},
   results: {}, stack: {},

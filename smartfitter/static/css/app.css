@@ -580,3 +580,11 @@ input[type=range]:disabled { opacity: .45; cursor: default; }
 .file-series-row > .ibtn + .ibtn { margin-left: -4px; } .file-series-row > .ibtn:last-child { font-size: 11px; }
 .series-rows { container-type: inline-size; }
 @container (min-width: 860px) { .file-series { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 10px; } .series-detail > summary { padding-top: 0; } .series-detail[open] { grid-column: 1 / -1; } }
+.side-title { margin: 0; font-size: 14px; font-weight: 600; } .prow { transition: box-shadow var(--quick), background-color var(--quick); gap: 8px; } .prow.lit { background: var(--panel2); box-shadow: inset 0 0 0 1px var(--accentLine); }
+.prow.drop-before { box-shadow: inset 0 3px 0 var(--accent); } .prow.drop-after { box-shadow: inset 0 -3px 0 var(--accent); } .ibtn.span { font: 11.5px var(--mono); }
+.figpage { border-radius: 2px; box-shadow: 0 0 0 1px var(--line2), var(--shadow2); }
+.fig-hit { position: absolute; z-index: 3; cursor: grab; } .fig-hit.lit { box-shadow: inset 0 0 0 calc(1.5 * var(--k)) var(--accent); } .fig-hit.drag { background: #ffffffb0; } .fig-hit.drop-before { box-shadow: inset calc(4 * var(--k)) 0 0 var(--accent); } .fig-hit.drop-after { box-shadow: inset calc(-4 * var(--k)) 0 0 var(--accent); }
+.fig-empty { width: min(620px, 90%); aspect-ratio: 16 / 9; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; border-radius: 12px; border: 1.5px dashed var(--line2); color: var(--text2); text-align: center; padding: 20px; } .fig-empty b { font-size: 16px; color: var(--text); } .fig-empty svg { color: var(--text3); }
+@media (max-width: 1100px) { .library.side:not([style*="width"]) { flex-basis: 236px; width: 236px; } .inspector:not([style*="width"]) { flex-basis: 268px; width: 268px; } }
+@media (max-width: 1100px) { .toolrow .chip { padding: 0 5px; } .toolrow > .grow { gap: 4px 0; } .prow { padding: 8px; gap: 6px; } .prow .thumb { width: 48px; height: 34px; } }
+.prow .fname { overflow: hidden; }
