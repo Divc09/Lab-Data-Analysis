@@ -2,7 +2,7 @@ import { finiteExtent } from './numeric.js';
 // Analyze workspace: 1D experiments, time traces and 2D maps, with their inspectors.
 import { call } from './api.js';
 import { canonical, sourcePath } from './analysisidentity.js';
-import { S, emit, active, commit, markDirty, loadData, detLabel, defaultFitSpec, syncOverlays, syncOverlay, removeOverlay, subscribe, recordResult, resultFreshness, currentResult, envelopeFor, followFinalFile } from './state.js';
+import { S, emit, active, commit, markDirty, loadData, detLabel, defaultFitSpec, syncOverlays, syncOverlay, removeOverlay, subscribe, recordResult, resultFreshness, currentResult, envelopeFor, followFinalFile, sampleSelection } from './state.js';
 import { openOverlayPicker, browseOverlays } from './overlaypicker.js';
 import { isNormalizedT1, isDirectT1, t1Normalization, displaySpace, displayProvenance } from './fitdisplay.js';
 import { h, mount, icon, seg, select, input, check, field, fmt, fmtPm, fmtCounts, num, toast, clone, tag, basename, dirname, stem, contextMenu } from './util.js';
@@ -1578,9 +1578,11 @@ function statsTab(f) {
   const x = d?.raw?.x || [];
   const tmax = x.length ? x[x.length - 1] : 0;
   if (!tt.windows.a && tmax) { tt.windows.a = [0, Math.min(60, tmax / 4)]; tt.windows.b = [Math.max(0, tmax - Math.min(60, tmax / 4)), tmax]; }
-  if (!tt.stats || tt.statsKey !== JSON.stringify(tt.windows) + f.mode) {
-    tt.statsKey = JSON.stringify(tt.windows) + f.mode;
-    call('time_stats', { path: f.path, mode: f.mode, windows: tt.windows }, { quiet: true }).then((r) => { tt.stats = r; emit('insp'); });
+  const selection = sampleSelection(f), picked = Object.keys(selection).length > 0;
+  const statsKey = JSON.stringify([tt.windows, f.mode, selection]);
+  if (!tt.stats || tt.statsKey !== statsKey) {
+    tt.statsKey = statsKey;
+    call('time_stats', { path: f.path, mode: f.mode, windows: tt.windows, proc: selection }, { quiet: true }).then((r) => { if (tt.statsKey === statsKey) { tt.stats = r; emit('insp'); } });
   }
   const wIn = (key, j) => input(tt.windows[key] ? fmt(tt.windows[key][j], 6) : '', (v) => { commit('window'); tt.windows[key] = [...(tt.windows[key] || [0, 0])]; tt.windows[key][j] = num(v) ?? 0; emit(); }, { numeric: true, style: 'width:70px' });
   const dt = d?.time?.dt || {};
@@ -1592,7 +1594,8 @@ function statsTab(f) {
       h('button', { class: 'btn sm', onclick: () => { if (f.xrange) { commit('window'); tt.windows.b = [...f.xrange].map((v) => v * (tt.unit === 'min' ? 60 : 1)); emit(); } else toast('Zoom the plot to the range you want first.'); } }, 'B = current view')),
     h('div', { class: 'card pad' }, h('table', { class: 'tbl' }, h('tr', {}, h('th', {}, ''), h('th', {}, 'Mean'), h('th', {}, 'SD'), h('th', {}, 'CV'), h('th', {}, 'A→B')),
       f.info.detectors.map((det) => { const r = st[det] || {}; return h('tr', {}, h('td', { class: 'txt' }, detLabel(f, det)), h('td', {}, fmtCounts(r.mean)), h('td', {}, fmtCounts(r.sd)), h('td', {}, r.cv != null ? (100 * r.cv).toFixed(1) + ' %' : '–'), h('td', {}, r.change != null ? (100 * r.change).toFixed(1) + ' %' : '–')); })),
-    h('div', { class: 'note', style: 'margin-top:6px' }, 'Whole trace; A→B compares window means.'),
+    h('div', { class: 'note', style: 'margin-top:6px' }, picked ? 'Without the samples you excluded or left out of the data range. A→B compares window means.' : 'Whole trace; A→B compares window means.',
+      ['a', 'b'].filter((k) => Object.values(st).some((r) => r?.[`${k}_n`] === 0)).map((k) => ` Window ${k.toUpperCase()} holds no samples${picked ? ' of this selection' : ''}.`)),
     h('button', { class: 'btn sm', style: 'margin-top:6px', onclick: () => copyText(['Detector\tMean\tSD\tCV\tA mean\tB mean\tA→B'].concat(f.info.detectors.map((det) => { const r = st[det] || {}; return [detLabel(f, det), r.mean, r.sd, r.cv, r.a_mean, r.b_mean, r.change].join('\t'); })).join('\n'), 'Stats copied') }, 'Copy table')),
     h('div', { class: 'card pad', style: 'display:flex;flex-direction:column;gap:6px' }, h('span', { style: 'font-weight:600' }, 'Sampling'),
       h('div', { class: 'kv' }, h('span', { class: 'k' }, 'Median Δt'), h('span', { class: 'v' }, `${fmt(dt.median, 4)} s`), h('span', { class: 'k' }, '5–95 % Δt'), h('span', { class: 'v' }, `${fmt(dt.p5, 4)}–${fmt(dt.p95, 4)} s`),
@@ -1631,7 +1634,7 @@ async function showPeriodogram(f) {
   m.box.style.width = 'min(900px,94vw)';
   const data = [], results = [];
   for (const [i, det] of f.info.detectors.entries()) {
-    const r = await call('periodogram', { path: f.path, detector: det, mode: f.mode }, { label: 'Periodogram' });
+    const r = await call('periodogram', { path: f.path, detector: det, mode: f.mode, proc: sampleSelection(f) }, { label: 'Periodogram' });
     results.push([det, r]);
     const color = ['#1F5FBF', '#0E8A7E'][i];
     data.push({ type: 'scatter', mode: 'lines', x: r.freq_hz, y: r.power, name: detLabel(f, det), line: { width: 1.2, color } });

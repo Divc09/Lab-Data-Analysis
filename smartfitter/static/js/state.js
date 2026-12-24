@@ -211,6 +211,14 @@ export async function syncOverlays(f) {
 export const active = () => (S.primary ? S.files[S.primary] : null);
 export const detLabel = (f, d) => (f.labels && f.labels[d]) || (d === 'detector2' ? 'Detector 2' : 'Detector 1');
 
+// The part of the processing that chooses samples. The time-trace tools use this and nothing else:
+// binning, smoothing and transforms would change the noise they measure. Empty when every sample is used.
+export function sampleSelection(f) {
+  const { excluded, exclusion_ranges, roi_min, roi_max } = f.proc || {};
+  return clone({ ...(excluded?.length ? { excluded } : {}), ...(exclusion_ranges?.length ? { exclusion_ranges } : {}),
+    ...(roi_min != null ? { roi_min } : {}), ...(roi_max != null ? { roi_max } : {}) });
+}
+
 export function envelopeFor(f, det = f.detector, settings = f.fitSpec || {}, kind = 'fit', hints = {}) {
   const dependencies = { ...hints, ...(f.data?.[det]?.analysis?.dependencies || {}) };
   for (const dep of Object.keys(dependencies)) {
@@ -245,7 +253,8 @@ export function resultFreshness(f, result, det = f.detector, settings = null) {
   const env = result.analysis;
   if (!f.info?.source_revision) return { fresh: false, reason: 'Source revision unavailable' };
   const expected = settings || (env.kind === 'fit' ? { ...(f.fitSpec || {}), robust: !!env.settings.robust } : env.settings);
-  const context = ['deer_ratio', 'tt_steps', 'tt_drift', 'tt_ratio'].includes(env.kind) ? { ...f, proc: env.descriptor.processing } : f;
+  const context = env.kind === 'deer_ratio' ? { ...f, proc: env.descriptor.processing }
+    : ['tt_steps', 'tt_drift', 'tt_ratio'].includes(env.kind) ? { ...f, proc: sampleSelection(f), data: {} } : f;
   const now = envelopeFor(context, det, expected, env.kind, env.dependencies);
   return {
     fresh: now.signature === env.signature,

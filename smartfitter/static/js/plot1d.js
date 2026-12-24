@@ -461,7 +461,7 @@ export function figureTT(f) {
   const n = layoutKind === 'stacked' ? dets.length : 1;
   const gap = 0.07;
   const h = (1 - gap * (n - 1)) / n;
-  const layout = baseLayout(st, { legend: legendLayout(st), showlegend: f.layers.legend, uirevision: f.path + tt.layout, meta: { auto: tt.layout === 'stacked' && f.info.detectors.length > 1 ? {} : autoBoxes(st) } });
+  const layout = baseLayout(st, { legend: legendLayout(st), showlegend: f.layers.legend, uirevision: f.path + tt.layout, meta: { auto: autoBoxes(st) } });
   const detColors = [pal[0], pal[2], pal[3]];
   dets.forEach((det, k) => {
     const d = f.data[det];
@@ -472,11 +472,13 @@ export function figureTT(f) {
     let y = nonNull(d.proc.y);
     if (tt.norm === 'start' || layoutKind === 'percent') {
       const a = tt.windows.a || [0, 60];
-      const base = mean(y.filter((_, i) => d.proc.x[i] >= a[0] && d.proc.x[i] <= a[1]));
+      const inside = y.filter((v, i) => Number.isFinite(v) && d.proc.x[i] >= a[0] && d.proc.x[i] <= a[1]);
+      const base = inside.length ? mean(inside) : NaN;
       y = y.map((v) => 100 * v / base);
+      if (!base && !annotations.length) annotations.push({ xref: 'paper', yref: 'paper', x: 0.5, y: 0.5, showarrow: false, text: 'Window A holds no signal, so there is no 100 % level. Move window A (Stats tab).', font: { color: '#5B6474', size: 14 } });
     }
     const color = detColors[k % detColors.length];
-    traces.push(scatterTrace(st, `tt:${det}`, { name: detLabel(f, det), color, mode: f.styleMode === 'both' ? 'lines' : (f.styleMode === 'pts' ? 'markers' : 'lines'), width: 1, size: 4 }, x, y, { yaxis: yax }));
+    traces.push(scatterTrace(st, `tt:${det}`, { name: detLabel(f, det), color, mode: f.styleMode === 'pts' ? 'markers' : f.styleMode === 'both' && x.length <= 500 ? 'lines+markers' : 'lines', width: 1, size: 4 }, x, y, { yaxis: yax }));
     if (tt.showRolling) traces.push(scatterTrace(st, `roll:${det}`, { name: `Rolling mean ${tt.rolling} s · ${detLabel(f, det)}`, color: '#1D2330', mode: 'lines', width: 1.6 }, x, rolling(nonNull(d.proc.x), y, tt.rolling), { yaxis: yax }));
     const fit = f.fit[det];
     if (fit && f.layers.fit && tt.norm === 'none' && layoutKind !== 'percent') {
@@ -488,14 +490,15 @@ export function figureTT(f) {
     const axisName = yax === 'y' ? 'yaxis' : `yaxis${yax.slice(1)}`;
     if (!layout[axisName]) {
       const dom = layoutKind === 'stacked' ? [1 - (panel + 1) * h - panel * gap, 1 - panel * h - panel * gap] : [0, 1];
-      layout[axisName] = { exponentformat: 'SI', ...axisLayout(st, yax === 'y2' && layoutKind === 'right' ? 'y2' : 'y', layoutKind === 'shared' ? `${f.info.y_label || 'Fluorescence'}${unit}` : title), domain: dom, anchor: 'x', exponentformat: 'SI' };
-      if (yax === 'y2') Object.assign(layout[axisName], { overlaying: 'y', side: 'right' });
+      layout[axisName] = { exponentformat: 'SI', ...axisLayout(st, yax === 'y2' && layoutKind === 'right' ? 'y2' : 'y', layoutKind === 'shared' ? `${(f.info.y_label || 'Fluorescence').replace(/\s*\[[^\]]*\]\s*$/, '')}${unit}` : title), domain: dom, anchor: 'x', exponentformat: 'SI' };
+      if (yax === 'y2') Object.assign(layout[axisName], { overlaying: 'y', side: 'right', ...(st.y2?.ticks?.length ? {} : { tickmode: 'auto', nticks: 8 }) });
     }
     if (tt.showRetries) for (const r of d.time?.retries || []) {
       shapes.push({ type: 'line', xref: 'x', yref: `${yax === 'y' ? 'y' : yax} domain`, x0: r.t * scale, x1: r.t * scale, y0: 0, y1: 0.06, line: { color: '#C0392B', width: 2 } });
     }
   });
-  layout.xaxis = { ...axisLayout(st, 'x', `Elapsed time [${tt.unit}], zero at first measurement midpoint`, { range: f.xrange }), anchor: layoutKind === 'stacked' && n > 1 ? `y${n + 1}` : 'y', domain: [0, layoutKind === 'right' ? 0.92 : 1] };
+  layout.xaxis = { ...axisLayout(st, 'x', `Elapsed time [${tt.unit}], zero at first measurement midpoint`, { range: f.xrange }), anchor: layoutKind === 'stacked' && n > 1 ? `y${n + 1}` : 'y', domain: [0, 1] };
+  if (n > 1 && layout.xaxis.mirror) layout.xaxis.mirror = 'allticks'; // frame every panel, not only the bottom one
   if (layoutKind === 'stacked') for (let p = 1; p < n; p++) layout[`yaxis${p + 2}`] && (layout[`yaxis${p + 2}`].anchor = 'x');
   if (tt.showWindows) for (const [key, w] of Object.entries(tt.windows)) {
     if (!w) continue;

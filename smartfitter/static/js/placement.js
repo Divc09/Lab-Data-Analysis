@@ -28,17 +28,23 @@ export function annotationSize(a) {
 
 // Plot-area fractions of everything drawn on the main axes, sampled along the curves (not only at the points).
 function occupancy(data, layout) {
-  const X = layout.xaxis || {}, Y = layout.yaxis || {}, dom = Y.domain || [0, 1], xdom = X.domain || [0, 1];
+  const dom = layout.yaxis?.domain || [0, 1];
+  // A right-hand axis drawn over the main one has its own scale but shares the space.
+  const over = Object.keys(layout).filter((k) => /^yaxis\d+$/.test(k) && layout[k]?.overlaying === 'y').map((k) => `y${k.slice(5)}`);
+  return { points: ['y', ...over].flatMap((id) => occupied(data, layout, id, dom)), dom };
+}
+function occupied(data, layout, id, dom) {
+  const X = layout.xaxis || {}, Y = layout[id === 'y' ? 'yaxis' : `yaxis${id.slice(1)}`] || {}, xdom = X.domain || [0, 1];
   const lx = X.type === 'log', ly = Y.type === 'log';
   const tx = (v) => (v === null ? NaN : lx ? Math.log10(v) : v), ty = (v) => (v === null ? NaN : ly ? Math.log10(v) : v);
-  const main = data.filter((t) => (!t.xaxis || t.xaxis === 'x') && (!t.yaxis || t.yaxis === 'y') && t.visible !== false && t.visible !== 'legendonly' && t.x?.length && t.y?.length && t.type !== 'heatmap');
+  const main = data.filter((t) => (!t.xaxis || t.xaxis === 'x') && (t.yaxis || 'y') === id && t.visible !== false && t.visible !== 'legendonly' && t.x?.length && t.y?.length && t.type !== 'heatmap');
   let [x0, x1, y0, y1] = [Infinity, -Infinity, Infinity, -Infinity];
   for (const t of main) for (let i = 0; i < t.x.length; i++) {
     const a = tx(t.x[i]), b = ty(t.y[i]);
     if (!Number.isFinite(a) || !Number.isFinite(b)) continue;
     if (a < x0) x0 = a; if (a > x1) x1 = a; if (b < y0) y0 = b; if (b > y1) y1 = b;
   }
-  if (!(x1 >= x0) || !(y1 >= y0)) return { points: [], dom };
+  if (!(x1 >= x0) || !(y1 >= y0)) return [];
   // Same padding Plotly's autorange gives marker traces, roughly.
   const pad = (lo, hi) => { const d = (hi - lo || Math.abs(hi) || 1) * 0.055; return [lo - d, hi + d]; };
   const [rx0, rx1] = X.range && X.autorange === false ? X.range : pad(x0, x1);
@@ -63,7 +69,7 @@ function occupancy(data, layout) {
       prev = [a, b];
     }
   }
-  return { points, dom };
+  return points;
 }
 
 // Corner order each box prefers when several are equally clear.

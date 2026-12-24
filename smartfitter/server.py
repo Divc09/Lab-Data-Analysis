@@ -174,12 +174,12 @@ class Api:
         return core.map_overlay(self.ws, first, second, opts or {})
 
     @core.owned_result
-    def time_stats(self, path: str, mode: str, windows: dict) -> dict:
-        return core.time_stats(self.ws, path, mode, windows or {})
+    def time_stats(self, path: str, mode: str, windows: dict, proc: dict | None = None) -> dict:
+        return core.time_stats(self.ws, path, mode, windows or {}, proc)
 
     @core.plain_endpoint
-    def periodogram(self, path: str, detector: str, mode: str) -> dict:
-        return core.periodogram(self.ws, path, detector, mode)
+    def periodogram(self, path: str, detector: str, mode: str, proc: dict | None = None) -> dict:
+        return core.periodogram(self.ws, path, detector, mode, proc)
 
     # -- batch ------------------------------------------------------------
     @core.plain_endpoint

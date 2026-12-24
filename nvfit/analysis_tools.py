@@ -158,21 +158,19 @@ def process_series(
     excluded = set(excluded_raw_indices or set())
     ranges = [(min(float(a), float(b)), max(float(a), float(b))) for a, b in (exclusion_ranges or [])]
     b = max(1, int(bin_size))
-    bx: list[float] = []
-    by: list[float] = []
-    groups: list[np.ndarray] = []
-    for start in range(0, len(raw_x), b):
-        raw_indices = np.arange(start, min(start + b, len(raw_x)), dtype=int)
-        keep = np.isfinite(raw_x[raw_indices]) & np.isfinite(raw_y[raw_indices])
-        keep &= ~np.isin(raw_indices, list(excluded))
-        for lo, hi in ranges:
-            keep &= ~((raw_x[raw_indices] >= lo) & (raw_x[raw_indices] <= hi))
-        source = raw_indices[keep]
-        if len(source):
-            bx.append(float(np.mean(raw_x[source])))
-            by.append(float(np.mean(raw_y[source])))
-            groups.append(source)
-    fit_x, fit_y = np.asarray(bx, dtype=float), np.asarray(by, dtype=float)
+    kept = np.isfinite(raw_x) & np.isfinite(raw_y)
+    dropped = [i for i in excluded if 0 <= i < len(raw_x)]
+    kept[dropped] = False
+    for lo, hi in ranges:
+        kept &= ~((raw_x >= lo) & (raw_x <= hi))
+    source = np.flatnonzero(kept)
+    if b == 1:
+        fit_x, fit_y, groups = raw_x[source], raw_y[source], list(source[:, None])
+    else:
+        # Bins are counted on the raw samples, so excluding one never moves the others to another bin.
+        groups = [g for g in np.split(source, np.flatnonzero(np.diff(source // b)) + 1) if len(g)]
+        fit_x = np.array([np.mean(raw_x[g]) for g in groups], dtype=float)
+        fit_y = np.array([np.mean(raw_y[g]) for g in groups], dtype=float)
     lo, hi = roi
     if lo is not None:
         keep = fit_x >= float(lo)
@@ -185,6 +183,19 @@ def process_series(
     analysis_x, analysis_y, provenance = apply_steps(fit_x, fit_y, list(steps or []))
     groups, derived = _derived_groups(fit_x, groups, analysis_x)
     return ProcessedSeries(fit_x, fit_y, analysis_x, analysis_y, groups, excluded, ranges, provenance, derived)
+
+
+def selected_samples(x, y, proc: dict | None) -> np.ndarray:
+    """Raw indices left by the data range and the exclusions of ``proc``; binning, smoothing and transforms do not apply."""
+    proc = proc or {}
+    series = process_series(
+        x,
+        y,
+        roi=(proc.get("roi_min"), proc.get("roi_max")),
+        excluded_raw_indices={int(i) for i in proc.get("excluded") or []},
+        exclusion_ranges=[tuple(r) for r in proc.get("exclusion_ranges") or []],
+    )
+    return np.array([g[0] for g in series.source_groups], dtype=int)
 
 
 def _derived_groups(fit_x: np.ndarray, groups: list[np.ndarray], analysis_x: np.ndarray) -> tuple[list[np.ndarray], list[bool]]:

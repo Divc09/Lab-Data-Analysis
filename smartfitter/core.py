@@ -31,7 +31,7 @@ from typing import Any
 
 import numpy as np
 
-from nvfit.analysis_tools import AnalysisStep, process_series
+from nvfit.analysis_tools import AnalysisStep, process_series, selected_samples
 from nvfit.app_state import CleanList, fit_result_to_dict, json_safe
 from nvfit.fit_engine import FitResult
 from nvfit.prepared_fit import PreparedFit, evaluate_result
@@ -1579,13 +1579,16 @@ def _overlay_png(xe: np.ndarray, ye: np.ndarray, rgba: np.ndarray, swap: bool = 
 
 
 @analysis_result
-def time_stats(ws: Workspace, path: str, mode: str, windows: dict) -> dict:
+def time_stats(ws: Workspace, path: str, mode: str, windows: dict, proc: dict | None = None) -> dict:
     ds = ws.dataset(path, mode)
     out = {}
     for det, tr in ds.detectors.items():
         x, y = np.asarray(tr.x_ns, float), np.asarray(tr.y, float)
-        ok = np.isfinite(x) & np.isfinite(y)
+        ok = selected_samples(x, y, proc)
         x, y = x[ok], y[ok]
+        if not len(y):
+            out[det] = {"n": 0}
+            continue
         row = {"mean": float(np.mean(y)), "sd": float(np.std(y, ddof=1)) if len(y) > 1 else None, "n": int(len(y))}
         row["cv"] = row["sd"] / row["mean"] if row["sd"] is not None and row["mean"] else None
         for key in ("a", "b"):
@@ -1600,13 +1603,13 @@ def time_stats(ws: Workspace, path: str, mode: str, windows: dict) -> dict:
     return clean(out)
 
 
-def periodogram(ws: Workspace, path: str, detector: str, mode: str) -> dict:
+def periodogram(ws: Workspace, path: str, detector: str, mode: str, proc: dict | None = None) -> dict:
     """Lomb–Scargle power of an unevenly sampled time trace, and the tones that stand out from its noise."""
     from nvfit import periodicity
 
     tr = ws.trace(path, detector, mode)
     x, y = np.asarray(tr.x_ns, float), np.asarray(tr.y, float)
-    ok = np.isfinite(x) & np.isfinite(y)
+    ok = selected_samples(x, y, proc)
     x, y = x[ok], y[ok]
     trimmed, middle = 0, float(np.median(y)) if len(y) else 0.0
     if mode in ("signal", "reference") and middle > 0:

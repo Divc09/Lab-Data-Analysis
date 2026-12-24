@@ -11,10 +11,11 @@ from . import core
 import numpy as np
 
 from nvfit import deer_tools, trace_tools
+from nvfit.analysis_tools import selected_samples
 from .core import arr, clean
 
 
-def _load(ws, path, detector, mode, need_time=True):
+def _load(ws, path, detector, mode, need_time=True, proc=None):
     tr = ws.trace(path, detector, mode)
     meta = tr.metadata or {}
     unit = str(meta.get("x_unit") or "")
@@ -40,12 +41,15 @@ def _load(ws, path, detector, mode, need_time=True):
             "Reference-only data: y is the reference fluorescence "
             f"({info['value_unit'] or 'native units'}), not a signal or contrast."
         )
+    if proc:
+        use = selected_samples(x, y, proc)
+        x, y, sem = x[use], y[use], None if sem is None else sem[use]
     return x, y, sem, info
 
 
 @core.analysis_result
-def tt_steps(ws, path, detector=None, mode="signal", opts=None):
-    t, y, _, info = _load(ws, path, detector, mode)
+def tt_steps(ws, path, detector=None, mode="signal", opts=None, proc=None):
+    t, y, _, info = _load(ws, path, detector, mode, proc=proc)
     o = opts or {}
     res = trace_tools.detect_steps(
         t,
@@ -58,9 +62,9 @@ def tt_steps(ws, path, detector=None, mode="signal", opts=None):
 
 
 @core.analysis_result(detector_argument="den_detector")
-def tt_ratio(ws, path, mode="signal", num_detector="detector2", den_detector="detector1"):
-    t1, y1, s1, i1 = _load(ws, path, den_detector, mode)
-    t2, y2, s2, i2 = _load(ws, path, num_detector, mode)
+def tt_ratio(ws, path, mode="signal", num_detector="detector2", den_detector="detector1", proc=None):
+    t1, y1, s1, i1 = _load(ws, path, den_detector, mode, proc=proc)
+    t2, y2, s2, i2 = _load(ws, path, num_detector, mode, proc=proc)
     if i1["detector"] == i2["detector"]:
         raise ValueError("Numerator and denominator detectors resolve to the same detector.")
     res = trace_tools.ratio(t1, y1, t2, y2, s1, s2)
@@ -70,8 +74,8 @@ def tt_ratio(ws, path, mode="signal", num_detector="detector2", den_detector="de
 
 
 @core.analysis_result
-def tt_drift(ws, path, detector=None, mode="signal", window=None):
-    t, y, _, info = _load(ws, path, detector, mode)
+def tt_drift(ws, path, detector=None, mode="signal", window=None, proc=None):
+    t, y, _, info = _load(ws, path, detector, mode, proc=proc)
     return clean({**trace_tools.drift_rate(t, y, window), "info": info})
 
 
