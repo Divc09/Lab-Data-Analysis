@@ -339,14 +339,28 @@ function spreadLine(xs, ys, es, withSlope) {
   return { ...at(hi), chi2r: plain.chi2 / dof, spread: Math.sqrt(hi) };
 }
 
-// Straight line and constant through (x, y ± e). With an error bar on every point both are weighted by their errors
+// Error of y for a line passing `off` above it, from its uneven bars [down, up]: `up` where the line runs a full bar
+// above the point, `down` a full bar below, linear in between (Barlow's variable sigma, arXiv:physics/0406120).
+const facingError = ([down, up], off) => (down === up ? down : (2 * down * up + (up - down) * Math.max(-down, Math.min(up, off))) / (down + up));
+function barLine(xs, ys, bars, withSlope) {
+  let line = spreadLine(xs, ys, bars.map(([down, up]) => facingError([down, up], 0)), withSlope);
+  for (let k = 0; k < 100 && bars.some(([down, up]) => down !== up); k++) {
+    const before = line;
+    line = spreadLine(xs, ys, bars.map((b, i) => facingError(b, before.intercept + before.slope * xs[i] - ys[i])), withSlope);
+    if (Math.abs(line.my - before.my) <= 1e-9 * Math.abs(line.my) && Math.abs(line.slope - before.slope) <= 1e-9 * Math.abs(line.slope)) break;
+  }
+  return line;
+}
+
+// Straight line and constant through (x, y ± e); an error can also be a pair [down, up]. With an error bar on every point both are weighted by their errors
 // and the spread between the points; chi2r says how well each describes the points within the error bars alone.
 // Without error bars the line is ordinary least squares.
 export function trendStats(xs, ys, es = [], weighted = true) {
   const n = xs.length;
-  const usable = weighted && n > 0 && ys.every((_, i) => Number.isFinite(es[i]) && es[i] > 0);
+  const usable = weighted && n > 0 && ys.every((_, i) => [es[i]].flat().every((e) => Number.isFinite(e) && e > 0));
+  const bars = es.map((e) => (Array.isArray(e) ? e : [e, e]));
   const out = { n, weighted: usable, mean: NaN, mean_err: null, mean_chi2r: null, spread: null, slope: null, slope_err: null, intercept: null, chi2r: null };
-  const fit = (withSlope) => (usable ? spreadLine(xs, ys, es, withSlope) : weightedLine(xs, ys, ys.map(() => 1), withSlope));
+  const fit = (withSlope) => (usable ? barLine(xs, ys, bars, withSlope) : weightedLine(xs, ys, ys.map(() => 1), withSlope));
   const flat = fit(false);
   out.mean = flat.my;
   if (n > 1) {

@@ -250,7 +250,7 @@ function trendCard(stats, sel, failed) {
     stats.slope === null ? null : line('Linear change', `${pm(stats.slope * scale, stats.slope_err === null ? null : stats.slope_err * scale)} ${unit} per ${per}`, chi(stats.chi2r)),
     sigma === null ? null : h('div', { class: 'note' }, sigma < 2 ? `The change is ${fmt(sigma, 2)}σ: no clear straight-line trend${stats.mean_chi2r > 2 ? ', although the files differ by more than their error bars' : ' in these files'}.` : `The change is ${fmt(sigma, 2)}σ from zero.`),
     h('label', { class: 'ck' }, h('input', { type: 'checkbox', checked: c.trendWeighted !== false, onchange: (e) => { c.trendWeighted = e.target.checked; emit(); } }), 'Weight points by their error bars'),
-    h('div', { class: 'note' }, stats.weighted ? 'Weights are 1/(error² + spread²); the spread is the scatter between files that their error bars do not explain.'
+    h('div', { class: 'note' }, stats.weighted ? 'Weights are 1/(error² + spread²), with an uneven error taken on the side of the line; the spread is the scatter between files that their error bars do not explain.'
       : c.trendWeighted === false ? 'Every point counts equally; errors come from the scatter.' : 'Some points have no error bar, so every point counts equally; errors come from the scatter.'),
     h('div', { class: 'note' }, 'Click rows or points to choose which files count.'));
 }
@@ -359,7 +359,7 @@ export function renderCompare(root) {
   c.trendUnit = prettyUnit(tdu.unit);
   const pts = rawPts.map((q) => ({ ...q, v: q.v * tdu.scale, e: Number.isFinite(q.e) ? q.e * tdu.scale : q.e, r: scaleRange(q.r, tdu.scale) }));
   const sel = countedPoints(pts, c.sel, trendStatus);
-  const stats = sel.length >= 2 ? trendStats(sel.map((q) => q.x), sel.map((q) => q.v), sel.map((q) => q.e), c.trendWeighted !== false) : null;
+  const stats = sel.length >= 2 ? trendStats(sel.map((q) => q.x), sel.map((q) => q.v), sel.map(statBars), c.trendWeighted !== false) : null;
   const reg = stats && stats.slope !== null ? stats : null;
   const multiDay = c.against === 'time' && new Set(pts.map((q) => new Date(q.x).toDateString())).size > 1;
   const right = h('aside', { class: 'inspector' }, h('div', { class: 'insp-body' },
@@ -501,6 +501,11 @@ export function trendBars(q) {
   const inside = q.r && (q.r.low == null || q.r.low < q.v) && (q.r.high == null || q.r.high > q.v);
   if (!inside || !lopsided(q.r, q.v)) return [q.e || 0, q.e || 0];
   return [q.r.low == null ? null : q.v - q.r.low, q.r.high == null ? null : q.r.high - q.v];
+}
+// The same bars for the statistics: a side the data leave open counts as very long, so it hardly pulls on the mean.
+function statBars(q) {
+  const [down, up] = trendBars(q), long = 1000 * (down || up || Math.abs(q.v));
+  return [down ?? long, up ?? long];
 }
 function errorCells(q) {
   const [down, up] = trendBars(q), uneven = down !== up && unevenError({ value: q.v, ranges: [q.r] });
