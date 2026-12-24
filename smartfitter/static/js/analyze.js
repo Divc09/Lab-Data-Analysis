@@ -1793,7 +1793,7 @@ export async function saveResults(f) {
   } }, { label: `Saving ${f.info.name}`, retry: () => saveResults(f) });
   const reportRes = reportImgs ? await call('export', { req: { output_dir: dir, stem: `${stemName}_report`, images: reportImgs, dpi: st.dpi, json: false } }, { label: 'Saving report PDF' }) : null;
   [...(res.warnings || []), ...(reportRes?.warnings || [])].forEach((w) => toast(w, 'err', 9000));
-  if (e.session) { const { saveSession } = await import('./app.js'); await saveSession(`${dir}\\${stemName}.sfsession.json`); }
+  if (e.session) { const { saveSession } = await import('./library.js'); await saveSession(`${dir}\\${stemName}.sfsession.json`); }
   toast(`Saved ${res.written.length} file(s) to ${res.folder}`, 'ok');
   return res;
 }

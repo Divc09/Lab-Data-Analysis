@@ -1,7 +1,7 @@
 // Motion across redraws. A redraw replaces the page, so CSS alone cannot animate from the old state: the place of every
 // chosen option is noted before it, and the mark slides over from there afterwards.
 import { motionOff as calm } from './layout.js';
-const GROUPS = '.nav, .seg, .tabs, .tcol';
+const GROUPS = '.top nav, .u-pick, .seg, .tabs, .tcol';
 let marks = new Map();
 
 function* chosen() {
@@ -13,7 +13,7 @@ function* chosen() {
     seen.set(name, n);
     yield [`${name}#${n}`, on, on.offsetLeft, on.offsetTop, on.offsetWidth, on.offsetHeight];
   }
-  const run = document.querySelector('.library:not(.rail) .lib-list .frow.primary'); // the open file: its card runs along the list
+  const run = document.querySelector('aside.runs:not(.narrow) .run.on'); // the open file: its card runs along the list
   if (run?.offsetParent) yield ['run', run, run.offsetLeft, run.offsetTop, run.offsetWidth, run.offsetHeight];
 }
 export function rememberMarks() { marks = calm() ? new Map() : new Map([...chosen()].map(([key, , x, y, w, h]) => [key, { x, y, w, h }])); }

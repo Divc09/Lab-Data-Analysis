@@ -75,3 +75,17 @@ export function thumb(path, w, h, place = 'lib') {
   if (known.has(path)) draw(c); else watch(c);
   return c;
 }
+
+// The same picture at whatever size its place has: it is drawn again when the column, card or window changes.
+const sized = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver((entries) => entries.forEach(({ target: c, contentRect: r }) => { const w = Math.round(r.width), h = Math.round(r.height); if (w < 12 || h < 8 || (+c.dataset.w === w && +c.dataset.h === h)) return; c.dataset.w = w; c.dataset.h = h; c.dataset.drawn = ''; if (known.has(c.dataset.path)) draw(c); }));
+export function picture(path, place) {
+  const key = `${place}|auto|${path}`;
+  let c = canvases.get(key);
+  if (!c) {
+    c = document.createElement('canvas'); c.className = 'u-pic'; Object.assign(c.dataset, { path, w: 72, h: 46, drawn: '' }); c.setAttribute('aria-hidden', 'true'); sized?.observe(c);
+    canvases.set(key, c);
+    if (canvases.size > 900) canvases.delete(canvases.keys().next().value);
+  }
+  if (known.has(path)) draw(c); else watch(c);
+  return c;
+}

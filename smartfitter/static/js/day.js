@@ -61,7 +61,7 @@ function dayPicker(all) {
   if (days.length < 2) return null;
   const at = currentDay(days), i = days.findIndex((d) => d.key === at), go = async (key) => {
     D.day = key; emit();
-    (await import('./app.js')).requestPeeks(shownDay(all).map((r) => r.path)); // the chosen day before the rest of the folder
+    (await import('./library.js')).requestPeeks(shownDay(all).map((r) => r.path)); // the chosen day before the rest of the folder
   };
   const step = (by, label) => h('button', { class: 'btn sm', title: label, 'aria-label': label, disabled: at === 'all' || !days[i + by] || !!D.fitting, onclick: () => go(days[i + by].key) }, by < 0 ? '‹' : '›');
   return h('div', { class: 'row', style: 'gap:4px' }, step(-1, 'Previous day'),
@@ -229,7 +229,7 @@ export function renderDay(root) {
       const [bg, fg] = TAG_COLORS[g.tag] || ['#2A2F3A', '#C9D1DD'];
       return h('section', { class: 'card', style: 'padding:10px 12px;display:flex;flex-direction:column;gap:4px;flex:none' },
         h('div', { class: 'row' }, g.tag ? tag(g.tag) : null, h('span', { style: 'font-weight:600' }, g.type), g.place ? h('span', { class: 'note', title: 'Stage position of its last run. Runs within 1 µm of the one before count as the same particle.' }, `x ${g.place.x.toFixed(2)}, y ${g.place.y.toFixed(2)} µm`) : null, h('span', { class: 'note', style: 'margin-right:auto' }, `${rows.length} file${rows.length === 1 ? '' : 's'} · ${rangeText(g.rows[0].time, g.rows[g.rows.length - 1].time)}`),
-          (() => { const runs = comparableRuns(rows); return runs.length > 1 && runs.length <= COMPARE_AT_ONCE ? h('button', { class: 'btn sm', title: 'Open these runs over each other on the Analyze plot; the Compare view then shows them as a trend', onclick: async () => (await import('./app.js')).compareRuns(runs) }, `Compare ${runs.length}`) : null; })()),
+          (() => { const runs = comparableRuns(rows); return runs.length > 1 && runs.length <= COMPARE_AT_ONCE ? h('button', { class: 'btn sm', title: 'Open these runs over each other on the Analyze plot; the Compare view then shows them as a trend', onclick: async () => (await import('./library.js')).compareRuns(runs) }, `Compare ${runs.length}`) : null; })()),
         rows.map((s) => h('div', { class: 'frow marked', style: `--mark:${fg}`, title: s.path, onclick: () => openFile(s.path).catch(() => {}) },
           h('span', { class: 'mono dim', style: 'flex:none;white-space:nowrap;min-width:64px', title: timeTitle(s) }, when(s)),
           places ? tag(s.tag) : null,
@@ -239,7 +239,7 @@ export function renderDay(root) {
           s.value !== null ? h('span', { class: `pill ${s.status}` }, s.status) : null)));
     })) : h('div', { class: 'card pad', style: 'display:flex;flex-direction:column;gap:10px;align-items:flex-start' },
       h('div', { class: 'note' }, lst ? `${lst.name} holds no .mat files itself.${lst.folders?.length ? ' Open one of its folders:' : ' Choose another folder in the Library.'}` : 'Open a data folder; this page lists what it contains, in the order it was measured.'),
-      lst?.folders?.length ? h('div', { class: 'row wrap', style: 'gap:6px' }, lst.folders.slice(0, 40).map((d) => h('button', { class: 'btn sm', title: d.path, onclick: async () => (await import('./app.js')).openFolder(d.path) }, d.name))) : null));
+      lst?.folders?.length ? h('div', { class: 'row wrap', style: 'gap:6px' }, lst.folders.slice(0, 40).map((d) => h('button', { class: 'btn sm', title: d.path, onclick: async () => (await import('./library.js')).openFolder(d.path) }, d.name))) : null));
 
   const rows = sums.filter((s) => !D.onlyFitted || s.value !== null);
   const right = h('aside', { class: 'inspector' }, h('div', { class: 'insp-body' },

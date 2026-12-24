@@ -137,7 +137,7 @@ export function renderBatch(root) {
     h('div', { class: 'row wrap' },
       h('button', { class: 'btn', disabled: !rows.some(comparableBatchRow), title: 'Import the saved curves and exact run settings for each converged fitted row', onclick: sendToCompare }, 'Send fitted rows to Compare'),
       traces.length > 1 ? h('button', { class: 'btn', disabled: traces.length > TRACES_AT_ONCE, title: traces.length > TRACES_AT_ONCE ? `At most ${TRACES_AT_ONCE} at once: filter the rows first` : 'Lay the time traces of the rows shown over each other; Compare shows their levels and changes as a trend',
-        onclick: async () => (await import('./app.js')).compareRuns(traces) }, `Compare ${traces.length} time traces`) : null,
+        onclick: async () => (await import('./library.js')).compareRuns(traces) }, `Compare ${traces.length} time traces`) : null,
       h('button', { class: 'btn', disabled: !o.output_dir, onclick: () => call('open_path', { path: o.output_dir }) }, 'Open results folder'),
       h('button', { class: 'btn', disabled: !rows.length, onclick: () => call('open_path', { path: `${o.output_dir}\\batch_summary.csv` }) }, 'Open summary CSV'),
       h('button', { class: 'btn', disabled: !o.output_dir, onclick: loadPrevious }, 'Load previous results'),

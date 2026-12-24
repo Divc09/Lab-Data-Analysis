@@ -10,6 +10,7 @@ export const UI_DEFAULTS = {
   libSide: 'left', toolSide: 'right', icons: 'outer', names: true,
   showLib: true, showTools: true, showDock: true, showStatus: true, showTop: true,
   libView: 'rows',       // 'rows' previews beside the names, 'text' names only, 'grid' cards
+  fileNames: 'short',    // 'short' readable names from the saved values, 'file' as saved
   dockSide: 'bottom', dockH: 218, strip: 'below',
   radius: 14, gap: 8, density: 'normal', motion: 'full',
   order: {}, away: {},   // tools per kind of file: own order, hidden ones
@@ -21,7 +22,7 @@ export const UI_DEFAULTS = {
 const LAYOUT_KEYS = ['panel', 'panelOpen', 'libSide', 'toolSide', 'icons', 'names', 'showLib', 'showTools', 'showDock', 'showStatus', 'showTop', 'libView', 'dockSide', 'dockH', 'strip'];
 
 // Settings written by another version, or by hand, never break the window: unknown values fall back.
-const CHOICES = { panel: ['tools', 'stack', 'tabs'], libSide: ['left', 'right'], toolSide: ['left', 'right'], icons: ['outer', 'inner'], libView: ['rows', 'text', 'grid'], dockSide: ['bottom', 'top'],
+const CHOICES = { panel: ['tools', 'stack', 'tabs'], libSide: ['left', 'right'], toolSide: ['left', 'right'], icons: ['outer', 'inner'], libView: ['rows', 'text', 'grid'], fileNames: ['short', 'file'], dockSide: ['bottom', 'top'],
   strip: ['below', 'above'], density: ['compact', 'normal', 'roomy'], motion: ['full', 'calm', 'off'] };
 export function readUi(stored) {
   const out = structuredClone(UI_DEFAULTS);
