@@ -170,7 +170,7 @@ SETTINGS_DIR = (Path.home() / "Library" / "Application Support" / "SmartFitter" 
 SETTINGS_PATH = SETTINGS_DIR / "settings.json"
 PEEK_CACHE_NAME = "peek_cache.json"
 PEEK_CACHE_MAX = 20000
-PEEK_VERSION = 6  # raise it when a file's description changes, so stored ones are read again
+PEEK_VERSION = 7  # raise it when a file's description changes, so stored ones are read again
 MODES = ("contrast", "signal", "reference", "difference")
 FWHM_PER_SIGMA = 2.0 * math.sqrt(2.0 * math.log(2.0))
 
@@ -474,6 +474,8 @@ class Workspace:
                     "ended": run_started(meta, "saved_at"),
                     "stopped": meta.get("run_stopped") or "",
                     "level": contrast_level(tr),
+                    "settings": searched_settings(tr),
+                    "sequence": str(meta.get("sequence_name") or ""),
                     "dim": tr.scan_dim,
                     "detectors": len(ds.available_detectors),
                     "points": int(tr.z2d.size if tr.scan_dim == "scan2d" and tr.z2d is not None else len(tr.x_ns)),
@@ -628,6 +630,30 @@ def swept_axis(tr: ExperimentTrace) -> str:
     return name if name and tr.experiment_type == "CustomSequence" and tr.x_label.strip().lower() == "duration" else tr.x_label
 
 
+# Saved settings the Library can search and lists in a row's tooltip: name there -> metadata key.
+SEARCHED_SETTINGS = {
+    "rf": "rf_frequency_ghz", "rfamp": "rf_amplitude_dbm", "rf2": "rf2_frequency_ghz", "pi": "pi_pulse_ns", "pulses": "dd_pulse_count",
+    "tau": "tau_ns", "488": "laser488_exposure_mW", "488s": "laser488_exposure_s", "532": "laser_532_on", "dwell": "seconds_per_point", "run": "measured_run_seconds",
+}
+
+
+def searched_settings(tr: ExperimentTrace) -> dict[str, float]:
+    """The numbers of SEARCHED_SETTINGS the file recorded. A scan without a signal window
+    saves an RF setting it never played."""
+    meta = tr.metadata or {}
+    plays_rf = not reference_only(tr)
+    out = {}
+    for name, key in SEARCHED_SETTINGS.items():
+        value = meta.get(key)
+        if name == "488" and value is None:
+            value = meta.get("laser488_power_mW")
+        if isinstance(value, (int, float)) and math.isfinite(value) and (plays_rf or not name.startswith("rf")):
+            out[name] = round(float(value), 6)
+    if tr.experiment_type == "ODMR":
+        out.pop("rf", None)  # the swept quantity
+    return out
+
+
 def describe(ds: ExperimentDataset, tr: ExperimentTrace) -> dict:
     meta = tr.metadata or {}
     ref_only = reference_only(tr)
@@ -642,6 +668,8 @@ def describe(ds: ExperimentDataset, tr: ExperimentTrace) -> dict:
             "stage": stage_position(meta),
             "readback": stage_readback(meta),
             "started": run_started(meta),
+            "settings": searched_settings(tr),
+            "sequence": str(meta.get("sequence_name") or ""),
             "dim": tr.scan_dim,
             "fit_allowed": bool(tr.fit_allowed) or tr.experiment_type == "TimeTrace",
             "axes": list(tr.scan_axes),

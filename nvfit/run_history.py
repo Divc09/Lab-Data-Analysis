@@ -52,6 +52,44 @@ def point_times(data) -> tuple[np.ndarray, np.ndarray] | None:
     return (start, finish) if np.isfinite(start).any() and np.isfinite(finish).any() else None
 
 
+def _number(value) -> float | None:
+    try:
+        out = float(np.ravel(value)[0])
+    except (IndexError, TypeError, ValueError):
+        return None
+    return out if np.isfinite(out) else None
+
+
+def exposures(data) -> list[dict]:
+    """The timed 488 exposures of a run (``Data.laser488Exposures``, written by run488Exposure.m), in order.
+
+    ``on``/``off`` are the estimated times of the light (computer clock, s), ``head_mW`` the mean power the laser
+    measured during the exposure, ``note`` usually the filter, ``before`` the iteration that followed."""
+    out = []
+    for e in np.atleast_1d(np.asarray(getattr(data, "laser488Exposures", []), dtype=object)).ravel():
+        seconds = _number(getattr(e, "duration_s", None))
+        if not seconds or seconds <= 0:
+            continue
+        before = _number(getattr(e, "beforeIteration", None))
+        out.append({
+            "seconds": seconds, "head_mW": _number(getattr(e, "meanHeadPower_mW", None)), "setpoint_mW": _number(getattr(e, "setpoint_mW", None)),
+            "note": str(getattr(e, "note", "") or "") if np.size(getattr(e, "note", "")) else "", "with_532": bool(_number(getattr(e, "with532", 0))),
+            "before": int(before) if before else None, "on": _stamp(e, "lightOnEstimated"), "off": _stamp(e, "lightOffEstimated"),
+        })
+    return out
+
+
+def _around(exposure: dict, t0: float, start, finish) -> dict:
+    """An exposure on the time axis of the run, with the wait until the next point and the points taken in its light."""
+    on, off = exposure["on"] - t0, exposure["off"] - t0
+    out = {**exposure, "on": on, "off": off, "wait": None, "lit_points": 0}
+    if np.isfinite(on) and np.isfinite(off):
+        out["lit_points"] = int(np.count_nonzero((start < off) & (finish > on)))
+        later = start[start > on]
+        out["wait"] = float(later.min() - off) if later.size else None
+    return out
+
+
 def recentring_on(raw) -> bool:
     """Whether the scan re-centred on the spot between points (``params.optimizationEnabled``)."""
     try:
@@ -73,6 +111,10 @@ def run_timing(data, recentring: bool = False) -> dict[str, float]:
         # Complete iterations only, from the first one's start to the last one's finish, so the breaks between them count.
         out["measured_iteration_seconds"] = float(finish[:, whole].max() - start[:, whole].min()) / int(whole.sum())
     out = {k: v for k, v in out.items() if v > 0}
+    if lit := exposures(data):
+        out["laser488_exposure_s"] = round(sum(e["seconds"] for e in lit), 3)
+        if all(e["head_mW"] is not None for e in lit):
+            out["laser488_exposure_mW"] = round(sum(e["seconds"] * e["head_mW"] for e in lit) / sum(e["seconds"] for e in lit), 3)
     if recentring:
         cells, seen = _cells(data).ravel(), np.where(np.isfinite(start), start, np.nan).ravel()
         first, last = _position(cells[int(np.nanargmin(seen))]), _position(cells[int(np.nanargmax(seen))])
@@ -120,4 +162,5 @@ def run_history(data, rates: dict[str, np.ndarray], recentring: bool = False) ->
         "t": (begin + end) / 2, "point": point, "iteration": iteration, "level": level, "per_iteration": per_iteration, "error": error,
         "moved": moved, "pauses": [[float(end[i]), float(begin[i + 1])] for i in long], "recentring": bool(recentring),
         "duration": float(end[-1]), "measuring": float(np.sum(end - begin)), "iterations": int(start.shape[1]), "points": int(start.shape[0]),
+        "exposures": [_around(e, t0, begin, end) for e in exposures(data)],
     }

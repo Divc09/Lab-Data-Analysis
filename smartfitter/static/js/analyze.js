@@ -256,7 +256,8 @@ function header(f) {
   const moved = new Set((i.axes || []).map((a) => String(a).trim().toLowerCase()));
   const stage = Object.entries(i.stage || {}).filter(([a]) => !moved.has(a)).map(([a, v]) => `${a} ${v.toFixed(2)}`);
   if (stage.length) bits.push(`Stage ${stage.join(', ')} µm`);
-  if (meta.rf_frequency_ghz) bits.push(`RF ${meta.rf_frequency_ghz} GHz`);
+  if (i.settings?.rf) bits.push(`RF ${i.settings.rf} GHz`);
+  if (meta.laser488_exposure_s) bits.push(h('span', { title: 'Timed 488 exposure inside this run; Info > During the run has the times' }, `488 light ${fmt(meta.laser488_exposure_s, 3)} s${meta.laser488_exposure_mW ? ` at ${fmt(meta.laser488_exposure_mW, 3)} mW` : ''}`));
   if (i.irregular) bits.push(h('span', { style: 'color:var(--warn)' }, `Irregular sampling`));
   if (i.reference_only) bits.push('Reference only');
   if (i.unit) bits.push(i.unit);

@@ -31,6 +31,23 @@ export function slipText(meta = {}) {
   return s.length ? `Read-back: the stage slipped ${s.map(([a, v]) => `${v < 0 ? '−' : '+'}${fmt(Math.abs(v), 2)} µm in ${a}`).join(' and ')} beyond its commanded moves.` : '';
 }
 
+// One line per timed 488 exposure; equal ones between the iterations are counted together.
+export function exposureFacts(list = []) {
+  const kinds = new Map();
+  for (const e of list) {
+    const mw = e.head_mW ?? e.setpoint_mW;
+    const what = `${span(Math.round(e.seconds * 10) / 10)} of 488 light${mw == null ? '' : ` at ${fmt(mw, 3)} mW (${e.head_mW == null ? 'set' : 'measured at the laser head'})`}${e.note ? `, ${e.note}` : ''}, 532 ${e.with_532 ? 'on' : 'off'}`;
+    const key = `${e.before === 1 || e.before == null}|${what}`;
+    if (!kinds.has(key)) kinds.set(key, { what, first: e.before === 1, list: [] });
+    kinds.get(key).list.push(e);
+  }
+  return [...kinds.values()].map(({ what, first, list: same }) => {
+    const waits = same.map((e) => e.wait).filter((w) => Number.isFinite(w) && w >= 0), lit = same.reduce((s, e) => s + e.lit_points, 0);
+    return `${same.length > 1 ? `${same.length} × ` : ''}${what}, ${first ? 'before the first point' : `before ${same.length > 1 ? 'iterations' : 'iteration'} ${same.map((e) => e.before ?? '?').join(', ')}`}.`
+      + (lit ? ` ${lit === 1 ? '1 point was' : `${lit} points were`} measured while the 488 was still on, so ${lit === 1 ? 'its' : 'their'} counts include 488 light.` : waits.length ? ` The next point started ${span(Math.min(...waits))} after the light went off.` : '');
+  });
+}
+
 export function historyFacts(d, name = (k) => k) {
   const out = [`${span(d.duration)} from the first point to the last${d.iterations > 1 ? `, ${span(d.duration / d.iterations)} per iteration` : ''}; ${fmt(100 * d.measuring / d.duration, 2)}% of it measuring.`];
   for (const [det, per] of Object.entries(d.per_iteration || {})) {
@@ -39,6 +56,7 @@ export function historyFacts(d, name = (k) => k) {
     out.push(Math.abs(c.change) > 3 * c.error ? `${name(det)}: fluorescence ${c.change < 0 ? 'fell' : 'rose'} ${fmt(Math.abs(c.change), 2)} ± ${fmt(c.error, 1)}% from the first iteration to the last.`
       : `${name(det)}: no change of the fluorescence from the first iteration to the last beyond the scatter (±${fmt(c.error, 1)}%).`);
   }
+  out.push(...exposureFacts(d.exposures));
   if (d.pauses.length) out.push(`${d.pauses.length} ${d.recentring ? 're-centring' : 'pause'}${d.pauses.length > 1 ? 's' : ''}, ${span(d.pauses.reduce((s, [a, b]) => s + b - a, 0))} in all.`);
   for (const [axis, s] of Object.entries(d.searches?.axes || {})) {
     if (s.edge) out.push(`${axis}: the best position was the last one searched in ${s.edge} of ${s.searches} re-centrings, so the true maximum may lie further out than the search range.`);
@@ -69,7 +87,8 @@ export function historyFigure(d, name = (k) => k) {
     xaxis: { ...axis, mirror: axes.length ? 'all' : true, anchor: axes.length ? 'y2' : 'y', title: { text: `Time since the first point [${minutes ? 'min' : 's'}]` } },
     yaxis: { ...axis, domain: [axes.length ? 0.4 : 0, 1], title: { text: d.iterations > 1 ? 'Reference counts<br>[% of the point’s mean]' : 'Reference counts<br>[% of the mean]' } },
     ...(axes.length ? { yaxis2: { ...axis, domain: [0, 0.32], title: { text: 'Stage move [µm]' } } } : {}),
-    shapes: d.pauses.map(([a, b]) => ({ type: 'rect', xref: 'x', yref: 'paper', x0: a * k, x1: b * k, y0: 0, y1: 1, line: { width: 0 }, fillcolor: '#F0A93C', opacity: 0.22, layer: 'below' })) } };
+    shapes: [...(d.exposures || []).filter((e) => e.on > 0 && Number.isFinite(e.off)).map((e) => ({ type: 'rect', xref: 'x', yref: 'paper', x0: e.on * k, x1: e.off * k, y0: 0, y1: 1, line: { width: 0 }, fillcolor: '#2F7DE1', opacity: 0.25, layer: 'below' })),
+      ...d.pauses.map(([a, b]) => ({ type: 'rect', xref: 'x', yref: 'paper', x0: a * k, x1: b * k, y0: 0, y1: 1, line: { width: 0 }, fillcolor: '#F0A93C', opacity: 0.22, layer: 'below' }))] } };
 }
 
 const table = (d) => [['time_s', 'iteration', 'point', ...Object.keys(d.level).map((k) => `${k}_reference_relative`), ...Object.keys(d.moved).map((a) => `stage_${a}_move_um`)],

@@ -11,6 +11,7 @@ import { renderDay, hasDaySummary, saveDaySummary, copyDaySummary } from './day.
 import { renderStack, hasStackResults, saveStackResults, copyStackResults } from './stack.js';
 import { renderAutoFind, canExportAutoFind, exportAutoFind } from './autofind.js';
 import { workspaceActions } from './workspaceactions.js';
+import { matches, settingsText, SEARCH_HELP } from './libsearch.js';
 
 const app = document.getElementById('app');
 const els = {};
@@ -224,11 +225,10 @@ function fileMatches(p, info) {
   if (chip === 'tt' && info.type !== 'TimeTrace') return false;
   if (chip === 'fitted' && !(S.files[p] && Object.keys(S.files[p].fit).length)) return false;
   if (lib.type && lib.type !== 'all' && info.type !== lib.type) return false;
-  const words = lib.filter.toLowerCase().split(/\s+/).filter(Boolean);
   const meta = listedFile(p);
   const date = meta ? new Date(rowTime(meta) * 1000).toLocaleDateString('sv-SE') : '';
-  const hay = `${basename(p)} ${dirname(p)} ${info.type || ''} ${info.tag || ''} ${info.dim || ''} ${info.notes || ''} ${date} ${meta ? fmtDate(rowTime(meta)) : ''} ${(Array.isArray(info.detectors) ? info.detectors.length : info.detectors) > 1 ? 'dual detector2' : ''}`.toLowerCase();
-  return words.every((w) => hay.includes(w));
+  const hay = `${basename(p)} ${dirname(p)} ${info.type || ''} ${info.tag || ''} ${info.dim || ''} ${info.notes || ''} ${info.sequence || ''} ${date} ${meta ? fmtDate(rowTime(meta)) : ''} ${(Array.isArray(info.detectors) ? info.detectors.length : info.detectors) > 1 ? 'dual detector2' : ''}`.toLowerCase();
+  return matches(lib.filter, info, hay);
 }
 
 // Status chips for a Library row: what would otherwise need the file opened to find out.
@@ -265,11 +265,12 @@ function fileRow(p, meta, { checkpointOf = null, child = false } = {}) {
   if (info.iterations && info.iterations !== '/') sub.push(`${info.iterations} it`);
   if (info.error) sub.push(info.stopped ? 'no data, stopped early' : 'unreadable');
   const chips = statusChips(p, info, f, checkpointOf);
+  const recorded = settingsText(info) ? `${settingsText(info)}\n` : '';
   return h('div', {
     class: `frow ${isPrimary ? 'sel primary' : ''} ${inComparison ? 'compared' : ''} ${libSelected.has(p) ? 'multi-sel' : ''} ${newer ? 'newfile' : ''} ${checkpointOf || child ? 'cp-child' : ''}`,
     style: inComparison ? `--series:${filePresentation(prim, S.files[p]).color}` : null,
-    title: info.error ? `${p}\n${info.error}` : isPrimary ? `${p}\n${compared ? 'Main file of this comparison' : 'Open now'} · Ctrl/Shift-click to select several` : inComparison ? `${p}\nClick to make this the main file (the comparison stays) · right-click for more`
-      : `${p}\nClick to open${compared ? ' on its own (this comparison is kept for when you come back)' : ''} · Ctrl/Shift-click to select several, then Compare selected`, 'data-path': p, tabindex: 0,
+    title: info.error ? `${p}\n${info.error}` : isPrimary ? `${p}\n${recorded}${compared ? 'Main file of this comparison' : 'Open now'} · Ctrl/Shift-click to select several` : inComparison ? `${p}\n${recorded}Click to make this the main file (the comparison stays) · right-click for more`
+      : `${p}\n${recorded}Click to open${compared ? ' on its own (this comparison is kept for when you come back)' : ''} · Ctrl/Shift-click to select several, then Compare selected`, 'data-path': p, tabindex: 0,
     onfocus: () => { libFocus = p; },
     // Drag onto the plot (compare), the Compare set or the Figure composer; a multi-selection drags together.
     draggable: 'true',
@@ -445,7 +446,7 @@ Click to open · drag onto the Compare set, Figure panels or the plot`, style: S
   els.lib.className = 'library';
   const listing = lib.listing;
   const chips = [['all', 'All'], ['1d', '1D'], ['2d', '2D'], ['tt', 'Trace'], ['fitted', 'Fitted']];
-  const filterEl = h('input', { class: 'field', type: 'text', id: 'lib-filter', placeholder: 'Search name, type, YYYY-MM-DD (Ctrl K)', value: lib.filter, 'aria-label': 'Filter files' });
+  const filterEl = h('input', { class: 'field', type: 'text', id: 'lib-filter', placeholder: 'Search name, notes, date, 488>50 (Ctrl K)', title: SEARCH_HELP, value: lib.filter, 'aria-label': 'Filter files' });
   const refreshFilter = debounce(renderLibList, 120);
   filterEl.addEventListener('input', () => { lib.filter = filterEl.value; saveLibraryPrefs(); refreshFilter(); });
   filterEl.addEventListener('keydown', (e) => {

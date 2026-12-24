@@ -1084,10 +1084,16 @@ def _extract_snapshot_metadata(raw: dict[str, Any]) -> dict[str, object]:
             ("collectionBufferDuration", "collection_buffer_ns"),
             ("repolarizationDuration", "repolarization_ns"),
             ("intermissionBufferDuration", "intermission_buffer_ns"),
+            ("RFAmplitude", "rf_amplitude_dbm"),
+            ("laser488Power_mW", "laser488_power_mW"),
         ):
             value = _safe_float_attr(params, attr_name)
             if value is not None:
                 metadata[key] = value
+        fly = _safe_text_attr(raw.get("Data"), "scanMethod") == "fly"
+        per_point = (_safe_float_attr(params, "flyDwell") if fly else None) or _safe_float_attr(params, "sequenceTimePerDataPoint")
+        if per_point:
+            metadata["seconds_per_point"] = per_point
         try:
             iq = np.asarray(getattr(params, "IQBuffers", []), dtype=float).ravel()
         except (TypeError, ValueError):
