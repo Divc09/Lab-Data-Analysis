@@ -196,7 +196,8 @@ export function resultLines(fit, info) {
     for (const p of fit.params.filter((p) => p.name === 'A' || p.name === 'y0')) lines.push({ key: `p:${p.name}`, label: `${p.name}${fit.extras?.t1_prep_mode === 'normalized_1_minus_data' ? ' (norm.)' : ''}`, value: p.value, err: p.error, unit: p.unit, defaultOff: true });
   }
   if (fit.model === 'GaussianPeaks' || fit.model === 'TimeTraceDecay' || !lines.length) {
-    for (const p of fit.params) {
+    // The time constant is what a decay fit is for, so it leads.
+    for (const p of fit.model === 'TimeTraceDecay' ? [...fit.params].sort((a, b) => (b.name === 'tau_s') - (a.name === 'tau_s')) : fit.params) {
       let label = p.symbol || p.name, value = p.value, err = p.error, unit = p.unit === '-' ? '' : parameterUnit(p, info);
       if (p.name.startsWith('sigma_')) { label = `FWHM${p.name.slice(5)}`; value = p.value * 2.354820045; err = p.error ? p.error * 2.354820045 : null; }
       if (p.name.startsWith('amplitude_')) continue;

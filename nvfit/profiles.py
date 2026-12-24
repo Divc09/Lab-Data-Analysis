@@ -4,6 +4,8 @@ import re
 from dataclasses import dataclass
 from typing import Literal
 
+import numpy as np
+
 
 ProfileName = Literal[
     "Ramsey",
@@ -189,14 +191,30 @@ def reported_on_bound(param_names, bound_hits) -> list[str]:
     return [name for name, hit in zip(param_names, bound_hits) if hit and _REPORTED.match(name)]
 
 
-def classify_status(*, r2: float, bound_hits: int, profile: FitProfile, on_bound=()) -> tuple[str, str]:
-    """``on_bound``: names from ``reported_on_bound``."""
+# The lifetimes a scan is taken to measure. The decay time T of a Rabi fit is left out: the pi time does not need it.
+_LIFETIMES = ("T1", "T2", "T2_star", "tau", "tau_s")
+
+
+def undetermined(param_names, params, errors) -> list[str]:
+    """Lifetimes less than two standard errors from zero."""
+    return [name for name, value, error in zip(param_names, params, errors)
+            if name in _LIFETIMES and np.isfinite(error) and 2 * error >= abs(value) > 0]
+
+
+def _listed(names) -> str:
+    names = list(names)
+    return " and ".join([", ".join(names[:-1]), names[-1]] if len(names) > 1 else names)
+
+
+def classify_status(*, r2: float, bound_hits: int, profile: FitProfile, on_bound=(), open_ended=()) -> tuple[str, str]:
+    """``on_bound``: names from ``reported_on_bound``; ``open_ended``: names from ``undetermined``."""
     if r2 < profile.r2_min:
         return "FAIL", f"R^2 below profile minimum ({r2:.3f} < {profile.r2_min:.3f})"
     if bound_hits > profile.max_bound_hits:
         return "WARN", f"Many bound hits ({bound_hits})"
     if on_bound:
-        names = " and ".join([", ".join(on_bound[:-1]), on_bound[-1]] if len(on_bound) > 1 else on_bound)
-        return "WARN", f"{names} stopped at the allowed limit, so the data do not determine it"
+        return "WARN", f"{_listed(on_bound)} stopped at the allowed limit, so the data do not determine it"
+    if open_ended:
+        return "WARN", f"{_listed(open_ended)} is not determined by these data: it is less than two errors from zero"
     return "PASS", "Quality checks passed"
 

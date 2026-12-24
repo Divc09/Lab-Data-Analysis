@@ -20,7 +20,7 @@ from .models import (
     spin_echo_model,
 )
 from .preprocess import smooth_trace
-from .profiles import PROFILES, classify_status, reported_on_bound
+from .profiles import PROFILES, classify_status, reported_on_bound, undetermined
 from .prepared_fit import PreparedFit
 from .batch_manifest import (
     RunRecord,
@@ -433,6 +433,7 @@ def _fit_status(result: FitResult, profile, model_note: str = "") -> tuple[str, 
         bound_hits=int(sum(result.bound_hits)),
         profile=profile,
         on_bound=reported_on_bound(result.param_names, result.bound_hits),
+        open_ended=undetermined(result.param_names, result.params, result.errors),
     )
     if not np.isfinite(result.r2) or not np.isfinite(result.rmse):
         quality, reason = "FAIL", "Nonfinite fit metrics"

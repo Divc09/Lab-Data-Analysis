@@ -50,7 +50,7 @@ from nvfit.iterations import (
 from nvfit.map_comparison import axis_edges, axis_key, build_map_overlay, compatible_axes
 from nvfit.models import MODEL_REGISTRY
 from nvfit.preprocess import smooth_trace
-from nvfit.profiles import PROFILES, classify_status, reported_on_bound
+from nvfit.profiles import PROFILES, classify_status, reported_on_bound, undetermined
 from nvfit.rabi_utils import rabi_envelope_bounds
 from nvfit.ramsey import fit_ramsey_physics_first
 from nvfit.scan_spots import detect_fluorescent_spots
@@ -1218,6 +1218,7 @@ def _fit_payload(tr, x, y, exp_type, result, candidates=None, elapsed=0.0, analy
     status, reason = classify_status(
         r2=float(result.r2) if np.isfinite(result.r2) else -1.0, bound_hits=int(sum(result.bound_hits)), profile=profile,
         on_bound=reported_on_bound(result.param_names, result.bound_hits),
+        open_ended=undetermined(result.param_names, result.params, result.errors),
     )
     if not result.success:
         status, reason = (
@@ -1252,6 +1253,7 @@ def _fit_payload(tr, x, y, exp_type, result, candidates=None, elapsed=0.0, analy
         ),
     }
     params = []
+    transformed = plot_y is not None or ((tr.metadata or {}).get("fit_provenance") or {}).get("fit_transformed")
     errs = np.asarray(result.errors, float)
     for i, name in enumerate(result.param_names):
         meta = param_meta(name)
@@ -1269,6 +1271,8 @@ def _fit_payload(tr, x, y, exp_type, result, candidates=None, elapsed=0.0, analy
                 unit = {"ps": "THz", "ns": "GHz", "us": "MHz", "µs": "MHz", "μs": "MHz", "ms": "kHz", "s": "Hz"}.get(
                     native_time, "1/" + native_time
                 )
+        if unit == "arb." and mode != "contrast" and not transformed:
+            unit = (tr.metadata or {}).get("value_unit") or unit  # the fit ran on the recorded counts
         if result.model_name.startswith("T1"):
             if name == "T1":
                 unit = tr.metadata.get("x_unit") or "ns"
