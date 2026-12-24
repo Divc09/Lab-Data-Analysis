@@ -1725,25 +1725,36 @@ function spotsTab(f) {
   const SORT = { det: (r) => `${r.det}:${String(r.spot_id).padStart(6, '0')}`, x: (r) => r.center_x, y: (r) => r.center_y, fwhm: (r) => r.fwhm_major, snr: (r) => r.snr, r2: (r) => r.r_squared };
   if (f.spotSort && SORT[f.spotSort.col]) { const g = SORT[f.spotSort.col], dr = f.spotSort.dir; rows.sort((a, b) => { const A = g(a), B = g(b); return (A < B ? -1 : A > B ? 1 : 0) * dr; }); }
   const th = (col, label) => h('th', { style: 'cursor:pointer;user-select:none', title: 'Click to sort', onclick: () => sortBy(col) }, label, f.spotSort?.col === col ? (f.spotSort.dir > 0 ? ' ▲' : ' ▼') : '');
+  const [ux, uy] = axisUnits(f), one = ux === uy ? ux : '', at = (v, e) => (e ? displayValue(v, e, '').text : fmt(v, 6));
+  // Positions to the digit their error reaches; the tooltip has the error itself.
+  const pos = (v, e) => (e ? v.toFixed(Math.min(6, Math.max(0, -Math.floor(Math.log10(e))))) : fmt(v, 6));
+  const SOURCES = { signal: 'signal', reference: 'reference', difference: 'reference − signal', value: MODE_LABEL[f.mode] || f.mode };
+  const done = f.info.detectors.filter((det) => f.spots[det]), maps = done.map((det) => f.spots[det].map).filter(Boolean);
+  const facts = done.length && maps.length ? [
+    maps.every((m) => m === maps[0]) ? `Fitted on the ${SOURCES[maps[0]]} map.` : `Fitted on ${done.map((det) => `${detLabel(f, det)}: ${SOURCES[f.spots[det].map]}`).join(', ')}. Amplitudes of different maps cannot be compared.`,
+    ...done.filter((det) => f.spots[det].skipped).map((det) => `${detLabel(f, det)}: ${f.spots[det].skipped} weaker spot${f.spots[det].skipped === 1 ? '' : 's'} above the threshold left out by Max spots (${f.spotOpts.max_spots || 12}).`)] : [];
+  if (rows.some((r) => r.warning)) facts.push('Amber R²: hover the row to see what to check.');
   const cmpSel = f.spotSel.map((k) => { const [det, id] = k.split(':'); return rows.find((r) => r.det === det && String(r.spot_id) === id); }).filter(Boolean);
   return h('div', { style: 'display:flex;flex-direction:column;gap:12px' },
     h('div', { class: 'row wrap' }, h('button', { class: 'btn primary', onclick: run }, 'Detect and fit'), f.info.detectors.length > 1 ? seg([['both', 'Both detectors'], ['active', 'Active']], o.scope, (v) => set({ scope: v })) : null),
     h('div', { class: 'g2' }, field('Analyze', select([['auto', 'Auto fluorescence'], ['value', 'Current observable'], ['signal', 'Signal'], ['reference', 'Reference'], ['difference', 'Difference']], o.source, (v) => set({ source: v }))),
       field('Polarity', select(['Auto', 'Bright', 'Dark', 'Bright and dark'], o.polarity, (v) => set({ polarity: v })))),
-    h('div', { class: 'g3' }, field('Max spots', input(o.max_spots ?? '', (v) => set({ max_spots: num(v) }), { numeric: true, placeholder: 'auto' })), field('Threshold (σ)', input(o.threshold, (v) => set({ threshold: num(v) || 3 }), { numeric: true })), field('Min pixels', input(o.min_pixels, (v) => set({ min_pixels: num(v) || 4 }), { numeric: true })), field('Background', input(o.bg_window || 'auto', (v) => set({ bg_window: num(v) || 0 }), { numeric: true }))),
+    h('div', { class: 'g3' }, field('Max spots', input(o.max_spots ?? '', (v) => set({ max_spots: num(v) }), { numeric: true, placeholder: '12', title: 'Per detector, brightest first' })), field('Threshold (σ)', input(o.threshold, (v) => set({ threshold: num(v) || 3 }), { numeric: true })), field('Min pixels', input(o.min_pixels, (v) => set({ min_pixels: num(v) || 4 }), { numeric: true })), field('Background', input(o.bg_window || 'auto', (v) => set({ bg_window: num(v) || 0 }), { numeric: true }))),
     h('div', { class: 'row wrap' }, check('Fitted shapes', M.showShapes, (v) => { M.showShapes = v; emit(); }), check('Centers', M.showCenters, (v) => { M.showCenters = v; emit(); }), check('Numbers', M.showNumbers, (v) => { M.showNumbers = v; emit(); })),
     h('div', { class: 'card pad' },
       h('div', { class: 'row' }, h('span', { style: 'font-weight:600' }, `${rows.length} spot${rows.length === 1 ? '' : 's'}`), h('span', { class: 'sp' }),
         h('button', { class: 'btn sm', disabled: !M.bounds, title: 'Reset the map view to the full map', onclick: () => { M.bounds = null; emit(); } }, 'Show all'),
         h('button', { class: 'btn sm', disabled: !rows.length, onclick: () => copyText(spotTable(f, rows), 'Spot table copied (tab-separated, X/Y ordered)') }, 'Copy table')),
-      rows.length ? h('table', { class: 'tbl', style: 'margin-top:6px' }, h('tr', {}, th('det', 'Det.'), th('x', 'X'), th('y', 'Y'), th('fwhm', 'FWHM'), th('snr', 'SNR'), th('r2', 'R²')),
-        rows.map((r) => { const key = `${r.det}:${r.spot_id}`; return h('tr', { class: `click ${f.spotSel.includes(key) ? 'sel' : ''}`, title: `contrast ${fmt(r.contrast_percent, 3)} % · axis ratio ${fmt(r.axis_ratio, 3)} · angle ${fmt(r.angle_deg, 3)}°`, onclick: (e) => toggle(key, e, r), onmouseenter: () => hoverSpot(f, key), onmouseleave: () => hoverSpot(f, null) },
-          h('td', { class: 'txt' }, `${r.spot_id} · ${detLabel(f, r.det).replace('Detector ', 'D')}`), h('td', {}, fmt(r.center_x, 6)), h('td', {}, fmt(r.center_y, 6)), h('td', {}, `${fmt(r.fwhm_major, 3)}×${fmt(r.fwhm_minor, 3)}`), h('td', {}, fmt(r.snr, 3)), h('td', {}, fmt(r.r_squared, 3))); }))
+      rows.length ? h('table', { class: 'tbl', style: 'margin-top:6px' }, h('tr', {}, th('det', 'Det.'), th('x', ux ? `X [${ux}]` : 'X'), th('y', uy ? `Y [${uy}]` : 'Y'), th('fwhm', one ? `FWHM [${one}]` : 'FWHM'), th('snr', 'SNR'), th('r2', 'R²')),
+        rows.map((r) => { const key = `${r.det}:${r.spot_id}`; return h('tr', { class: `click ${f.spotSel.includes(key) ? 'sel' : ''}`, title: `${r.warning ? `⚠ ${r.warning}\n` : ''}X ${at(r.center_x, r.center_x_err)}, Y ${at(r.center_y, r.center_y_err)} (1σ from the fit)\ncontrast ${fmt(r.contrast_percent, 3)} % · axis ratio ${fmt(r.axis_ratio, 3)} · angle ${fmt(r.angle_deg, 3)}°`, onclick: (e) => toggle(key, e, r), onmouseenter: () => hoverSpot(f, key), onmouseleave: () => hoverSpot(f, null) },
+          h('td', { class: 'txt' }, `${detLabel(f, r.det).replace('Detector ', 'D')}·${r.spot_id}`), h('td', {}, pos(r.center_x, r.center_x_err)), h('td', {}, pos(r.center_y, r.center_y_err)), h('td', {}, `${fmt(r.fwhm_major, 2)}×${fmt(r.fwhm_minor, 2)}`), h('td', {}, fmt(r.snr, 2)), h('td', { style: r.warning ? 'color:var(--warn)' : '' }, r.r_squared == null ? '–' : r.r_squared.toFixed(2))); }))
         : h('div', { class: 'note', style: 'margin-top:6px' }, Object.keys(f.spots).length ? 'No spots above the threshold.' : 'Run Detect and fit to characterize fluorescent spots (rotated elliptical Gaussians on a local background).'),
+      facts.map((t) => h('div', { class: 'note', style: 'margin-top:6px' }, t)),
       h('div', { class: 'row wrap', style: 'margin-top:8px' },
         h('button', { class: 'btn sm', disabled: !f.spotSel.length, onclick: () => { commit('remove spots'); f.spotSel.forEach((k) => { const [det, id] = k.split(':'); f.spotRemoved[det] = [...(f.spotRemoved[det] || []), Number(id)]; }); f.spotSel = []; emit(); } }, 'Remove selected'),
         h('button', { class: 'btn sm', disabled: !f.spotSel.length, onclick: () => { commit('keep spots'); for (const det of f.info.detectors) { const keep = f.spotSel.filter((k) => k.startsWith(det + ':')).map((k) => Number(k.split(':')[1])); f.spotRemoved[det] = (f.spots[det]?.spots || []).map((s) => s.spot_id).filter((id) => !keep.includes(id)); } f.spotSel = []; emit(); } }, 'Keep selected only'),
         h('button', { class: 'btn sm', disabled: !removedAny, onclick: () => { commit('restore spots'); f.spotRemoved = {}; emit(); } }, 'Restore removed'))),
+    f.info.detectors.length > 1 ? spotOffsetCard(f) : null,
     f.info.detectors.length > 1 ? spotCompareCard(f, cmpSel) : null);
 }
 
@@ -1773,10 +1784,44 @@ function hoverSpot(f, key) {
   drawPlot(f);
 }
 
+// The units of the stored X and Y axes, before any swap for display.
+function axisUnits(f) {
+  const m = f.data[f.detector]?.map;
+  return [m?.x_label, m?.y_label].map((l) => (friendlyAxis(l || '').match(/\[([^\]]+)\]/)?.[1] || ''));
+}
 function spotTable(f, rows) {
   const sorted = [...rows].sort((a, b) => a.center_x - b.center_x || a.center_y - b.center_y);
-  return [['Spot', 'Detector', 'X', 'Y', 'FWHM major', 'FWHM minor', 'Angle (°)', 'SNR', 'R²'].join('\t'),
-    ...sorted.map((r) => [r.spot_id, detLabel(f, r.det), fmt(r.center_x, 6), fmt(r.center_y, 6), fmt(r.fwhm_major, 3), fmt(r.fwhm_minor, 3), fmt(r.angle_deg, 3), fmt(r.snr, 3), fmt(r.r_squared, 3)].join('\t'))].join('\n');
+  const [ux, uy] = axisUnits(f), u = (label, unit) => (unit ? `${label} (${unit})` : label), w = ux === uy ? ux : '';
+  return [['Spot', 'Detector', u('X', ux), u('X error', ux), u('Y', uy), u('Y error', uy), u('FWHM major', w), u('FWHM minor', w), 'Angle (°)', 'SNR', 'R²', 'Map', 'Note'].join('\t'),
+    ...sorted.map((r) => [r.spot_id, detLabel(f, r.det), fmt(r.center_x, 7), r.center_x_err == null ? '' : fmt(r.center_x_err, 2), fmt(r.center_y, 7), r.center_y_err == null ? '' : fmt(r.center_y_err, 2), fmt(r.fwhm_major, 3), fmt(r.fwhm_minor, 3), fmt(r.angle_deg, 3), fmt(r.snr, 3), fmt(r.r_squared, 3), f.spots[r.det]?.map || '', r.warning || ''].join('\t'))].join('\n');
+}
+
+// One shift between the detectors from every spot both of them see.
+function spotOffsetCard(f) {
+  const [d1, d2] = f.info.detectors, lists = [d1, d2].map((d) => visibleSpots(f, d));
+  if (lists.some((l) => l.length < 2)) return null;
+  const key = JSON.stringify(lists.map((l) => l.map((s) => [s.center_x, s.center_y])));
+  if (f.spotShiftKey !== key) {
+    f.spotShiftKey = key; f.spotShift = undefined;
+    call('spot_offset', { first: lists[0], second: lists[1] }, { quiet: true }).then((r) => { if (f.spotShiftKey === key) { f.spotShift = r; emit('insp'); } });
+  }
+  const r = f.spotShift, [ux, uy] = axisUnits(f);
+  const card = h('div', { class: 'card pad', style: 'display:flex;flex-direction:column;gap:8px' },
+    h('span', { style: 'font-weight:600' }, `Offset of ${detLabel(f, d2)} from ${detLabel(f, d1)}`));
+  if (r === undefined) { card.append(h('span', { class: 'spinner' })); return card; }
+  if (!r) { card.append(h('div', { class: 'note' }, 'Not enough matching spots. At least two spots that both detectors see completely are needed.')); return card; }
+  const warn = (t) => h('div', { class: 'note', style: 'color:var(--warn)' }, t), n = r.pairs.length;
+  const v = (x, e, u) => displayValue(e == null ? Number(x.toPrecision(2)) : x, e, u).withUnit;
+  card.append(h('div', { class: 'kv' }, h('span', { class: 'k' }, 'ΔX'), h('span', { class: 'v' }, v(r.dx, r.dx_err, ux)), h('span', { class: 'k' }, 'ΔY'), h('span', { class: 'v' }, v(r.dy, r.dy_err, uy)),
+    h('span', { class: 'k' }, 'Spots matched'), h('span', { class: 'v', title: r.pairs.map(([a, b]) => `${a} ↔ ${b}`).join('\n') }, `${n} of ${r.usable[0]} and ${r.usable[1]}`)));
+  if (n < 3) card.append(warn('Only two spots matched, so a chance match is possible. Check them on the map.'));
+  if (r.rival >= n) card.append(warn(`Another offset matches ${r.rival} spots just as well. Treat this one as a guess.`));
+  if (r.change) {
+    const c = r.change, side = c.along.toUpperCase(), u = c.along === 'x' ? ux : uy;
+    card.append(warn(`The offset is not the same everywhere: along ${side}, from ${fmt(c.range[0], 5)} to ${fmt(c.range[1], 5)} ${u}, ΔX goes from ${v(c.from[0], null, ux)} to ${v(c.to[0], null, ux)} and ΔY from ${v(c.from[1], null, uy)} to ${v(c.to[1], null, uy)} (chance ${fmt(100 * c.p, 2)} % if it were constant). Drift during the scan or a tilt between the two images would do this.`));
+  }
+  card.append(h('div', { class: 'note' }, 'Error-weighted mean over the matched spots, second detector minus first. The ± includes how much the spots disagree. Spots cut by the map edge are left out.'));
+  return card;
 }
 
 function spotCompareCard(f, sel) {
@@ -1791,15 +1836,16 @@ function spotCompareCard(f, sel) {
     call('compare_spots', { a: { ...use[0], path: f.path, detector: use[0].det, source: f.spotOpts.source }, b: { ...use[1], path: f.path, detector: use[1].det, source: f.spotOpts.source }, mode: f.mode }, { quiet: true })
       .then((r) => { f.spotCmp = r; emit('insp'); });
   }
-  const c = f.spotCmp;
+  const c = f.spotCmp, unit = axisUnits(f)[0] === axisUnits(f)[1] ? axisUnits(f)[0] : '';
+  const off = (v, e) => displayValue(v, e ?? null, unit).withUnit;
   if (!c) { card.append(h('span', { class: 'spinner' })); return card; }
   card.append(h('div', { class: 'kv' },
-    h('span', { class: 'k' }, 'Center offset ΔX'), h('span', { class: 'v' }, fmt(c.dx, 4)), h('span', { class: 'k' }, 'Center offset ΔY'), h('span', { class: 'v' }, fmt(c.dy, 4)),
-    h('span', { class: 'k' }, '|Δ|'), h('span', { class: 'v', title: 'Pixels: Δx and Δy each divided by that axis\'s own pixel spacing' }, `${fmt(c.distance, 4)}${c.distance_px ? ` (≈ ${fmt(c.distance_px, 2)} px)` : ''}`),
+    h('span', { class: 'k' }, 'Center offset ΔX'), h('span', { class: 'v' }, off(c.dx, c.dx_err)), h('span', { class: 'k' }, 'Center offset ΔY'), h('span', { class: 'v' }, off(c.dy, c.dy_err)),
+    h('span', { class: 'k' }, '|Δ|'), h('span', { class: 'v', title: 'Pixels: Δx and Δy each divided by that axis\'s own pixel spacing' }, `${off(c.distance, c.distance_err)}${c.distance_px ? ` (≈ ${fmt(c.distance_px, 2)} px)` : ''}`),
     h('span', { class: 'k' }, 'FWHM ratio (major, minor)'), h('span', { class: 'v' }, `${fmt(c.fwhm_major_ratio, 3)}, ${fmt(c.fwhm_minor_ratio, 3)}`),
     h('span', { class: 'k' }, 'Angle difference'), h('span', { class: 'v' }, `${fmt(c.angle_diff, 3)}°`), h('span', { class: 'k' }, 'Amplitude ratio'), h('span', { class: 'v' }, fmt(c.amplitude_ratio, 3)),
     h('span', { class: 'k' }, 'Local profile correlation'), h('span', { class: 'v', title: c.profile_correlation_note || '' }, c.profile_correlation_note ? 'n/a' : fmt(c.profile_correlation, 3))),
-  h('div', { class: 'note' }, `Offsets in stage units from the fitted Gaussian centers (second minus first). ${auto ? 'Using the only spot on each detector.' : ''}`));
+  h('div', { class: 'note' }, `Offsets of the fitted centres, second minus first. The ± is 1σ from the two fits; it leaves out stage drift and any real difference in spot shape. ${auto ? 'Using the only spot on each detector.' : ''}`));
   return card;
 }
 

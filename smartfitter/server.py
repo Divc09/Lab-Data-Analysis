@@ -166,6 +166,10 @@ class Api:
         return core.spots(self.ws, path, detector, mode, opts or {})
 
     @core.plain_endpoint
+    def spot_offset(self, first: list, second: list) -> dict | None:
+        return core.spot_offset(first, second)
+
+    @core.plain_endpoint
     def compare_spots(self, a: dict, b: dict, mode: str = "contrast") -> dict:
         return core.compare_spots(self.ws, a, b, mode)
 

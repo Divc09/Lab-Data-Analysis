@@ -54,7 +54,7 @@ from nvfit.profile_interval import lifetime_intervals
 from nvfit.profiles import PROFILES, classify_status, reported_on_bound, undetermined
 from nvfit.rabi_utils import rabi_envelope_bounds
 from nvfit.ramsey import fit_ramsey_physics_first
-from nvfit.scan_spots import detect_fluorescent_spots
+from nvfit.scan_spots import SpotFit, detect_fluorescent_spots, match_offset
 from nvfit import planning, pro_batch
 
 from .files import publish, write_file
@@ -1360,6 +1360,21 @@ def _fit_payload(tr, x, y, exp_type, result, candidates=None, elapsed=0.0, analy
 # ---------------------------------------------------------------------------
 
 
+def _auto_map(tr) -> tuple[str, np.ndarray]:
+    """"Auto fluorescence": the map with the most structure, so a flat derived contrast does not hide spots."""
+    name, z, best = "value", tr.z2d, -1.0
+    for key, m in (("signal", tr.signal2d), ("reference", tr.reference2d), ("value", tr.z2d)):
+        if m is None:
+            continue
+        m = np.asarray(m, float)
+        finite = m[np.isfinite(m)]
+        if finite.size and np.nanmean(np.abs(finite)) > 0:
+            score = float(np.nanstd(finite) / (np.nanmean(np.abs(finite)) + 1e-300))
+            if score > best:
+                name, z, best = key, m, score
+    return name, z
+
+
 def _map_arrays(ws: Workspace, path: str, detector: str, mode: str, source: str = "value"):
     tr = ws.trace(path, detector, mode)
     if tr.scan_dim != "scan2d" or tr.z2d is None:
@@ -1373,17 +1388,7 @@ def _map_arrays(ws: Workspace, path: str, detector: str, mode: str, source: str 
     elif source == "difference" and tr.signal2d is not None and tr.reference2d is not None:
         z = np.asarray(tr.reference2d, float) - np.asarray(tr.signal2d, float)
     elif source == "auto":
-        # "Auto fluorescence": prefer structured raw counts so a flat derived contrast does not hide spots.
-        candidates = [m for m in (tr.signal2d, tr.reference2d) if m is not None]
-        z = tr.z2d
-        best = -1.0
-        for m in candidates + [tr.z2d]:
-            m = np.asarray(m, float)
-            finite = m[np.isfinite(m)]
-            if finite.size and np.nanmean(np.abs(finite)) > 0:
-                score = float(np.nanstd(finite) / (np.nanmean(np.abs(finite)) + 1e-300))
-                if score > best:
-                    best, z = score, m
+        z = _auto_map(tr)[1]
     else:
         z = tr.z2d
     return tr, x, y, np.asarray(z, float)
@@ -1402,7 +1407,7 @@ def spots(ws: Workspace, path: str, detector: str, mode: str, opts: dict) -> dic
         polarity=polarity,
         threshold_sigma=float(opts.get("threshold", 3.0)),
         min_pixels=int(opts.get("min_pixels", 4)),
-        max_spots=int(opts.get("max_spots", 12)),
+        max_spots=int(opts.get("max_spots") or 12),
         background_window_pixels=int(opts.get("bg_window", 0) or 0),
     )
     rows = []
@@ -1418,16 +1423,27 @@ def spots(ws: Workspace, path: str, detector: str, mode: str, opts: dict) -> dic
                 "detector": tr.detector_id,
             }
         )
+        for side in ("major", "minor"):
+            err = d.pop(f"sigma_{side}_err")
+            d[f"fwhm_{side}_err"] = None if err is None else err * FWHM_PER_SIGMA
         rows.append(d)
+    source = opts.get("source", "auto")
     return clean(
         {
             "spots": rows,
+            "map": _auto_map(tr)[0] if source == "auto" else source,
+            "skipped": res.skipped,
             "noise_sigma": res.noise_sigma,
             "bg_window": res.background_window_pixels,
             "polarities": list(res.tested_polarities),
             "source_map": arr(z),
         }
     )
+
+
+def spot_offset(first: list[dict], second: list[dict]) -> dict | None:
+    """The shift between two lists of fitted spots (nvfit.scan_spots.match_offset), second minus first."""
+    return clean(match_offset([SpotFit.from_dict(s) for s in first], [SpotFit.from_dict(s) for s in second]))
 
 
 def compare_spots(ws: Workspace, a: dict, b: dict, mode: str) -> dict:
@@ -1438,9 +1454,16 @@ def compare_spots(ws: Workspace, a: dict, b: dict, mode: str) -> dict:
         "distance": math.hypot(dx, dy),
         "fwhm_major_ratio": b["fwhm_major"] / a["fwhm_major"] if a.get("fwhm_major") else None,
         "fwhm_minor_ratio": b["fwhm_minor"] / a["fwhm_minor"] if a.get("fwhm_minor") else None,
-        "angle_diff": b["angle_deg"] - a["angle_deg"],
+        # An ellipse looks the same after half a turn, so 89 and -89 degrees are 2 degrees apart.
+        "angle_diff": (b["angle_deg"] - a["angle_deg"] + 90.0) % 180.0 - 90.0,
         "amplitude_ratio": b["amplitude"] / a["amplitude"] if a.get("amplitude") else None,
     }
+    ex, ey = (math.hypot(a[k], b[k]) if a.get(k) is not None and b.get(k) is not None else None
+              for k in ("center_x_err", "center_y_err"))
+    if ex is not None and ey is not None:
+        out.update(dx_err=ex, dy_err=ey)
+        if out["distance"] > 0:
+            out["distance_err"] = math.hypot(dx * ex, dy * ey) / out["distance"]
     x1 = y1 = None
     try:
         _, x1, y1, z1 = _map_arrays(ws, a["path"], a["detector"], mode, a.get("source", "auto"))
