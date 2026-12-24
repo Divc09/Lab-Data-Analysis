@@ -229,10 +229,11 @@ function trendCard(stats, sel, failed) {
     h('div', { class: 'row' }, h('span', { style: 'font-weight:600' }, `${valueName(c.param)} across ${stats.n} files`)),
     failed ? h('div', { class: 'note', style: 'color:var(--warn)' }, `${failed} failed fit${failed === 1 ? ' is' : 's are'} left out (hollow). Click ${failed === 1 ? 'it' : 'one'} to count it.`) : null,
     line(stats.weighted ? 'Weighted mean' : 'Mean', `${pm(stats.mean, stats.mean_err)} ${unit}`, chi(stats.mean_chi2r)),
+    stats.spread > 0 && stats.mean_chi2r > 2 ? line('Spread between files', `${fmt(stats.spread, 2)} ${unit}`, 'beyond error bars') : null,
     stats.slope === null ? null : line('Linear change', `${pm(stats.slope * scale, stats.slope_err === null ? null : stats.slope_err * scale)} ${unit} per ${per}`, chi(stats.chi2r)),
-    sigma === null ? null : h('div', { class: 'note' }, sigma < 2 ? `The change is ${fmt(sigma, 2)}σ: no clear trend in these files.` : `The change is ${fmt(sigma, 2)}σ from zero.`),
+    sigma === null ? null : h('div', { class: 'note' }, sigma < 2 ? `The change is ${fmt(sigma, 2)}σ: no clear straight-line trend${stats.mean_chi2r > 2 ? ', although the files differ by more than their error bars' : ' in these files'}.` : `The change is ${fmt(sigma, 2)}σ from zero.`),
     h('label', { class: 'ck' }, h('input', { type: 'checkbox', checked: c.trendWeighted !== false, onchange: (e) => { c.trendWeighted = e.target.checked; emit(); } }), 'Weight points by their error bars'),
-    h('div', { class: 'note' }, stats.weighted ? 'Weights are 1/error². Errors are widened by √χ²ᵣ when the points scatter more than their error bars.'
+    h('div', { class: 'note' }, stats.weighted ? 'Weights are 1/(error² + spread²); the spread is the scatter between files that their error bars do not explain.'
       : c.trendWeighted === false ? 'Every point counts equally; errors come from the scatter.' : 'Some points have no error bar, so every point counts equally; errors come from the scatter.'),
     h('div', { class: 'note' }, 'Click rows or points to choose which files count.'));
 }
@@ -385,7 +386,7 @@ function globalCard() {
     h('div', { class: 'lbl' }, 'Shared parameters'),
     h('div', { class: 'row wrap', style: 'gap:10px' }, names.map((n) => h('label', { class: 'row', style: 'gap:4px;cursor:pointer' },
       h('input', { type: 'checkbox', checked: g.shared.includes(n), onchange: (e) => { g.shared = e.target.checked ? [...g.shared, n] : g.shared.filter((q) => q !== n); } }), h('span', { class: 'mono' }, n)))),
-    h('div', { class: 'note' }, 'Fits all visible files at once; shared parameters take one common value. Points are weighted by SEM when every file has one. Otherwise files with clearly different noise are weighted by their own scatter.'),
+    h('div', { class: 'note' }, 'Fits all visible files at once; shared parameters take one common value. Points are weighted by the SEM of 5 or more iterations, else by the photon counts of the contrast; without either, files with clearly different noise are weighted by their own scatter.'),
     h('button', { class: 'btn primary block', disabled: nvis < 2 || c.gfBusy, onclick: runGlobal }, c.gfBusy ? 'Fitting…' : `Run global fit on ${nvis} files`),
     res ? h('div', { style: 'display:flex;flex-direction:column;gap:6px' },h('div',{class:'note'},`Copied results use x in ${res.calculation_units?.x || 'native units'} and y in ${res.calculation_units?.y || 'native units'}.`),
       res.shared_names.length ? h('table', { class: 'tbl' }, h('tr', {}, h('th', {}, 'Shared'), h('th', {}, 'Value')),

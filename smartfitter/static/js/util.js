@@ -297,29 +297,45 @@ export function download(name, dataUrlOrText, mime = 'text/plain') {
   a.click();
 }
 
-// Straight line and constant through (x, y ± e). With an error bar on every point both are weighted by 1/e² and
-// chi2r says how well each describes the points; without them the line is ordinary least squares.
+// Constant (withSlope false) or straight line through (x, y) for weights w.
+function weightedLine(xs, ys, w, withSlope) {
+  const W = w.reduce((a, b) => a + b, 0), mean = (v) => v.reduce((s, q, i) => s + w[i] * q, 0) / W;
+  const mx = mean(xs), my = mean(ys), sxx = xs.reduce((s, x, i) => s + w[i] * (x - mx) ** 2, 0);
+  const slope = withSlope ? xs.reduce((s, x, i) => s + w[i] * (x - mx) * (ys[i] - my), 0) / sxx : 0;
+  return { W, sxx, my, slope, intercept: my - slope * mx, chi2: ys.reduce((s, y, i) => s + w[i] * (y - my - slope * (xs[i] - mx)) ** 2, 0) };
+}
+
+// The same fit with weights 1/(e² + spread²): `spread` is the scatter between the points that their error bars do not
+// explain, chosen so that chi2 equals its degrees of freedom (Paule & Mandel 1982); 0 when the bars explain it all.
+// Without it, points that really differ would be averaged in favour of whichever has the smallest error bar.
+function spreadLine(xs, ys, es, withSlope) {
+  const dof = xs.length - (withSlope ? 2 : 1), at = (v) => weightedLine(xs, ys, es.map((e) => 1 / (e * e + v)), withSlope);
+  const plain = at(0);
+  if (dof < 1 || !(plain.chi2 > dof)) return { ...plain, chi2r: dof < 1 ? null : plain.chi2 / dof, spread: 0 };
+  let lo = 0, hi = Math.min(...es) ** 2;
+  while (at(hi).chi2 > dof) hi *= 4;
+  for (let k = 0; k < 80; k++) { const mid = (lo + hi) / 2; if (at(mid).chi2 > dof) lo = mid; else hi = mid; }
+  return { ...at(hi), chi2r: plain.chi2 / dof, spread: Math.sqrt(hi) };
+}
+
+// Straight line and constant through (x, y ± e). With an error bar on every point both are weighted by their errors
+// and the spread between the points; chi2r says how well each describes the points within the error bars alone.
+// Without error bars the line is ordinary least squares.
 export function trendStats(xs, ys, es = [], weighted = true) {
   const n = xs.length;
   const usable = weighted && n > 0 && ys.every((_, i) => Number.isFinite(es[i]) && es[i] > 0);
-  const w = ys.map((_, i) => (usable ? 1 / es[i] ** 2 : 1));
-  const W = w.reduce((a, b) => a + b, 0);
-  const mean = (v) => v.reduce((s, q, i) => s + w[i] * q, 0) / W;
-  const my = mean(ys), mx = mean(xs);
-  const chi2 = (f) => ys.reduce((s, y, i) => s + w[i] * (y - f(xs[i])) ** 2, 0);
-  const out = { n, weighted: usable, mean: my, mean_err: null, mean_chi2r: null, slope: null, slope_err: null, intercept: null, chi2r: null };
+  const out = { n, weighted: usable, mean: NaN, mean_err: null, mean_chi2r: null, spread: null, slope: null, slope_err: null, intercept: null, chi2r: null };
+  const fit = (withSlope) => (usable ? spreadLine(xs, ys, es, withSlope) : weightedLine(xs, ys, ys.map(() => 1), withSlope));
+  const flat = fit(false);
+  out.mean = flat.my;
   if (n > 1) {
-    const c = chi2(() => my) / (n - 1);
-    // Error bars that are too small for the actual scatter are widened by sqrt(chi2r), never narrowed.
-    out.mean_err = Math.sqrt((usable ? Math.max(1, c) : c) / W);
-    if (usable) out.mean_chi2r = c;
+    out.mean_err = Math.sqrt((usable ? 1 : flat.chi2 / (n - 1)) / flat.W);
+    if (usable) { out.mean_chi2r = flat.chi2r; out.spread = flat.spread; }
   }
-  const sxx = xs.reduce((s, x, i) => s + w[i] * (x - mx) ** 2, 0);
-  if (n < 2 || !(sxx > 0)) return out;
-  out.slope = xs.reduce((s, x, i) => s + w[i] * (x - mx) * (ys[i] - my), 0) / sxx;
-  out.intercept = my - out.slope * mx;
-  const c = n > 2 ? chi2((x) => out.intercept + out.slope * x) / (n - 2) : null;
-  if (usable) { out.chi2r = c; out.slope_err = Math.sqrt(Math.max(1, c ?? 1) / sxx); }
-  else if (n > 2) out.slope_err = Math.sqrt(c / sxx);
+  if (n < 2 || !(flat.sxx > 0)) return out;
+  const line = fit(true);
+  out.slope = line.slope; out.intercept = line.intercept;
+  if (usable) { out.chi2r = line.chi2r; out.slope_err = Math.sqrt(1 / line.sxx); }
+  else if (n > 2) out.slope_err = Math.sqrt(line.chi2 / (n - 2) / line.sxx);
   return out;
 }
