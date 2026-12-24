@@ -170,7 +170,7 @@ SETTINGS_DIR = (Path.home() / "Library" / "Application Support" / "SmartFitter" 
 SETTINGS_PATH = SETTINGS_DIR / "settings.json"
 PEEK_CACHE_NAME = "peek_cache.json"
 PEEK_CACHE_MAX = 20000
-PEEK_VERSION = 7  # raise it when a file's description changes, so stored ones are read again
+PEEK_VERSION = 8  # raise it when a file's description changes, so stored ones are read again
 MODES = ("contrast", "signal", "reference", "difference")
 FWHM_PER_SIGMA = 2.0 * math.sqrt(2.0 * math.log(2.0))
 
@@ -459,7 +459,8 @@ class Workspace:
         info: dict[str, Any] = {"path": str(p), "name": p.name, "mtime": mtime / 1e9, "size": p.stat().st_size, "stage": None, "started": None}
         try:
             ds = self.dataset(str(p), "contrast")
-            info.update({"started": run_started(ds.metadata), "stopped": ds.metadata.get("run_stopped") or ""})
+            info.update({"started": run_started(ds.metadata), "stopped": ds.metadata.get("run_stopped") or "",
+                         "stage": stage_position(ds.metadata), "light": light_given(ds.metadata)})
             if not ds.detectors:
                 raise ValueError(next(iter(ds.detector_errors.values())).message)
             tr = next(iter(ds.detectors.values()))
@@ -474,6 +475,7 @@ class Workspace:
                     "ended": run_started(meta, "saved_at"),
                     "stopped": meta.get("run_stopped") or "",
                     "level": contrast_level(tr),
+                    "light": light_given(meta, tr),
                     "settings": searched_settings(tr),
                     "sequence": str(meta.get("sequence_name") or ""),
                     "dim": tr.scan_dim,
@@ -942,6 +944,26 @@ def light_of(tr: ExperimentTrace) -> dict | None:
     """The saved 488 log of a time trace, on its own time axis."""
     timing = (tr.metadata or {}).get("time_trace")
     return light_log(timing, tr.x_ns) if isinstance(timing, dict) else None
+
+
+def light_given(meta: dict, tr: ExperimentTrace | None = None) -> dict | None:
+    """The 488 light one file recorded, for nvfit.light_dose. Energy at the laser head: J = W x s."""
+    if seconds := meta.get("laser488_exposure_s"):
+        mw = meta.get("laser488_exposure_mW")
+        joules = None if mw is None else seconds * mw / 1000
+        first = float(meta.get("laser488_exposure_first_s") or 0.0)
+        return {"seconds": seconds, "joules": joules, "mW": mw, "note": meta.get("laser488_exposure_note") or "",
+                "first": [first, (joules or 0.0) * first / seconds], "ended": meta.get("laser488_exposure_off")}
+    log = light_of(tr) if tr is not None and tr.experiment_type == "TimeTrace" else None
+    if not log or not log["intervals"] or not log["exposure_s"]:
+        return None
+    end = float(np.nanmax(tr.x_ns))
+    spans = [(max(0.0, (end if i["end"] is None else i["end"]) - i["start"]), i["setpoint_mW"]) for i in log["intervals"]]
+    seconds = sum(s for s, _ in spans)
+    joules = sum(s * p for s, p in spans) / 1000 if all(p is not None for _, p in spans) else None
+    started, last = run_started(meta), log["intervals"][-1]["end"]
+    return {"ended": None if started is None else started + (end if last is None else last), "seconds": round(seconds, 3), "joules": joules, "mW": None if joules is None or not seconds else round(1000 * joules / seconds, 3),
+            "note": log["note"], "first": None}
 
 
 def trace_samples(tr: ExperimentTrace, proc: dict | None) -> np.ndarray:

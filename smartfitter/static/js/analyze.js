@@ -22,6 +22,7 @@ import { planningCard } from './planning.js';
 import { lightOf, lightSummary, ensureWindows, segmentsCard } from './ttlight.js';
 import { sequenceCard } from './sequence.js';
 import { runCard, logCard } from './runhistory.js';
+import { doseCard } from './lightdose.js';
 import { colourCard, colourNote } from './colourshift.js';
 import { measuredHere, kinds, tagName, sinceMap } from './mapmarks.js';
 
@@ -1622,15 +1623,16 @@ function infoTab(f) {
   return h('div', { style: 'display:flex;flex-direction:column;gap:12px' },
     h('div', { class: 'f' }, h('span', { class: 'lbl' }, 'File'), h('div', { class: 'mono file-path' }, i.path),
       h('div', { class: 'row' }, h('button', { class: 'btn sm', onclick: () => call('reveal', { path: f.path }) }, 'Show in folder'), h('button', { class: 'btn sm', onclick: () => copyText(f.path, 'Path copied') }, 'Copy path'))),
+    h('div', { class: 'kv' }, rows.flatMap(([k, v]) => [h('span', { class: 'k' }, k), h('span', { class: 'v', style: 'font-size:11.5px' }, v)])),
+    runCard(f),
+    doseCard(f),
     h('div', { class: 'f' }, h('span', { class: 'lbl' }, 'Sample (saved with the session and in results JSON)'),
       h('div', { class: 'g2' }, sm('id', 'Sample ID'), sm('condition', 'Condition')),
       h('div', { class: 'g2' }, sm('power', 'Power'), sm('date', 'Date', { placeholder: 'YYYY-MM-DD' })),
       field('Notes', notes)),
-    h('div', { class: 'kv' }, rows.flatMap(([k, v]) => [h('span', { class: 'k' }, k), h('span', { class: 'v', style: 'font-size:11.5px' }, v)])),
     i.detectors.length > 1 ? h('div', { class: 'f' }, h('span', { class: 'lbl' }, 'Detector labels (this session, saved in exports)'),
       i.detectors.map((d) => input(detLabel(f, d), (v) => { f.labels[d] = v; emit(); }))) : null,
     Object.keys(i.detector_errors || {}).length ? h('div', { class: 'note', style: 'color:var(--bad)' }, Object.entries(i.detector_errors).map(([k, v]) => `${k}: ${v}`).join('\n')) : null,
-    runCard(f),
     colourCard(f),
     sequenceCard(f),
     logCard(f),

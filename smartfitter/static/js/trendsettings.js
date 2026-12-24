@@ -6,6 +6,7 @@ const KNOWN = {
   dd_pulse_count: ['Number of π pulses', ''], played_rf_pulse_ns: ['RF pulse played', 'ns'], played_rf_pulse_count: ['RF pulses played', ''], pi_pulse_ns: ['π pulse', 'ns'], tau_ns: ['τ', 'ns'],
   RFAmplitude: ['RF amplitude', 'dBm'], rf_frequency_ghz: ['RF frequency', 'GHz'],
   RF2Amplitude: ['RF2 amplitude', 'dBm'], rf2_frequency_ghz: ['RF2 frequency', 'GHz'], rf2_duration_ns: ['RF2 pulse', 'ns'],
+  light488_before_J: ['488 light this place got before, at the laser', 'J'], light488_before_s: ['488 light this place got before', 's'], light488_since_min: ['Time since the last 488 light here', 'min'],
   laser488Power_mW: ['488 nm power', 'mW'], laser488_exposure_s: ['488 exposure', 's'], laser488_exposure_mW: ['488 exposure power (laser head)', 'mW'], stage_z_um: ['Stage z', 'µm'], stage_x_um: ['Stage x', 'µm'], stage_y_um: ['Stage y', 'µm'],
   stage_readback_x_um: ['Stage read-back − commanded, x', 'µm'], stage_readback_y_um: ['Stage read-back − commanded, y', 'µm'],
   stage_slip_x_um: ['Stage slip during the run, x', 'µm'], stage_slip_y_um: ['Stage slip during the run, y', 'µm'],
@@ -14,7 +15,7 @@ const KNOWN = {
   recentring_move_x_um: ['Re-centring moved X', 'µm'], recentring_move_y_um: ['Re-centring moved Y', 'µm'], recentring_move_z_um: ['Re-centring moved Z (focus drift)', 'µm'],
 };
 // Counters of the run and display or tracking options: never a reason for a trend.
-const HIDDEN = new RegExp('^(odometer|fly_smoothing|rf_amplitude_dbm|laser488_power_mW|seconds_per_point|(current|complete|target)_iterations?|checkpoint_count|acquired_raw_points|valid_iteration_points|iteration_capacity'
+const HIDDEN = new RegExp('^(odometer|fly_smoothing|laser488_exposure_(off|first_s)|rf_amplitude_dbm|laser488_power_mW|seconds_per_point|(current|complete|target)_iterations?|checkpoint_count|acquired_raw_points|valid_iteration_points|iteration_capacity'
   + '|detector_count|analysis_dimension|counter_samples_per_point|time_trace_point_count|x_(min|max|offset)_ns|nPiPulses|nXY|setsXYN|scanNSteps|scanStepSize|nIterations|perSecond|boundsToUse'
   + '|nonInteractive|timeout\\w*|plot[A-Z]\\w*|save[A-Z]\\w*|use[A-Z]\\w*|reset\\w*|percentage\\w*|optimization\\w*|time(Per|Between)Op\\w*|timeTrace\\w*)$');
 const UNITS = { ns: 'ns', us: 'µs', ms: 'ms', s: 's', ghz: 'GHz', mhz: 'MHz', um: 'µm', mW: 'mW' };

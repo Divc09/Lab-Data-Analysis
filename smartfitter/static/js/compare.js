@@ -8,6 +8,7 @@ import { h, mount, seg, select, input, field, fmt, toast, modal, basename, tag, 
 import { PALETTES, baseStyle, friendlyAxis, MODE_LABEL } from './plotstyle.js';
 import { copyText, renderImage, copyImage } from './export.js';
 import { varyingSettings, settingValue, settingName, settingTitle } from './trendsettings.js';
+import { doseSettings } from './lightdose.js';
 import { resultLines } from './plotstyle.js';
 import { isNormalizedT1, t1Normalization, toOriginal } from './fitdisplay.js';
 import { displayUnit, unitScale, displayValue, parameterUnit, prettyUnit } from './unitdisplay.js';
@@ -142,7 +143,8 @@ function trendValues(path) {
 // Settings of the compared files that a trend can run along. The numbers of the acquisition's params are read once
 // per file, the first time a trend needs them.
 const settingsRead = new Map(); // file path -> {name: number}, or null while it is being read
-const settingsOf = (p) => ({ metadata: compareFile(p)?.info.metadata, settings: settingsRead.get(itemPath(p)) });
+const lightRead = new Map(); // file path -> the 488 light its place had received before
+const settingsOf = (p) => ({ metadata: compareFile(p)?.info.metadata, settings: { ...settingsRead.get(itemPath(p)), ...lightRead.get(itemPath(p)) } });
 function trendSettings(set) {
   const missing = [...new Set(set.map(itemPath))].filter((p) => !settingsRead.has(p));
   if (missing.length) {
@@ -150,6 +152,11 @@ function trendSettings(set) {
     call('numeric_settings', { paths: missing }, { label: 'Reading run settings' })
       .then((found) => { missing.forEach((p) => settingsRead.set(p, found[p] || {})); emit(); })
       .catch(() => missing.forEach((p) => settingsRead.delete(p)));
+    // Slower: this one needs the other files of the folder too.
+    call('light_dose', { paths: missing }, { quiet: true }).then((found) => {
+      missing.forEach((p) => lightRead.set(p, doseSettings(found[p])));
+      if (Object.values(found).some((d) => d.exposures.length)) emit();
+    }).catch(() => {});
   }
   return varyingSettings(set.map(settingsOf));
 }

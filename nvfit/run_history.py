@@ -79,6 +79,22 @@ def exposures(data) -> list[dict]:
     return out
 
 
+def exposure_summary(data) -> dict:
+    """Total time, mean power and filter note of the timed exposures, as metadata; the part before the first point too."""
+    lit = exposures(data)
+    if not lit:
+        return {}
+    seconds = sum(e["seconds"] for e in lit)
+    out = {"laser488_exposure_s": round(seconds, 3), "laser488_exposure_note": ", ".join(dict.fromkeys(e["note"] for e in lit if e["note"])),
+           "laser488_exposure_first_s": round(sum(e["seconds"] for e in lit if e["before"] == 1), 3)}
+    if np.isfinite(lit[-1]["off"]):
+        out["laser488_exposure_off"] = lit[-1]["off"]  # epoch s
+    power = [e["head_mW"] if e["head_mW"] is not None else e["setpoint_mW"] for e in lit]
+    if all(p is not None for p in power):
+        out["laser488_exposure_mW"] = round(sum(e["seconds"] * p for e, p in zip(lit, power)) / seconds, 3)
+    return out
+
+
 def _around(exposure: dict, t0: float, start, finish) -> dict:
     """An exposure on the time axis of the run, with the wait until the next point and the points taken in its light."""
     on, off = exposure["on"] - t0, exposure["off"] - t0
@@ -111,10 +127,6 @@ def run_timing(data, recentring: bool = False) -> dict[str, float]:
         # Complete iterations only, from the first one's start to the last one's finish, so the breaks between them count.
         out["measured_iteration_seconds"] = float(finish[:, whole].max() - start[:, whole].min()) / int(whole.sum())
     out = {k: v for k, v in out.items() if v > 0}
-    if lit := exposures(data):
-        out["laser488_exposure_s"] = round(sum(e["seconds"] for e in lit), 3)
-        if all(e["head_mW"] is not None for e in lit):
-            out["laser488_exposure_mW"] = round(sum(e["seconds"] * e["head_mW"] for e in lit) / sum(e["seconds"] for e in lit), 3)
     if recentring:
         cells, seen = _cells(data).ravel(), np.where(np.isfinite(start), start, np.nan).ravel()
         first, last = _position(cells[int(np.nanargmin(seen))]), _position(cells[int(np.nanargmax(seen))])

@@ -12,7 +12,7 @@ from scipy.io import loadmat
 
 from .matlab_objects import decode_loaded
 from .photon_noise import read_counts, take
-from .run_history import recentring_on, run_timing
+from .run_history import exposure_summary, recentring_on, run_timing
 from .run_log import stop_reason
 from .pulse_sequence import describe_sequence, read_sequence
 
@@ -1125,6 +1125,7 @@ def _extract_snapshot_metadata(raw: dict[str, Any]) -> dict[str, object]:
     samples = samples[np.isfinite(samples) & (samples > 0)]  # older files zero-pad this array
     if samples.size:
         metadata["counter_samples_per_point"] = float(np.median(samples))  # reference and signal gates together
+    metadata.update(exposure_summary(data))
 
     return metadata
 
