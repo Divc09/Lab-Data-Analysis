@@ -79,13 +79,14 @@ const AXIS_NAMES = {
 // The acquisition names the swept time "duration"/"Pulse duration" for every pulsed sequence; only Rabi sweeps a pulse
 // length. Name it by experiment (the loaded label stays in the file and exports).
 // An echo file's axis is the delay of ONE arm (π/2 – τ – π – τ – π/2), so the total evolution is 2τ.
-const DURATION_NAMES = { T1: 'Wait time τ', SpinEcho: 'Evolution time per arm τ', DynamicDecoupling: 'Evolution time τ', DEERDecay: 'Evolution time per arm τ', Ramsey: 'Free precession τ' };
+const DURATION_NAMES = { T1: 'Wait time τ', SpinEcho: 'Evolution time per arm τ', DynamicDecoupling: 'Evolution time τ', DEERDecay: 'Evolution time per arm τ', Ramsey: 'Free precession τ', DEERDuration: 'RF2 pulse duration' };
 export const friendlyAxis = (label, unit, type) => {
   const key = (label || '').trim().toLowerCase();
   if (DURATION_NAMES[type] && /^(pulse )?duration( \(ns\))?$/.test(key)) label = DURATION_NAMES[type] + (unit ? '' : ' [ns]');
+  if (type === 'DEERFrequency' && /^(rf )?frequency$/.test(key)) label = `RF2 frequency${unit ? '' : ' [GHz]'}`; // the second source is swept, not the NV's
   const pretty = (s) => s.replace(/\[([^\]]*)\]/, (m, u) => `[${prettyUnit(u)}]`);
   if (!unit) return pretty((DURATION_NAMES[type] && label.startsWith(DURATION_NAMES[type])) ? label : AXIS_NAMES[key] || label || 'X');
-  const mapped = DURATION_NAMES[type] && label.startsWith(DURATION_NAMES[type]) ? null : AXIS_NAMES[key];
+  const mapped = label.startsWith('RF2') || DURATION_NAMES[type] && label.startsWith(DURATION_NAMES[type]) ? null : AXIS_NAMES[key];
   const base = (mapped || label || 'X').replace(/\s*[\[(][^\])]*[\])]\s*$/, '').trim() || 'X';
   return `${base} [${prettyUnit(unit)}]`;
 };

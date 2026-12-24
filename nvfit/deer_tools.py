@@ -8,6 +8,7 @@ from __future__ import annotations
 import numpy as np
 
 from .models import odmr_lorentzian
+from .nv_field import D_ROOM_GHZ, GAMMA_E_GHZ_PER_T, single_nv_lines
 
 MU_B_OVER_H_GHZ_PER_T = 9.2740100783e-24 / 6.62607015e-34 / 1e9  # 13.99624493...
 G_FREE = 2.0023
@@ -21,6 +22,59 @@ def expected_target_resonance(B_T: float, g: float = G_FREE) -> float:
 def field_from_resonance(f_GHz: float, g: float = G_FREE) -> float:
     """Inverse of ``expected_target_resonance``: B in tesla from f in GHz."""
     return float(f_GHz / (g * MU_B_OVER_H_GHZ_PER_T))
+
+
+# Full width at half maximum of the spin flipped by a square pi pulse of length T, times T: the solution of
+# sin^2(pi/2*sqrt(1+u^2))/(1+u^2) = 1/2 is u = 0.79869 (u = detuning / Rabi frequency, Rabi frequency = 1/(2T)).
+PI_PULSE_FWHM_T = 0.79869
+MAX_TILT_DEG = 30.0
+
+
+def field_from_nv_line(f_GHz: float, tilt_deg: float = 0.0, D: float = D_ROOM_GHZ) -> float:
+    """Field in tesla that puts an NV line at f_GHz, for an angle ``tilt_deg`` between field and NV axis.
+
+    f below D is the lower line, above D the upper one. Spin-1 Hamiltonian with E = 0 (exact diagonalisation),
+    fields below the level anticrossing (about 102 mT).
+    """
+    from scipy.optimize import brentq
+
+    aligned = abs(D - f_GHz) / GAMMA_E_GHZ_PER_T
+    if tilt_deg == 0 or aligned == 0:
+        return float(aligned)
+    c, s, k = np.cos(np.radians(tilt_deg)), np.sin(np.radians(tilt_deg)), int(f_GHz > D)
+    return float(brentq(lambda b: single_nv_lines(b * c, b * s, D=D)[k] - f_GHz, 0.5 * aligned, 2.0 * aligned))
+
+
+def deer_context(nv_GHz: float, pulse_ns: float | None = None, f0_GHz: float | None = None,
+                 f0_err_GHz: float | None = None, g: float = G_FREE, D: float = D_ROOM_GHZ) -> dict:
+    """What the NV line driven in a DEER scan says about the electron resonance.
+
+    Gives the field and the g = 2.0023 resonance for a field along the NV axis, how far a 10 degree tilt moves it,
+    and the narrowest dip a pi pulse of ``pulse_ns`` allows. With a fitted dip: its distance from the aligned value and,
+    for the lower NV line, the tilt that would explain it (None when no tilt up to 30 degrees does).
+    """
+    from scipy.optimize import brentq
+
+    if not 0.2 < nv_GHz < 2 * D or abs(nv_GHz - D) < 1e-3:
+        raise ValueError("The NV line must lie between 0.2 and 5.7 GHz and away from the zero-field splitting.")
+    line = lambda tilt: expected_target_resonance(field_from_nv_line(nv_GHz, tilt, D), g)  # noqa: E731
+    out: dict = {"nv_GHz": float(nv_GHz), "D_GHz": D, "g": g, "branch": "lower" if nv_GHz < D else "upper",
+                 "B_T": field_from_nv_line(nv_GHz, 0.0, D), "expected_GHz": line(0.0), "expected_10deg_GHz": line(10.0),
+                 "pulse_fwhm_GHz": PI_PULSE_FWHM_T / pulse_ns if pulse_ns and pulse_ns > 0 else None}
+    if f0_GHz is None:
+        return out
+    err = float(f0_err_GHz) if f0_err_GHz and np.isfinite(f0_err_GHz) else None
+    out.update({"f0_GHz": float(f0_GHz), "offset_GHz": float(f0_GHz) - out["expected_GHz"],
+                "offset_sigma": None if not err else (float(f0_GHz) - out["expected_GHz"]) / err})
+    if out["branch"] == "lower":
+        def tilt(f):
+            if f <= line(0.0):
+                return 0.0
+            return float(brentq(lambda a: line(a) - f, 0.0, MAX_TILT_DEG)) if f <= line(MAX_TILT_DEG) else None
+        out["tilt_deg"] = None if out["offset_GHz"] < 0 else tilt(f0_GHz)
+        if err:
+            out["tilt_low_deg"], out["tilt_high_deg"] = tilt(f0_GHz - err), tilt(f0_GHz + err)
+    return out
 
 
 def deer_ratio(x, y_deer, x_ref, y_ref, sem_deer=None, sem_ref=None) -> dict:

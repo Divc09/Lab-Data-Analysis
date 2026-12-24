@@ -9,6 +9,7 @@ const TOOLS = [
   ['Plan the measurement', 'fit', 'Plan the measurement', 'when done iterations time suggest points spacing', '1d'],
   ['Magnetic sensitivity', 'fit', 'Magnetic sensitivity', 'field nT Hz', '1d', 'ODMR SpinEcho DynamicDecoupling'],
   ['Field from ODMR lines', 'fit', 'From fitted centres', 'magnetic gauss mT zeeman splitting axial', '1d', 'ODMR'],
+  ['Electron resonance (DEER)', 'fit', 'Electron resonance', 'g factor tilt field expected dip pulse width', '1d', 'DEERFrequency DEERDuration DEERDecay DEERPosition'],
   ['Rabi calibration', 'fit', 'Rabi calibration', 'pi pulse half pi time', '1d', 'Rabi'],
   ['Model selection', 'fit', 'Model selection', 'compare models bic candidates', '1d'],
   ['Fit range', 'fit', 'Fit range', 'limits from to window', '1d tt'],

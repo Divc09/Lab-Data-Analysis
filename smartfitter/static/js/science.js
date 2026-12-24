@@ -3,10 +3,10 @@
 // Everything here states its method and assumptions next to the numbers. State lives on f._sci / f.boot / f.deerRatio.
 import { modelName } from './modelinfo.js';
 import { call } from './api.js';
-import { S, emit, detLabel, envelopeFor, recordResult, resultFreshness, sampleSelection, traceSelection, litOnly } from './state.js';
+import { S, emit, commit, detLabel, envelopeFor, recordResult, resultFreshness, sampleSelection, traceSelection, litOnly } from './state.js';
 import { h, input, check, field, select, seg, fmt, fmtPm, num } from './util.js';
-import { filePresentation } from './seriescontrol.js';
-import { displayUnit, displayValue, parameterUnit, prettyUnit, unitGroup } from './unitdisplay.js';
+import { filePresentation, comparisonFiles } from './seriescontrol.js';
+import { displayUnit, displayValue, parameterUnit, prettyUnit, unitGroup, unitScale, xDisplay } from './unitdisplay.js';
 
 const sci = (f) => (f._sci = f._sci || {});
 export function historicalToolNote(f) {
@@ -351,6 +351,56 @@ export function nvFieldCard(f, getSpec) {
   if ((r.alternatives || []).length) out.append(note(`${r.alternatives.length} other solution(s) also fit; see Notes in the details below.`));
   if ((r.notes || []).length) out.append(h('details', {}, h('summary', {}, `Notes (${r.notes.length})`), r.notes.map((t) => note(t, 'margin-top:4px'))));
   return out;
+}
+
+// ------------------------------------------------------------------ 3b. What the saved NV line says about a DEER scan
+const deg = (v) => `${v.toFixed(1)}°`;
+// Rows and warnings from deer_context; `fwhm` = {value, error} in GHz or null, `drive` = the RF2 frequency of a scan that does not sweep it.
+export function deerContextRows(c, { pulse = null, fwhm = null, drive = null, f0err = null } = {}) {
+  const MHz = (v, e) => `${displayValue(v * 1e3, e ? e * 1e3 : null, '', {}).text} MHz`, rows = [], notes = [];
+  rows.push([`Field, from the NV line at ${fmt(c.nv_GHz, 6)} GHz`, `${fmt(c.B_T * 1e3, 4)} mT`], ['Free electron (g = 2.0023) expected at', `${(c.expected_GHz * 1e3).toFixed(1)} MHz`],
+    ['The same with the field tilted by 10°', `${(c.expected_10deg_GHz * 1e3).toFixed(1)} MHz`]);
+  if (c.f0_GHz != null) {
+    const d = c.offset_GHz * 1e3;
+    rows.push(['Fitted line', MHz(c.f0_GHz, f0err)], ['Fitted − expected', `${d < 0 ? '−' : '+'}${Math.abs(d).toFixed(1)} MHz${c.offset_sigma != null ? ` (${Math.abs(c.offset_sigma).toFixed(1)}σ)` : ''}`]);
+    if (c.tilt_deg > 0) rows.push(['Tilt that would explain it', deg(c.tilt_deg) + (c.tilt_low_deg != null && c.tilt_high_deg != null ? ` (${deg(c.tilt_low_deg)} to ${deg(c.tilt_high_deg)})` : '')]);
+    if (c.branch === 'lower' && c.offset_sigma < -3) notes.push('The line lies below what a g = 2 electron can have for any tilt of the field. Check that the NV frequency was on resonance.');
+  }
+  if (drive) rows.push(['RF2 was driven at', `${(drive * 1e3).toFixed(1)} MHz`]);
+  if (c.pulse_fwhm_GHz && !drive) {
+    rows.push([`Narrowest line a ${fmt(pulse, 4)} ns π pulse allows`, `${(c.pulse_fwhm_GHz * 1e3).toFixed(1)} MHz`]);
+    if (fwhm && Number.isFinite(fwhm.error) && fwhm.value + 2 * fwhm.error < c.pulse_fwhm_GHz) notes.push('The fitted line is narrower than the RF2 pulse allows, so it is probably noise.');
+  }
+  return { rows, notes };
+}
+
+export function deerContextCard(f, fit) {
+  const meta = f.info.metadata || {}, nv = meta.rf_frequency_ghz;
+  if (!nv) return null;
+  const swept = f.info.type === 'DEERFrequency', pulse = meta.rf2_duration_ns || null, ghz = (p, k = 1) => { const u = p && unitScale(parameterUnit(p, f.info), 'GHz'); return u ? { value: p.value * u * k, error: Number.isFinite(p.error) ? p.error * u * k : null } : null; };
+  const lines = swept && fit && !fit.nothing_found ? fit.params.filter((p) => /^x0(_\d+)?$/.test(p.name)) : [], f0 = lines.length === 1 ? ghz(lines[0]) : null;
+  const hw = f0 && fit.params.find((p) => p.name === 'w'), w = hw ? ghz({ ...hw, value: Math.abs(hw.value) }, 2) : null; // Lorentzian w is the half width
+  const s = sci(f), args = { nv_GHz: nv, pulse_ns: pulse, f0_GHz: f0?.value ?? null, f0_err_GHz: f0?.error ?? null }, key = JSON.stringify(args);
+  if (s.deerCtx?.key !== key) { // light arithmetic, no data: computed as soon as the card is shown
+    s.deerCtx = { key };
+    call('deer_context', args, { quiet: true }).then((res) => { if (s.deerCtx.key === key) { s.deerCtx.res = res; emit('insp'); } }, (e) => { if (s.deerCtx.key === key) { s.deerCtx.err = e.message; emit('insp'); } });
+  }
+  const { res, err } = s.deerCtx;
+  if (err) return card(title('Electron resonance'), note(err, 'color:var(--warn)'));
+  if (!res) return null;
+  const { rows, notes } = deerContextRows(res, { pulse, fwhm: w, drive: swept ? null : meta.rf2_frequency_ghz, f0err: f0?.error });
+  const marks = f.style.shapes || [], marked = marks.some((d) => d.deerExpected);
+  const mark = () => {
+    commit('expected resonance');
+    if (marked) f.style.shapes = marks.filter((d) => !d.deerExpected);
+    else f.style.shapes = [...marks, { kind: 'vline', deerExpected: true, x: xDisplay(f, comparisonFiles(f)).transform([res.expected_GHz], 'GHz')?.[0], text: 'g = 2.0023, no tilt', color: '#7A4FD6' }];
+    emit();
+  };
+  return card(title('Electron resonance'),
+    h('div', { class: 'kv', style: 'grid-template-columns:minmax(0,1fr) auto' }, rows.flatMap(([k, v]) => [h('span', { class: 'k' }, k), h('span', { class: 'v' }, v)])),
+    ...notes.map(warn), f0 && fit.status === 'FAIL' ? warn('The fit failed its checks, so do not rely on this comparison.') : null,
+    swept ? h('button', { class: 'btn sm', onclick: mark }, marked ? 'Remove the mark' : 'Mark the expected line on the plot') : null,
+    note(`From the frequencies and pulse saved with the scan. Assumes the NV was driven on resonance, D = 2.870 GHz, a bare electron spin${swept && pulse ? ', and that the RF2 pulse is a π pulse' : ''}.`));
 }
 
 // ------------------------------------------------------------------ 4. DEER reference + resonance helper

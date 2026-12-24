@@ -272,6 +272,8 @@ function header(f) {
   const stage = Object.entries(i.stage || {}).filter(([a]) => !moved.has(a)).map(([a, v]) => `${a} ${v.toFixed(2)}`);
   if (stage.length) bits.push(`Stage ${stage.join(', ')} µm`);
   if (i.settings?.rf) bits.push(`RF ${i.settings.rf} GHz`);
+  if (/^DEER/.test(i.type)) for (const [k, name, unit, factor, own] of [['tau_ns', 'τ', 'ns', 1, 'DEERDecay'], ['rf2_frequency_ghz', 'RF2', 'MHz', 1e3, 'DEERFrequency'], ['rf2_duration_ns', 'RF2 pulse', 'ns', 1, 'DEERDuration']])
+    if (meta[k] && i.type !== own) bits.push(`${name} ${fmt(meta[k] * factor, 5)} ${unit}`); // what the scan itself sweeps is on the axis
   if (meta.laser488_exposure_s) bits.push(h('span', { title: 'Timed 488 exposure inside this run; Info > During the run has the times' }, `488 light ${fmt(meta.laser488_exposure_s, 3)} s${meta.laser488_exposure_mW ? ` at ${fmt(meta.laser488_exposure_mW, 3)} mW` : ''}`));
   if (i.irregular) bits.push(h('span', { style: 'color:var(--warn)' }, `Irregular sampling`));
   if (i.reference_only) bits.push('Reference only');
@@ -1172,7 +1174,8 @@ function fitTab(f) {
     h('button', { class: 'btn primary', style: 'flex:1;justify-content:center', disabled: busy, onclick: () => runFitScoped(f) }, busy ? h('span', { class: 'spinner' }) : null, all ? `Run fit · ${series.length} files` : 'Run fit', h('span', { class: 'kbd' }, 'Ctrl F')),
     h('button', { class: 'btn', style: 'flex:1;justify-content:center', disabled: busy, title: 'Fits subsets of the data and keeps the candidate that best describes the full trace', onclick: () => runFitScoped(f, { robust: true }) }, 'Robust fit', h('span', { class: 'kbd' }, 'Ctrl Shift F'))));
   if (kindOf(f) === '1d') out.append(iterationFitActions(f));
-  const primaryResults = fit ? [resultCard(f, fit), planningCard(f, fit), paramCard(f, fit)].filter(Boolean) : [];
+  const deer = /^DEER/.test(f.info.type || '') ? sci.deerContextCard(f, fit) : null;
+  const primaryResults = fit ? [resultCard(f, fit), deer, planningCard(f, fit), paramCard(f, fit)].filter(Boolean) : [];
   const fittedSpec = () => {
     const hs = f.fitHistory.find((e) => e.res === fit);
     const spec = clone(hs ? hs.spec : f.fitSpec); spec.robust = false;
@@ -1180,7 +1183,8 @@ function fitTab(f) {
     return spec;
   };
   if (fit) out.append(...primaryResults, sci.bootstrapCard(f, fit, fittedSpec), kindOf(f) === '1d' ? sci.rangeCheckCard(f, fit, fittedSpec) : '');
-  if (fam === 'ODMR' && kindOf(f) === '1d') out.append(sci.nvFieldCard(f, () => { const spec = clone(f.fitSpec); spec.robust = false; return spec; }));
+  if (deer && !fit) out.append(deer);
+  if (fam === 'ODMR' && kindOf(f) === '1d' && !/^DEER/.test(f.fitSpec.experiment || f.info.type || '')) out.append(sci.nvFieldCard(f, () => { const spec = clone(f.fitSpec); spec.robust = false; return spec; }));
   if (f.fitHistory.length > 1) out.append(historyCard(f));
   // Most-used first: model choice, then Run fit and its result; range/smoothing/options/presets/iterations follow.
   const anchor = out.children[splitAt], run = out.querySelector('.fit-run');

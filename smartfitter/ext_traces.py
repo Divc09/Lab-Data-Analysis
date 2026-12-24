@@ -114,10 +114,16 @@ def deer_resonance(ws, B_T=None, f_GHz=None, g=deer_tools.G_FREE):
     return clean(out)
 
 
+@core.plain_endpoint
+def deer_context(ws, nv_GHz, pulse_ns=None, f0_GHz=None, f0_err_GHz=None):
+    return clean(deer_tools.deer_context(float(nv_GHz), pulse_ns, f0_GHz, f0_err_GHz))
+
+
 ENDPOINTS = {
     "tt_steps": tt_steps,
     "tt_ratio": tt_ratio,
     "tt_drift": tt_drift,
     "deer_ratio": deer_ratio,
     "deer_resonance": deer_resonance,
+    "deer_context": deer_context,
 }
