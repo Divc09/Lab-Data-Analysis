@@ -68,7 +68,7 @@ def global_fit_endpoint(ws, items, model, shared, spec=None):
     )
     for d, lab in zip(res["datasets"], labels):
         x = d["x"]
-        xd = np.linspace(float(np.min(x)), float(np.max(x)), 800)
+        xd = core.curve_axis(x, d["params"])
         d["curve"] = {"x": xd, "y": model_curve(model, d["params"], xd)}
         d["x"], d["y"], d["y_fit"] = x, d["y"], d["y_fit"]
         d.update(lab)

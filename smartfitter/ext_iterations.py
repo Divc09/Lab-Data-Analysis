@@ -6,6 +6,7 @@ from copy import deepcopy
 import uuid
 
 from nvfit.iterations import iteration_matrix, iteration_sources, selection_indices, combine_datasets
+from nvfit.ramsey import MODEL_LABELS
 from . import core
 
 
@@ -38,12 +39,6 @@ RABI_MODES = {
     "long_damped": "Long damped Rabi",
     "constant": "Constant-frequency damped cosine",
 }
-RAMSEY_MODELS = {
-    "RamseySimple": "Simple damped cosine",
-    "RamseyHyperfine": "N14 hyperfine",
-    "RamseyHyperfineN15": "N15 hyperfine",
-    "RamseyExtended": "Extended",
-}
 T1_PREPS = {"direct": "Direct T1", "direct_decay": "Direct decay", "normalized_1_minus_data": "Normalize then 1-data"}
 
 
@@ -60,7 +55,7 @@ def lock_model_choice(spec: dict, reference: dict) -> tuple[dict, dict]:
     prep = extras.get("t1_prep_mode")
     if prep in T1_PREPS and str(spec.get("t1_prep", "Auto")).lower() == "auto":
         locked["t1_prep"] = changes["t1_prep"] = T1_PREPS[prep]
-    ramsey = RAMSEY_MODELS.get(str(reference.get("model", "")))
+    ramsey = MODEL_LABELS.get(str(reference.get("model", "")))
     if ramsey and str(spec.get("ramsey_model", "Auto")).lower() == "auto":
         locked["ramsey_model"] = changes["ramsey_model"] = ramsey
     polarity = str(extras.get("odmr_polarity", "")).lower()

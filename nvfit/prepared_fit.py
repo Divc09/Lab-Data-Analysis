@@ -185,8 +185,8 @@ class PreparedFit:
             y_fit=pred,
             r2=r_squared(target, pred),
             rmse=rmse(target, pred),
-            aic=aic(target, pred, nfree),
-            bic=bic(target, pred, nfree),
+            aic=aic(target, pred, nfree, weights),
+            bic=bic(target, pred, nfree, weights),
             durbin_watson=durbin_watson(target - pred),
             extras=extras,
             message=best.message

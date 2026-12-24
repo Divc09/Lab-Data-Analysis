@@ -42,6 +42,19 @@ def ramsey_extended(t, A1, A2, T2_star, n, f1, f2, phi1, phi2, B, D, Td):
     return B + D * np.exp(-t / Td) + env * osc
 
 
+def ramsey_simple_drift(t, y0, A, f, phi, tau, n, D, Td):
+    """Simple Ramsey plus the slow baseline drift D·exp(-t/Td) that the extended model also has."""
+    return ramsey_simple(t, y0, A, f, phi, tau, n) + D * np.exp(-t / Td)
+
+
+def ramsey_hyperfine_n14_drift(t, y0, A, f, phi, tau, n, D, Td):
+    return ramsey_hyperfine_n14(t, y0, A, f, phi, tau, n) + D * np.exp(-t / Td)
+
+
+def ramsey_hyperfine_n15_drift(t, y0, A, f, phi, tau, n, D, Td):
+    return ramsey_hyperfine_n15(t, y0, A, f, phi, tau, n) + D * np.exp(-t / Td)
+
+
 def rabi_model(t, y0, m, A, f, t0, tau):
     te = np.maximum(t - t0, 0.0)
     return y0 + m * t + A * (np.sin(np.pi * f * te) ** 2) * np.exp(-t / tau)
@@ -279,6 +292,9 @@ MODEL_REGISTRY = {
     "RamseySimple": ramsey_simple,
     "RamseyHyperfine": ramsey_hyperfine_n14,
     "RamseyHyperfineN15": ramsey_hyperfine_n15,
+    "RamseySimpleDrift": ramsey_simple_drift,
+    "RamseyHyperfineDrift": ramsey_hyperfine_n14_drift,
+    "RamseyHyperfineN15Drift": ramsey_hyperfine_n15_drift,
     "RamseyExtended": ramsey_extended,
     "Rabi": rabi_model,
     "RabiCosine": rabi_cosine_decay_model,

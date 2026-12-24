@@ -49,7 +49,7 @@ from nvfit.iterations import (
 from nvfit.map_comparison import axis_edges, axis_key, build_map_overlay, compatible_axes
 from nvfit.models import MODEL_REGISTRY
 from nvfit.preprocess import smooth_trace
-from nvfit.profiles import PROFILES, classify_status
+from nvfit.profiles import PROFILES, classify_status, reported_on_bound
 from nvfit.rabi_utils import rabi_envelope_bounds
 from nvfit.ramsey import fit_ramsey_physics_first
 from nvfit.scan_spots import detect_fluorescent_spots
@@ -843,6 +843,30 @@ def _locks(spec: dict) -> dict | None:
     return locks or None
 
 
+def curve_axis(x, params: dict[str, float]) -> np.ndarray:
+    """x values for drawing a fitted curve: dense enough for its fastest oscillation and narrowest line.
+
+    800 even points alone would draw a long Rabi or Ramsey scan as a jagged beat pattern, and would leave the first
+    decades of a log-x decay almost empty; the measured x values are included so the curve passes over the data.
+    """
+    x = np.asarray(x, float)
+    x = x[np.isfinite(x)]
+    lo, hi = float(np.min(x)), float(np.max(x))
+    span = hi - lo
+    value = {n: abs(float(v)) for n, v in params.items() if np.isfinite(v)}
+    count = 800.0
+    rates = [v for n, v in value.items() if n in ("f", "f0", "f1", "f2")]
+    if rates:
+        count = max(count, 24.0 * span * max(rates))
+    widths = [v for n, v in value.items() if re.fullmatch(r"w\d*|sigma_\d+", n) and v > 0]
+    if widths:
+        count = max(count, 8.0 * span / min(widths))
+    grid = np.linspace(lo, hi, int(min(count, 6000)))
+    if lo > 0 and hi > 30 * lo:
+        grid = np.concatenate([grid, np.geomspace(lo, hi, 300)])
+    return np.unique(np.concatenate([grid, x])) if x.size <= 2000 else np.unique(grid)
+
+
 def _evaluate(result: FitResult, x: np.ndarray, x_data: np.ndarray) -> np.ndarray | None:
     """Evaluate the fitted model on ``x``; verified against the stored y_fit first."""
     try:
@@ -980,7 +1004,11 @@ def _conf_band(result: FitResult, dense_x: np.ndarray, x: np.ndarray, y: np.ndar
             if not free[i]:
                 columns.append(np.zeros_like(dense_x, dtype=float))
                 continue
-            step = 1e-6 * max(abs(value), 1e-3)
+            # Small against both the value and its error: chirp terms are ~1e-9, far below any fixed step.
+            sigma = float(np.sqrt(max(covariance[i, i], 0.0)))
+            step = min(s for s in (1e-4 * abs(value), 1e-2 * sigma, np.inf) if s > 0)
+            if not np.isfinite(step):
+                step = 1e-9
             hi, lo = result.params.copy(), result.params.copy()
             hi[i] += step
             lo[i] -= step
@@ -1160,7 +1188,8 @@ def _fit_payload(tr, x, y, exp_type, result, candidates=None, elapsed=0.0, analy
     profile_name = tr.experiment_type if tr.experiment_type in PROFILES else FIT_FAMILY.get(tr.experiment_type, "Rabi")
     profile = PROFILES.get(profile_name) or PROFILES.get("Rabi")
     status, reason = classify_status(
-        r2=float(result.r2) if np.isfinite(result.r2) else -1.0, bound_hits=int(sum(result.bound_hits)), profile=profile
+        r2=float(result.r2) if np.isfinite(result.r2) else -1.0, bound_hits=int(sum(result.bound_hits)), profile=profile,
+        on_bound=reported_on_bound(result.param_names, result.bound_hits),
     )
     if not result.success:
         status, reason = (
@@ -1171,7 +1200,7 @@ def _fit_payload(tr, x, y, exp_type, result, candidates=None, elapsed=0.0, analy
     except Exception as exc:
         metrics = {"metrics_error": str(exc)}
 
-    dense_x = np.linspace(float(np.min(x)), float(np.max(x)), 800)
+    dense_x = curve_axis(x, dict(zip(result.param_names, np.asarray(result.params, float))))
     dense_y = _evaluate(result, dense_x, x)
     extras = dict(result.extras or {})
     envelope = None

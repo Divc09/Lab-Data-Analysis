@@ -4,7 +4,7 @@ from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Mapping
 
 import numpy as np
-from scipy.signal import find_peaks, peak_widths, savgol_filter
+from scipy.signal import find_peaks, peak_prominences, peak_widths, savgol_filter
 
 from .fit_engine import (
     FitResult,
@@ -14,6 +14,7 @@ from .fit_engine import (
     sem_to_weights,
     parameter_controls,
     current_parameter_controls,
+    selection_score,
 )
 from .models import (
     gaussian_peaks,
@@ -256,6 +257,24 @@ def _odmr_detection_signal(y: np.ndarray, polarity: str) -> np.ndarray:
     return np.max(y) - y
 
 
+def _odmr_smoothed_signal(y: np.ndarray, polarity: str) -> np.ndarray:
+    inv = _odmr_detection_signal(y, polarity)
+    win = min(len(y) if len(y) % 2 == 1 else len(y) - 1, 7)
+    return savgol_filter(inv, win, 2) if win >= 5 else inv
+
+
+def _strongest_odmr_peaks(y: np.ndarray, polarity: str, peak_indices: np.ndarray, count: int) -> np.ndarray:
+    """The ``count`` most prominent detected peaks, in frequency order.
+
+    Noise bumps are detected too, so taking the first few by frequency would drop real resonances.
+    """
+    peaks = np.asarray(peak_indices, dtype=int)
+    if len(peaks) <= count:
+        return peaks
+    prominence = peak_prominences(_odmr_smoothed_signal(y, polarity), peaks)[0]
+    return np.sort(peaks[np.argsort(prominence)[::-1][:count]])
+
+
 def _detect_odmr_peaks(x: np.ndarray, y: np.ndarray, polarity: str) -> np.ndarray:
     if len(x) < 7:
         return np.array([], dtype=int)
@@ -263,10 +282,7 @@ def _detect_odmr_peaks(x: np.ndarray, y: np.ndarray, polarity: str) -> np.ndarra
     if not np.isfinite(dx) or dx <= 0:
         dx = 1.0
     span = float(np.max(x) - np.min(x))
-    inv = _odmr_detection_signal(y, polarity)
-    win = min(len(y) if len(y) % 2 == 1 else len(y) - 1, 7)
-    if win >= 5:
-        inv = savgol_filter(inv, win, 2)
+    inv = _odmr_smoothed_signal(y, polarity)
     prominence = max(1e-12, 0.08 * float(np.ptp(inv)))
     min_distance = max(1, int(round(0.08 * span / dx)))
     peaks, _ = find_peaks(inv, prominence=prominence, distance=min_distance)
@@ -1180,6 +1196,41 @@ def _attach_rabi_envelope(result: FitResult, x: np.ndarray, y: np.ndarray) -> Fi
     return result
 
 
+def _odmr_line_seeds(x, y, centres, widths, lower, upper) -> list[np.ndarray]:
+    """One start per trial half-width: the given centres, with baseline and depths from linear least squares."""
+    seeds = []
+    for width in widths:
+        shapes = [width**2 / ((x - c) ** 2 + width**2) for c in centres]
+        coef = np.linalg.lstsq(np.column_stack([np.ones_like(x), *shapes]), y, rcond=None)[0]
+        seed = [coef[0]]
+        for depth, centre in zip(coef[1:], centres):
+            seed += [depth, width, centre]
+        seeds.append(np.clip(np.asarray(seed, dtype=float), lower, upper))
+    return seeds
+
+
+def _odmr_trial_widths(x) -> list[float]:
+    """Half-widths from one sampling step to an eighth of the scan, factor ~2 apart (at most 6)."""
+    span = max(float(np.ptp(x)), 1e-9)
+    dx = float(np.median(np.diff(np.sort(x)))) if len(x) > 1 else span
+    lo, hi = max(dx, span / 400.0), span / 8.0
+    if hi <= lo:
+        return [lo]
+    return list(np.geomspace(lo, hi, min(6, 1 + int(np.ceil(np.log2(hi / lo))))))
+
+
+def _odmr_starts(x, y, seed0, centres, lower, upper, n_starts, rng) -> list[np.ndarray]:
+    """``n_starts`` optimizer starts: the best trial widths first, then random variations around them."""
+    trial = _odmr_line_seeds(x, y, centres, _odmr_trial_widths(x), lower, upper)
+    trial.sort(key=lambda p: float(np.sum((odmr_multi_lorentzian(x, *p) - y) ** 2)))
+    scale = _scaled_perturbation(lower, upper)
+    seeds = [*trial[:3], seed0]
+    while len(seeds) < n_starts:
+        base = trial[0] if len(seeds) % 2 else seed0
+        seeds.append(base + rng.normal(0, scale))
+    return seeds[: max(1, n_starts)]
+
+
 def _single_odmr_bounds(
     x: np.ndarray,
     y: np.ndarray,
@@ -1239,9 +1290,13 @@ def _fit_odmr_single(
     y_fit = y / y_scale
     names, lower, upper, seed0 = _single_odmr_bounds(x, y_fit, polarity, center_range=center_range)
     controls = _odmr_controls(locks or current_parameter_controls("ODMR"), y_scale)
+    auto_x0 = seed0[3]
     _apply_locks(names, lower, upper, seed0, controls)
-    scale = _scaled_perturbation(lower, upper)
-    seeds = [seed0 + rng.normal(0, scale) for _ in range(n_starts)]
+    if np.array_equal(seed0[3], auto_x0) and not controls:
+        seeds = _odmr_starts(x, y_fit, seed0, [float(auto_x0)], lower, upper, n_starts, rng)
+    else:
+        scale = _scaled_perturbation(lower, upper)
+        seeds = [seed0 + rng.normal(0, scale) for _ in range(n_starts)]
     with parameter_controls(controls, model_name="ODMR"):
         result = fit_model_multistart(
             model_name="ODMR",
@@ -1253,13 +1308,16 @@ def _fit_odmr_single(
             upper=upper,
             seeds=seeds,
             weights=weights,
+            x_scale="jac",
+            max_nfev=ODMR_MAX_NFEV,
+            stop_after_agreeing=3,
         )
     return _rescale_odmr_result(result, y_scale, extras={"odmr_polarity": polarity})
 
 
 # Residual evaluations per multi-peak start (the analytic Jacobian is not counted). On ODMR_20260324_023911 every
 # start that reached the best cost needed <= ~2000; starts at the cap had drifted to worse solutions.
-ODMR_MULTI_MAX_NFEV = 2000
+ODMR_MAX_NFEV = 2000
 
 
 def _fit_odmr_multi(
@@ -1280,7 +1338,10 @@ def _fit_odmr_multi(
     amp = max(abs(hi - lo), 1e-9)
     span = max(float(np.max(x) - np.min(x)), 1e-9)
     dx = float(np.median(np.diff(x))) if len(x) > 1 else span
-    peaks = np.asarray(peak_indices[:max_peaks], dtype=int)
+    if center_ranges is None:
+        peaks = _strongest_odmr_peaks(y, polarity, peak_indices, max_peaks)
+    else:
+        peaks = np.asarray(peak_indices[:max_peaks], dtype=int)
     names = ["y0"]
     lower = [lo - 2.0 * amp]
     upper = [hi + 2.0 * amp]
@@ -1296,9 +1357,10 @@ def _fit_odmr_multi(
             center_lo, center_hi = float(np.min(x)), float(np.max(x))
         lower += [0.0 if polarity == "peak" else -4.0 * amp, max(dx * 0.25, 1e-9), center_lo]
         upper += [4.0 * amp if polarity == "peak" else 0.0, 0.18 * span, center_hi]
-    scale = _scaled_perturbation(lower, upper)
-    seeds = [np.asarray(seed, dtype=float) + rng.normal(0, scale) for _ in range(n_starts)]
-    with parameter_controls(_odmr_controls(current_parameter_controls("ODMRMulti"), y_scale), model_name="ODMRMulti"):
+    seeds = _odmr_starts(x, y_fit, np.asarray(seed, dtype=float), [float(x[pk]) for pk in peaks],
+                         lower, upper, n_starts, rng)
+    controls = _odmr_controls(current_parameter_controls("ODMRMulti"), y_scale)
+    with parameter_controls(controls, model_name="ODMRMulti"):
         result = fit_model_multistart(
             model_name="ODMRMulti",
             model_func=odmr_multi_lorentzian,
@@ -1312,9 +1374,27 @@ def _fit_odmr_multi(
             weights=weights,
             # Converging starts need a few hundred evaluations; with too many peaks for the data, others drift
             # between near-equivalent solutions up to the default 20000 (about 10 s each) without a better cost.
-            max_nfev=ODMR_MULTI_MAX_NFEV,
+            max_nfev=ODMR_MAX_NFEV,
+            x_scale="jac",
+            stop_after_agreeing=3,
         )
-    return _rescale_odmr_result(result, y_scale, extras={"odmr_polarity": polarity})
+    result = _rescale_odmr_result(result, y_scale, extras={"odmr_polarity": polarity})
+    # Line numbers follow the user's ranges or parameter controls when given; otherwise frequency.
+    return result if center_ranges is not None or controls else _sort_odmr_lines(result)
+
+
+def _sort_odmr_lines(result: FitResult) -> FitResult:
+    """Number the lines by increasing centre frequency (the optimizer can return them in any order)."""
+    centres = np.asarray(result.params, dtype=float)[3::3]
+    order = np.concatenate([[0], *(np.arange(1 + 3 * i, 4 + 3 * i) for i in np.argsort(centres, kind="stable"))]).astype(int)
+    result.params = np.asarray(result.params)[order]
+    result.errors = np.asarray(result.errors)[order]
+    result.bound_hits = [result.bound_hits[i] for i in order]
+    if result.covariance is not None:
+        result.covariance = result.covariance[np.ix_(order, order)]
+    if result.free_mask is not None:
+        result.free_mask = [result.free_mask[i] for i in order]
+    return result
 
 
 def _rescale_odmr_result(result: FitResult, y_scale: float, extras: dict[str, object] | None = None) -> FitResult:
@@ -1351,7 +1431,7 @@ def _rescale_odmr_result(result: FitResult, y_scale: float, extras: dict[str, ob
 
 def _top_up_odmr_peaks(x: np.ndarray, y: np.ndarray, polarity: str, peak_indices: np.ndarray, count: int) -> np.ndarray:
     """The detected peaks, plus the next-strongest separated extrema until there are ``count`` seeds."""
-    chosen = [int(i) for i in np.asarray(peak_indices, dtype=int)[:count]]
+    chosen = [int(i) for i in _strongest_odmr_peaks(y, polarity, peak_indices, count)]
     if len(chosen) >= count:
         return np.asarray(chosen, dtype=int)
     signal = _odmr_detection_signal(y, polarity)
@@ -1367,7 +1447,7 @@ def _top_up_odmr_peaks(x: np.ndarray, y: np.ndarray, polarity: str, peak_indices
 
 def _fit_odmr_requested(x, y, n_starts, polarity, peak_indices, ranges, count, locks, single_range, weights) -> FitResult:
     count = int(min(max(1, count), 4))
-    detected = [float(v) for v in np.asarray(x[np.asarray(peak_indices, dtype=int)], dtype=float)[:4]] if len(peak_indices) else []
+    detected = _reported_odmr_peaks(x, y, polarity, peak_indices)
     if count == 1:
         result = _fit_odmr_single(x, y, n_starts, polarity, locks=locks, center_range=single_range, weights=weights)
         note = "fitted 1 peak as requested"
@@ -1387,10 +1467,11 @@ def _fit_odmr_requested(x, y, n_starts, polarity, peak_indices, ranges, count, l
     return _with_selection(result, note, {"detected_peaks": detected, "requested_peaks": count})
 
 
-def _select_odmr_candidate(
-    single: FitResult, multi: FitResult | None, peak_indices: np.ndarray, x: np.ndarray
-) -> FitResult:
-    detected = [float(v) for v in np.asarray(x[peak_indices], dtype=float)[:4]] if len(peak_indices) else []
+def _reported_odmr_peaks(x: np.ndarray, y: np.ndarray, polarity: str, peak_indices: np.ndarray) -> list[float]:
+    return [float(x[i]) for i in _strongest_odmr_peaks(y, polarity, peak_indices, 4)]
+
+
+def _select_odmr_candidate(single: FitResult, multi: FitResult | None, detected: list[float]) -> FitResult:
     if multi is None:
         return _with_selection(single, "selected single-peak ODMR candidate", {"detected_peaks": detected})
     if multi.bic <= single.bic - 4.0 and multi.r2 >= single.r2 + 0.05:
@@ -1580,23 +1661,20 @@ def _fit_non_ramsey_impl(
                 continue
             single = _fit_odmr_single(x, y, n_starts, polarity, locks=locks, center_range=single_range, weights=w_sem)
             multi: FitResult | None = None
-            if cfg.odmr_multipeak or len(peak_indices) > 1:
-                max_peaks = int(min(max(2, cfg.odmr_peak_count), 4))
-                if cfg.odmr_auto_peak:
-                    max_peaks = int(min(max(2, len(peak_indices)), 4))
-                if len(peak_indices) > 1:
-                    multi = _fit_odmr_multi(
-                        x,
-                        y,
-                        n_starts,
-                        peak_indices,
-                        max_peaks=max_peaks,
-                        polarity=polarity,
-                        center_ranges=constrained_ranges or None,
-                        weights=w_sem,
-                    )
-            candidates.append(_select_odmr_candidate(single, multi, peak_indices, x))
-        best = min(candidates, key=lambda item: (sum(item.bound_hits), item.bic, -item.r2))
+            if len(peak_indices) > 1:
+                # Noise bumps are detected as well, so the number of lines is decided by BIC, strongest first.
+                # Requested frequency ranges fix the number instead.
+                most = min(len(peak_indices), 4)
+                fits = [
+                    _optional_candidate(lambda k=k: _fit_odmr_multi(
+                        x, y, n_starts, peak_indices, max_peaks=k, polarity=polarity,
+                        center_ranges=constrained_ranges or None, weights=w_sem,
+                    ))
+                    for k in (range(2, most + 1) if not constrained_ranges else (most,))
+                ]
+                multi = min((f for f in fits if f is not None), key=selection_score, default=None)
+            candidates.append(_select_odmr_candidate(single, multi, _reported_odmr_peaks(x, y, polarity, peak_indices)))
+        best = min(candidates, key=selection_score)
         polarity = str(best.extras.get("odmr_polarity", "dip"))
         if cfg.odmr_polarity.lower() == "auto":
             best.selection_note = f"{best.selection_note}; auto-selected {polarity} polarity"

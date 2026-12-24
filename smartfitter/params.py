@@ -42,6 +42,9 @@ PARAM_METADATA: dict[str, ParamMeta] = {
     "T2": ParamMeta("T_2", "ns", "Spin-echo coherence time."),
     "T2_star": ParamMeta("T_2*", "ns", "Ramsey dephasing time."),
     "n": ParamMeta("n", "-", "Stretch exponent (1=exp, 2=Gaussian-like)."),
+    "B": ParamMeta("B", "arb.", "Vertical offset / baseline level."),
+    "D": ParamMeta("D", "arb.", "Size of the slow baseline drift, D·exp(-t/Td)."),
+    "Td": ParamMeta("T_d", "ns", "Time constant of the slow baseline drift (not a coherence time)."),
     "w": ParamMeta("gamma", "axis units", "Half width at half maximum."),
     "x0": ParamMeta("x_0", "axis units", "ODMR resonance center."),
 }

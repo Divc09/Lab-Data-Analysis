@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import Literal
 
@@ -47,7 +48,10 @@ PROFILES: dict[ProfileName, FitProfile] = {
         bin_size=1,
         smooth_window=1,
         roi_head_fraction=None,
-        candidate_models=("RamseyAuto", "RamseySimple", "RamseyHyperfine", "RamseyHyperfineN15", "RamseyExtended"),
+        candidate_models=(
+            "RamseyAuto", "RamseySimple", "RamseySimpleDrift", "RamseyHyperfine", "RamseyHyperfineDrift",
+            "RamseyHyperfineN15", "RamseyHyperfineN15Drift", "RamseyExtended",
+        ),
         r2_min=0.80,
         max_bound_hits=3,
         notes="Use contrast and preserve early oscillations; robust multistart recommended.",
@@ -176,10 +180,23 @@ PROFILES: dict[ProfileName, FitProfile] = {
 }
 
 
-def classify_status(*, r2: float, bound_hits: int, profile: FitProfile) -> tuple[str, str]:
+# Numbers people read off a fit. When one of these stops at its limit the value is set by the limit, not by the data.
+# Phases (cyclic), amplitudes and drift terms are left out: a zero there usually just means the term is not needed.
+_REPORTED = re.compile(r"^(T1|T2|T2_star|T|tau|tau_s|n|beta|f|f0|f1|x0(_\d+)?|w\d*|center_\d+|sigma_\d+)$")
+
+
+def reported_on_bound(param_names, bound_hits) -> list[str]:
+    return [name for name, hit in zip(param_names, bound_hits) if hit and _REPORTED.match(name)]
+
+
+def classify_status(*, r2: float, bound_hits: int, profile: FitProfile, on_bound=()) -> tuple[str, str]:
+    """``on_bound``: names from ``reported_on_bound``."""
     if r2 < profile.r2_min:
         return "FAIL", f"R^2 below profile minimum ({r2:.3f} < {profile.r2_min:.3f})"
     if bound_hits > profile.max_bound_hits:
         return "WARN", f"Many bound hits ({bound_hits})"
+    if on_bound:
+        names = " and ".join([", ".join(on_bound[:-1]), on_bound[-1]] if len(on_bound) > 1 else on_bound)
+        return "WARN", f"{names} stopped at the allowed limit, so the data do not determine it"
     return "PASS", "Quality checks passed"
 

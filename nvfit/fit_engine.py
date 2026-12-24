@@ -34,6 +34,18 @@ class FitResult:
     model_func: Callable | None = field(default=None, repr=False, compare=False)
 
 
+# Each parameter stuck on a bound costs a candidate this much BIC. A BIC difference of 10 is conventionally "very
+# strong" evidence, so a bound hit loses near-ties but cannot make Auto pick a clearly worse description of the data.
+BOUND_HIT_BIC_COST = 10.0
+
+
+def selection_score(result: FitResult) -> float:
+    """Lower is better: BIC plus a fixed cost per parameter on a bound. Used by the Auto model choices."""
+    if not np.isfinite(result.bic):
+        return float("inf")
+    return float(result.bic) + BOUND_HIT_BIC_COST * sum(result.bound_hits)
+
+
 class UnderdeterminedFitError(ValueError):
     """The data cannot identify the model's free parameters (raised before optimizing)."""
 
@@ -227,9 +239,13 @@ def fit_model_multistart(
     x_scale: str | np.ndarray | float = 1.0,
     selection_note: str = "",
     jac_func: Callable[..., np.ndarray] | None = None,
+    stop_after_agreeing: int | None = None,
 ) -> FitResult:
     """``jac_func(x, *params)``, when given, returns d model / d params (n_points x n_params) and replaces the
-    finite-difference Jacobian; it must match ``model_func`` exactly."""
+    finite-difference Jacobian; it must match ``model_func`` exactly.
+
+    ``stop_after_agreeing=k`` skips the remaining starts once k of them reached the same best cost. Use it only when
+    the first starts already cover the parameter space (e.g. a grid scan), so agreement means the optimum was found."""
     lower_arr = np.asarray(list(lower), dtype=float)
     upper_arr = np.asarray(list(upper), dtype=float)
     seeds = [np.asarray(seed, dtype=float).copy() for seed in seeds]
@@ -267,6 +283,7 @@ def fit_model_multistart(
     best_cost = np.inf
     failed_attempts: list[str] = []
     attempted = 0
+    agreeing = 0
     for seed in seeds:
         attempted += 1
         seed = np.asarray(seed, dtype=float)
@@ -285,9 +302,13 @@ def fit_model_multistart(
         except Exception as exc:
             failed_attempts.append(str(exc))
             continue
+        close = 1e-5 * max(abs(res.cost), 1e-300)
+        agreeing = agreeing + 1 if abs(res.cost - best_cost) <= close else (1 if res.cost < best_cost else agreeing)
         if res.cost < best_cost:
             best_cost = res.cost
             best = res
+        if stop_after_agreeing and agreeing >= stop_after_agreeing:
+            break
 
     if best is None:
         detail = failed_attempts[-1] if failed_attempts else "no optimizer attempts were available"
@@ -328,8 +349,8 @@ def fit_model_multistart(
         y_fit=y_fit,
         r2=r_squared(y, y_fit),
         rmse=rmse(y, y_fit),
-        aic=aic(y, y_fit, n_free),
-        bic=bic(y, y_fit, n_free),
+        aic=aic(y, y_fit, n_free, weights),
+        bic=bic(y, y_fit, n_free, weights),
         durbin_watson=durbin_watson(y - y_fit),
         bound_hits=hits,
         success=bool(best.success),

@@ -13,13 +13,6 @@ from . import core
 from .ext_iterations import lock_model_choice
 from nvfit.prepared_fit import PreparedFit
 
-_RAMSEY_SPEC_NAME = {
-    "RamseySimple": "Simple damped cosine",
-    "RamseyHyperfine": "N14 hyperfine",
-    "RamseyHyperfineN15": "N15 hyperfine",
-    "RamseyExtended": "Extended",
-}
-
 
 @core.analysis_result
 def bootstrap(ws, path, detector, mode, proc, spec, n_boot=200):
