@@ -230,13 +230,26 @@ export function renderAnalyze(main, insp) {
   else { insp.className = 'inspector'; renderInspector(f, insp); }
 }
 
+// "24 × 30 µm · 49 × 61 px · x 82 to 106, y 45 to 75": x before y, whichever of them runs along the screen.
+function mapExtentText(m) {
+  const minus = (v) => fmt(v, 6).replace('-', '−');
+  const axes = [[m.x_label, m.x], [m.y_label, m.y]].map(([label, v]) => {
+    const [name, unit = ''] = friendlyAxis(label).split(' ['), letter = /^(?:Stage )?([XYZ])$/i.exec(name)?.[1].toLowerCase(), [lo, hi] = finiteExtent(v);
+    return { name: letter || name, letter, unit: unit.replace(']', ''), n: v.length, lo, hi };
+  });
+  const stage = axes.every((a) => a.letter && a.unit === axes[0].unit);
+  if (stage) axes.sort((a, b) => (a.letter < b.letter ? -1 : 1));
+  return [stage ? `${axes.map((a) => fmt(a.hi - a.lo, 3)).join(' × ')} ${axes[0].unit}` : '', `${axes.map((a) => a.n).join(' × ')} px`,
+    axes.map((a) => `${a.name} ${minus(a.lo)} to ${minus(a.hi)}${stage || !a.unit ? '' : ` ${a.unit}`}`).join(', ')].filter(Boolean).join(' · ');
+}
+
 function header(f) {
   const i = f.info;
   const meta = i.metadata || {};
   const bits = [];
   if (i.dim === 'scan2d') {
     const m = f.data[f.detector]?.map;
-    if (m) bits.push(`${m.x.length} × ${m.y.length} · ${friendlyAxis(m.x_label).split(' [')[0]} ${fmt(finiteExtent(m.x)[0], 6)} to ${fmt(finiteExtent(m.x)[1], 6)}, ${friendlyAxis(m.y_label).split(' [')[0]} ${fmt(finiteExtent(m.y)[0], 6)} to ${fmt(finiteExtent(m.y)[1], 6)}`);
+    if (m) bits.push(mapExtentText(m));
   } else {
     const x = f.data[f.detector]?.raw?.x || [];
     if (x.length && i.type === 'TimeTrace') {
