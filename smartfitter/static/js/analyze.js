@@ -260,8 +260,8 @@ function header(f) {
   const metaText = bits.map((b) => (typeof b === 'string' ? b : b.textContent)).join(' · ');
   return h('div', { class: 'filebar' },
     h('div', { class: 'filehead' }, tag(i.tag),
-      h('h1', { title: f.path }, i.name.replace(/\.mat$/i, '')),
-      h('div', { class: 'metaline', title: metaText }, bits.map((b, n) => [n ? h('span', { class: 'dim' }, '·') : null, b]))),
+      h('div', { class: 'filetext' }, h('h1', { title: f.path }, i.name.replace(/\.mat$/i, '')),
+        h('div', { class: 'metaline', title: metaText }, bits.map((b, n) => [n ? h('span', { class: 'dim' }, ' · ') : null, b])))),
     ctlr);
 }
 
