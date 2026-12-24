@@ -12,6 +12,8 @@ export const UI_DEFAULTS = {
   libView: 'rows',       // 'rows' previews beside the names, 'text' names only, 'grid' cards
   fileNames: 'short',    // 'short' readable names from the saved values, 'file' as saved
   dockSide: 'bottom', dockH: 218, strip: 'below',
+  plotLook: 'clean',     // 'clean' drawn for the window, 'saved' exactly as it is saved
+  refit: 'auto',         // 'auto' quick fits follow the settings, 'hand' only on request
   radius: 14, gap: 8, density: 'normal', motion: 'full',
   order: {}, away: {},   // tools per kind of file: own order, hidden ones
   open: {},              // stack: sections opened or closed by hand
@@ -23,7 +25,7 @@ const LAYOUT_KEYS = ['panel', 'panelOpen', 'libSide', 'toolSide', 'icons', 'name
 
 // Settings written by another version, or by hand, never break the window: unknown values fall back.
 const CHOICES = { panel: ['tools', 'stack', 'tabs'], libSide: ['left', 'right'], toolSide: ['left', 'right'], icons: ['outer', 'inner'], libView: ['rows', 'text', 'grid'], fileNames: ['short', 'file'], dockSide: ['bottom', 'top'],
-  strip: ['below', 'above'], density: ['compact', 'normal', 'roomy'], motion: ['full', 'calm', 'off'] };
+  strip: ['below', 'above'], plotLook: ['clean', 'saved'], refit: ['auto', 'hand'], density: ['compact', 'normal', 'roomy'], motion: ['full', 'calm', 'off'] };
 export function readUi(stored) {
   const out = structuredClone(UI_DEFAULTS);
   for (const [k, v] of Object.entries(stored && typeof stored === 'object' ? stored : {})) {

@@ -62,7 +62,7 @@ export function pop(anchor, key, build, { cls = '', side = 'below', end = false,
     mount(el, build(draw, closePop)); el.scrollTop = at; if (i >= 0) all()[i]?.focus({ preventScroll: true });
   };
   draw(); document.body.append(el);
-  const r = el.getBoundingClientRect(), roomBelow = innerHeight - box.bottom - 14, above = side === 'above' ? box.top > r.height + 14 : roomBelow < Math.min(r.height, 260) && box.top > roomBelow;
+  const r = el.getBoundingClientRect(), roomBelow = innerHeight - box.bottom - 14, above = side === 'above' ? box.top > Math.min(r.height + 14, roomBelow) : roomBelow < Math.min(r.height, 260) && box.top > roomBelow;
   const x = side === 'right' ? box.right + 8 : end ? box.right - r.width : box.left, w = r.width;
   el.style.left = `${Math.max(8, Math.min(innerWidth - w - 8, x))}px`;
   el.style.maxHeight = `${Math.max(160, side === 'right' ? innerHeight - 24 : above ? box.top - 14 : roomBelow)}px`;

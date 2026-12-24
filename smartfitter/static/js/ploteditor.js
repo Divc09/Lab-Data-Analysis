@@ -128,6 +128,16 @@ export function applyPlotlyEdit(f, ev, el, kind = 'relayout') {
 }
 
 // Double-click edits stay anchored to the element; Escape cancels, Enter/blur applies once.
+// A text on the plot, changed where it stands.
+export function typeOver(rect, value, apply) {
+  const edit = h('input', { class: 'field plot-inline-edit', value, 'aria-label': 'Edit plot text', style: `position:fixed;z-index:65;left:${Math.max(8, Math.min(rect.left, innerWidth - 320))}px;top:${Math.max(8, rect.top - 4)}px;width:${Math.min(520, Math.max(300, rect.width + 30))}px` });
+  let done = false;
+  const finish = (save) => { if (done) return; done = true; if (save && edit.value !== value) apply(edit.value); edit.remove(); };
+  edit.addEventListener('blur', () => finish(true));
+  edit.addEventListener('keydown', (ev) => { ev.stopPropagation(); if (ev.key === 'Enter') finish(true); if (ev.key === 'Escape') finish(false); });
+  document.body.append(edit); edit.focus(); edit.select();
+}
+
 export function inlinePlotEditor(el, getFile, beforeEdit = () => {}) {
   const start = (e) => {
     const target = e.target.closest('.xtitle,.x2title,.x3title,.x4title,.ytitle,.y2title,.y9title,.gtitle,.legendtext') || e.target.closest('.legend .traces')?.querySelector('.legendtext');
@@ -148,13 +158,7 @@ export function inlinePlotEditor(el, getFile, beforeEdit = () => {}) {
       apply = (text) => { applyPlotlyEdit(f, { [key]: text }, el); emit(); };
     }
     if (!apply) return;
-    const rect = target.getBoundingClientRect();
-    const edit = h('input', { class: 'field plot-inline-edit', value, 'aria-label': 'Edit plot text', style: `position:fixed;z-index:65;left:${Math.max(8, Math.min(rect.left, innerWidth - 320))}px;top:${Math.max(8, rect.top - 4)}px;width:${Math.min(520, Math.max(300, rect.width + 30))}px` });
-    let done = false;
-    const finish = (save) => { if (done) return; done = true; if (save && edit.value !== value) apply(edit.value); edit.remove(); };
-    edit.addEventListener('blur', () => finish(true));
-    edit.addEventListener('keydown', (ev) => { ev.stopPropagation(); if (ev.key === 'Enter') finish(true); if (ev.key === 'Escape') finish(false); });
-    document.body.append(edit); edit.focus(); edit.select();
+    typeOver(target.getBoundingClientRect(), value, apply);
   };
   el.addEventListener('dblclick', start, true);
   // Plotly's draggable legend uses a dragcover and synthesizes click(detail=2), not dblclick.

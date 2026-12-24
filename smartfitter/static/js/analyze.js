@@ -10,7 +10,7 @@ import { h, mount, icon, seg, select, input, check, field, fmt, fmtPm, fmtCounts
 import { figure1D, figureTT, xTitle, yTitle, fftAvailability } from './plot1d.js';
 import { figureMaps, linecuts, CMAP_GRADIENT, visibleSpots, peakCell, displayMap, mapPanels, crossFileSource, nearest, fitColorbars, lineLength, mapAxes, placePanels, forgetConstraints, setViewBound, swapStyle, reportPair, reportAngle, mapRelayoutView, rememberMapRanges, mapValueLabel } from './plot2d.js';
 // Readout suffix for map values: contrast of the selected observable is dimensionless; raw sources keep their unit.
-const mapUnitSuffix = (f) => ((f.map?.source || 'value') === 'value' && f.mode === 'contrast' ? '' : f.info.unit ? ` ${f.info.unit}` : '');
+export const mapUnitSuffix = (f) => ((f.map?.source || 'value') === 'value' && f.mode === 'contrast' ? '' : f.info.unit ? ` ${f.info.unit}` : '');
 import { plotConfig, resultLines, baseStyle, MODE_LABEL, friendlyAxis, rangeText, lopsided, openRange, unevenError } from './plotstyle.js';
 import { renderImage, copyImage, copyText } from './export.js';
 import { autoPlace } from './placement.js';
@@ -33,13 +33,15 @@ import { motionOff } from './layout.js';
 import { snapshot, glide, stopGlide, showGhost, roll } from './morph.js';
 import { besideCuts, dressMap, drawEdges, bindEdges } from './mapedges.js';
 import { measuredHere, kinds, tagName, sinceMap } from './mapmarks.js';
+import { btn } from './ui.js';
+import { plotHead, plotBar, writeOver, sayLive } from './plotcard.js';
+import { onScreen, asSaved } from './screenlook.js';
+import { placeRange } from './rangebar.js';
 
 let legendTimer = null, resizeTimer = null;
 let lastMapHover = null; // last heatmap cell under the mouse (for the right-click menu)
 let plotEl = null, plotBound = false, cutEl = null, plotPending = false, drawToken = 0;
 const roomy = (el) => el.clientWidth >= 40 && el.clientHeight >= 40;
-let fftEl = null; // readout span showing the FFT dominant frequency
-let readoutLive = null; // span in the readout bar that hover updates in place (null when something is pinned)
 const overlayCache = {};
 
 // The plot keeps up with its card while a panel moves: as often as drawing it allows, and at most every other frame's worth of time.
@@ -145,8 +147,21 @@ export async function runFit(f, { robust = false, recordUndo = true, quiet = fal
     f.fitStale = signature !== JSON.stringify([f.mode, f.proc, prepareFitSpec(f)]);
     if (!f.layersTouched) { f.layers.fit = true; f.layers.results = kindOf(f) === '1d'; }
     const r = f.fit[f.detector];
-    if (r && !quiet) toast(`${modelName(r.model, r.params)}: R² ${fmt(r.r2, 4)} · ${r.status}${r.elapsed_s ? ` · ${r.elapsed_s.toFixed(1)} s` : ''}`, r.status === 'PASS' ? 'ok' : '');
+    if (r && !quiet && (r.status !== 'PASS' || r.elapsed_s > 3)) toast(`${modelName(r.model, r.params)}: R² ${fmt(r.r2, 4)} · ${r.status}${r.elapsed_s ? ` · ${r.elapsed_s.toFixed(1)} s` : ''}`, r.status === 'PASS' ? 'ok' : '');
   } finally { f.fitting = false; emit(); }
+}
+
+// A quick fit follows the settings by itself. Only a result this window has seen up to date is replaced, so results
+// that came with a session stay until they are fitted again on purpose; slow and robust fits wait for the button.
+const seenFresh = new WeakSet(), tried = new WeakMap();
+let refitTimer = null;
+function refitSoon(f) {
+  const r = f.fit?.[f.detector]; if (!r || kindOf(f) === '2d') return;
+  if (!f.fitStale) { seenFresh.add(r); return; }
+  const key = JSON.stringify([f.detector, f.mode, f.proc, f.fitSpec]);
+  if (S.ui.refit === 'hand' || !seenFresh.has(r) || tried.get(f) === key || f.fitting || f.iterationFitting || f.sensitivityFitting || r.analysis?.settings?.robust || !(r.elapsed_s < 1.5) || f.fitSpec.model === 'CustomModel') return;
+  clearTimeout(refitTimer);
+  refitTimer = setTimeout(() => { if (active() !== f || !f.fitStale || f.fitting) return; tried.set(f, key); runFit(f, { recordUndo: false, quiet: true }).catch(() => {}); }, 140);
 }
 
 // Run fit / Ctrl+F: with compared series on the plot, fits all of them unless the Fit tab scope says "This file only".
@@ -195,7 +210,7 @@ export function exprParams(expr, prev = []) {
   return names.map((n) => prev.find((p) => p.name === n) || { name: n, seed: 1, min: null, max: null });
 }
 
-function excludePins(f) {
+export function excludePins(f) {
   const d = f.data[f.detector];
   const idx = new Set(f.proc.excluded);
   f.pins.forEach((p) => (d.proc.groups[p.i] || []).forEach((r) => idx.add(r)));
@@ -236,7 +251,7 @@ connect({
   // The iteration pointed at in the picture, over its mean on the plot. Only while the plot shows the values as measured.
   highlight: (f, i) => {
     const it = f?.data[f.detector]?.iterations, p = f?.proc, plain = it && kindOf(f) === '1d' && !p.steps?.length && !p.roi_min && !p.roi_max && !f.display.invert && f.fitSpec && !plotEl?._fullLayout?.yaxis2;
-    showGhost(plotEl, i === null || !plain ? null : { x: (f.data[f.detector].raw.x || []).map(xDisplay(f, comparisonFiles(f)).transform), y: it.values[i], color: '#E0851B' });
+    showGhost(plotEl, i === null || !plain ? null : { x: xDisplay(f, comparisonFiles(f)).transform(f.data[f.detector].raw.x || []), y: it.values[i], color: '#E0851B' });
   },
   cross: (f, at) => { f.map.cursor = at; refreshViews(); clearTimeout(settle); settle = setTimeout(() => emit(), 120); },
 });
@@ -251,240 +266,23 @@ export function renderAnalyze(main, insp) {
     f.overlayLoading=true;
     ensureOverlay(f).finally(()=>{f.overlayLoading=false;emit();});
   }
-  const bar = k === '2d' ? mapToolbar(f) : toolbar(f), above = S.ui.strip === 'above', strip = h('div', { class: `strip ${above ? 'above' : ''}` }, bar.chips, shelf(), bar.quick), line = k === '2d' ? mapReadout(f) : readout(f);
-  line.append(bar.pointer);
-  mount(main, h('section', { class: 'sheet' }, header(f, bar.figure), above ? strip : null,
-    sci.historicalToolNote(f),
-    k === '1d' && displayProvenance(f) ? h('div', { class: 'note', 'aria-label': 'Display provenance' }, displayProvenance(f)) : null,
-    k === '1d' && iterationNoteUseful(f) ? h('div', { class: 'note iteration-provenance', 'aria-label': 'Iteration provenance' }, iterationProvenance(f)) : null,
-    // Plot first; per-file Series controls sit below it (like a docked properties panel) so the plot never gets pushed off-screen.
-    plotSection(f), line, above ? null : strip),
+  const bar = plotBar(f), above = S.ui.strip === 'above';
+  mount(main, h('section', { class: 'sheet' }, plotHead(f), above ? bar : null, plotSection(f), above ? null : bar),
     k !== '2d' && comparisonFiles(f).length > 1 ? seriesPanel(f) : null);
-  foldChips(strip);
   drawPlot(f);
   renderInspector(f, insp);
 }
 
-// "24 × 30 µm · 49 × 61 px · x 82 to 106, y 45 to 75": x before y, whichever of them runs along the screen.
-function mapExtentText(m) {
-  const minus = (v) => fmt(v, 6).replace('-', '−');
-  const axes = [[m.x_label, m.x], [m.y_label, m.y]].map(([label, v]) => {
-    const [name, unit = ''] = friendlyAxis(label).split(' ['), letter = /^(?:Stage )?([XYZ])$/i.exec(name)?.[1].toLowerCase(), [lo, hi] = finiteExtent(v);
-    return { name: letter || name, letter, unit: unit.replace(']', ''), n: v.length, lo, hi };
-  });
-  const stage = axes.every((a) => a.letter && a.unit === axes[0].unit);
-  if (stage) axes.sort((a, b) => (a.letter < b.letter ? -1 : 1));
-  return [stage ? `${axes.map((a) => fmt(a.hi - a.lo, 3)).join(' × ')} ${axes[0].unit}` : '', `${axes.map((a) => a.n).join(' × ')} px`,
-    axes.map((a) => `${a.name} ${minus(a.lo)} to ${minus(a.hi)}${stage || !a.unit ? '' : ` ${a.unit}`}`).join(', ')].filter(Boolean).join(' · ');
-}
-
-// The same choice twice: spelled out where there is room, short where there is not (the stylesheet shows one of them).
-const either = (make, small = select) => h('div', { class: 'either' }, h('div', { class: 'roomy' }, make(seg, false)), h('div', { class: 'tight' }, make(small, true)));
-function header(f, extra = null) {
-  const i = f.info;
-  const meta = i.metadata || {};
-  const bits = [];
-  if (i.dim === 'scan2d') {
-    const m = f.data[f.detector]?.map;
-    if (m) bits.push(mapExtentText(m));
-  } else {
-    const x = f.data[f.detector]?.raw?.x || [];
-    if (x.length && i.type === 'TimeTrace') {
-      bits.push(`${x.length} points · ${fmt(x[0], 5)}–${fmt(x[x.length - 1], 5)} s`);
-      const light = lightSummary(f);
-      if (light) bits.push(h('span', { title: 'From the switch log saved with the trace. The power is the setpoint at the laser head, before any filter.' }, light));
-    }
-    else if (x.length) {
-      // Same unit as the plot axis, measured values (no display calibration).
-      const u = displayUnit(finiteExtent(x.map((v) => (v === null ? NaN : Math.abs(v))))[1], i.x_unit || '', f.display?.xunit || 'auto');
-      bits.push(`${x.length} points · ${fmt(x[0] * u.scale, 5)}–${fmt(x[x.length - 1] * u.scale, 5)}${u.unit ? ` ${prettyUnit(u.unit)}` : ''}`);
-    }
-  }
-  if (meta.save_type === 'checkpoint' || meta.run_status === 'checkpoint') bits.push(`Checkpoint, ${meta.completed_iterations}/${meta.target_iterations} iterations`);
-  else if (meta.target_iterations && !(i.type === 'TimeTrace' && meta.target_iterations === 1)) bits.push(`${meta.completed_iterations}/${meta.target_iterations} iterations`);
-  if (meta.run_stopped || meta.run_status === 'aborted') bits.unshift(h('span', { style: 'color:var(--warn)', title: meta.acquisition_error_message || 'From the status and console output saved with the run' }, `Stopped early${meta.run_stopped ? `: ${meta.run_stopped}` : ''}`));
-  if (i.type === 'CustomSequence' && scanNote(i)) bits.push(h('span', { title: 'Notes saved with the scan' }, scanNote(i)));
-  // Where the stage stood when the run started; an axis this scan moved is left out.
-  const moved = new Set((i.axes || []).map((a) => String(a).trim().toLowerCase()));
-  const stage = Object.entries(i.stage || {}).filter(([a]) => !moved.has(a)).map(([a, v]) => `${a} ${v.toFixed(2)}`);
-  if (stage.length) bits.push(`Stage ${stage.join(', ')} µm`);
-  if (i.settings?.rf) bits.push(`RF ${i.settings.rf} GHz`);
-  if (/^DEER/.test(i.type)) for (const [k, name, unit, factor, own] of [['tau_ns', 'τ', 'ns', 1, 'DEERDecay'], ['rf2_frequency_ghz', 'RF2', 'MHz', 1e3, 'DEERFrequency'], ['rf2_duration_ns', 'RF2 pulse', 'ns', 1, 'DEERDuration']])
-    if (meta[k] && i.type !== own) bits.push(`${name} ${fmt(meta[k] * factor, 5)} ${unit}`); // what the scan itself sweeps is on the axis
-  if (meta.laser488_exposure_s) bits.push(h('span', { title: 'Timed 488 exposure inside this run; Info > During the run has the times' }, `488 light ${fmt(meta.laser488_exposure_s, 3)} s${meta.laser488_exposure_mW ? ` at ${fmt(meta.laser488_exposure_mW, 3)} mW` : ''}`));
-  if (i.irregular) bits.push(h('span', { style: 'color:var(--warn)' }, `Irregular sampling`));
-  if (i.reference_only) bits.push('Reference only');
-  if (i.unit) bits.push(i.unit);
-  if (i.detectors.length > 1) bits.push(`${i.detectors.length} detectors`);
-  const ctlr = h('div', { class: 'row wrap view-of' });
-  if (i.dim !== 'scan2d') {
-    ctlr.append(select([['', typeName(i.type)], ...['Ramsey', 'Rabi', 'SpinEcho', 'DynamicDecoupling', 'T1', 'ODMR', 'DEERFrequency', 'DEERDuration', 'DEERDecay', 'DEERPosition', 'LineScan', 'TimeTrace'].map((t) => [t, typeName(t)])],
-      f.fitSpec.experiment, (v) => { commit('experiment'); f.fitSpec.experiment = v; emit(); }, { class: `field kind ${f.fitSpec.experiment ? 'own' : ''}`, title: 'Experiment type. The first entry is what the file says; another one changes the fit model family.', 'aria-label': 'Experiment type' }));
-  }
-  if (i.detectors.length > 1) {
-    ctlr.append(either((pick, slim) => pick(i.detectors.map((d) => [d, slim ? detLabel(f, d).replace(/^Detector /, 'D') : detLabel(f, d), detLabel(f, d)]), f.detector, (d) => { commit('detector'); f.detector = d; emit(); }), seg));
-  }
-  const modes = ['contrast', 'signal', 'reference', 'difference'].filter((m) => i.observables.includes(m));
-  if (modes.length > 1) ctlr.append(either((pick) => pick(modes.map((m) => [m, MODE_LABEL[m]]), f.mode, (m) => setMode(f, m))));
-  // One compact bar: identity + metadata on the left (full text on hover), view controls on the right.
-  const metaText = bits.map((b) => (typeof b === 'string' ? b : b.textContent)).join(' · ');
-  return h('div', { class: 'filebar' },
-    h('div', { class: 'filehead' }, tag(i.tag),
-      h('div', { class: 'filetext' }, h('h1', { title: f.path }, i.name.replace(/\.mat$/i, '')),
-        h('div', { class: 'metaline', title: metaText }, bits.map((b, n) => [n ? h('span', { class: 'dim' }, ' · ') : null, b])))),
-    ctlr, extra);
-}
-
-// These chips also drive compared files whose Display layers follow the main plot; Alt-click changes the main file only.
-const SHARED_LAYERS = ['band', 'smooth', 'iter'];
-const sharedLayerClick = (f, e) => { if (e.altKey && S.overlays.length) { commit('layer on main file only'); freezeFollowers(f); } };
-const sharedLayerTitle = (f, title) => S.overlays.length ? `${title ? `${title}\n` : ''}Applies to compared files too · Alt-click: main file only` : title;
-function layerChip(f, key, label, sw, opts = {}) {
-  const shared = SHARED_LAYERS.includes(key);
-  return h('button', { class: `chip ${f.layers[key] ? 'on' : ''}`, disabled: opts.disabled, title: shared ? sharedLayerTitle(f, opts.title || '') : opts.title || '',
-    onclick: (e) => { if (shared) sharedLayerClick(f, e); f.layers[key] = !f.layers[key]; f.layersTouched = true; emit(); } },
-  sw === 'dash' ? h('span', { class: 'sw dash2', style: `--c:${filePresentation(f, f).color}` }) : sw ? h('span', { class: 'sw', style: `background:${sw};${opts.tall ? 'height:8px' : ''}` }) : null, label);
-}
-
-// The iteration provenance line is shown only when it says something: a subset, a pooled dataset, or a smoothed fit target.
-function iterationNoteUseful(f) {
-  const it = f.data[f.detector]?.iterations;
-  if (!it || !iterationProvenance(f)) return false;
-  return it.selected.length !== it.count || !!f.info.combined || f.fit[f.detector]?.provenance?.fit_target === 'smoothed';
-}
-
-// Less-used layers live in one menu so the chip row fits on one line; the button shows how many are on.
-function moreLayers(f, fit) {
-  const sampling = fftAvailability(f);
-  const items = [
-    ['meanSd', 'Iteration mean ± SD band', !f.data[f.detector]?.iterations], ['conf', 'Model mean confidence (±1σ)', !fit?.dense?.band], ['envelope', 'Rabi envelope (through the peaks)', !fit?.envelope], ['sigref', 'Signal + Ref panel', f.info.reference_only],
-    ['fft', sampling.ok ? 'FFT panel' : `FFT panel — ${sampling.reason}`, !sampling.ok], ['peaks', 'Fitted peak markers', !fit?.params?.some((p) => /^(x0|center)/.test(p.name))],
-    ['picked', 'Picked peaks (peak-pick only)', !f.peakPick?.[f.detector]], ...(f.info.detectors.length > 1 ? [['__both', 'Both detectors', false]] : []),
-  ];
-  const isOn = (k) => (k === '__both' ? !!f.compareDetectors : k === 'picked' ? f.layers.picked !== false && !!f.peakPick?.[f.detector] : !!f.layers[k]);
-  const on = items.filter(([k, , off]) => !off && isOn(k)).length;
-  const button = foldButton(() => items.map(([k, label, off]) => ({ disabled: off, label: `${isOn(k) && !off ? '✓ ' : '   '}${label}${off ? ' (n/a)' : ''}`,
-    run: () => { if (off) return; if (k === '__both') f.compareDetectors = !f.compareDetectors; else if (k === 'picked') f.layers.picked = !isOn('picked'); else { f.layers[k] = !f.layers[k]; f.layersTouched = true; } emit(); } })));
-  Object.assign(button.dataset, { items: '1', on }); button.classList.toggle('on', !!on); button.title = 'Confidence band, Rabi envelope, Signal + Ref panel, FFT, peak markers, both detectors';
-  return button;
-}
-
-function toolbar(f) {
-  const d = f.data[f.detector];
-  const fit = f.fit[f.detector];
-  const tt = kindOf(f) === 'tt', light = tt ? lightOf(f) : null;
-  const chips = h('div', { class: 'grow' });
-  if (tt) {
-    const layouts = [['stacked', 'Stacked'], ['shared', 'Shared axis'], ['right', 'Right axis'], ['percent', '% of A'], ['single', 'Active only']].filter(([k]) => f.info.detectors.length > 1 || k === 'single' || k === 'percent');
-    chips.append(either((pick) => pick(layouts, f.info.detectors.length > 1 ? f.tt.layout : (f.tt.layout === 'percent' ? 'percent' : 'single'), (v) => { f.tt.layout = v; emit(); })));
-    chips.append(layerChip(f, 'fit', 'Decay fit', 'dash', { disabled: !fit }),
-      h('button', { class: `chip ${f.tt.showRolling ? 'on' : ''}`, onclick: () => { f.tt.showRolling = !f.tt.showRolling; emit(); } }, h('span', { class: 'sw', style: 'background:var(--text)' }), `Rolling mean ${f.tt.rolling} s`),
-      h('button', { class: `chip ${f.tt.showWindows ? 'on' : ''}`, onclick: () => { f.tt.showWindows = !f.tt.showWindows; emit(); } }, h('span', { class: 'sw', style: 'background:#9B7BEA;height:8px' }), 'Windows A / B'),
-      d?.time?.retries?.length ? h('button', { class: `chip ${f.tt.showRetries ? 'on' : ''}`, onclick: () => { f.tt.showRetries = !f.tt.showRetries; emit(); } }, `Retries ${d.time.retries.length}`) : '',
-      comparisonFiles(f).length > 1 && comparisonFiles(f).every((o) => lightStart(o) !== null) ? h('button', { class: `chip ${f.tt.align !== false ? 'on' : ''}`, 'aria-pressed': String(f.tt.align !== false), title: 'Moves each compared trace so that its 488 comes on when the main trace’s does (from the saved switch log). Off: every trace on its own clock.',
-        onclick: () => { commit('align at 488 on'); f.tt.align = f.tt.align === false; emit(); } }, 'Align 488 on') : '',
-      light?.intervals.length || light?.tracking.length ? h('button', { class: `chip ${f.tt.showEvents ? 'on' : ''}`, title: 'Shades when the 488 was on (blue) and when the stage was being re-centred (amber), from the log saved with the trace',
-        onclick: () => { f.tt.showEvents = !f.tt.showEvents; emit(); } }, h('span', { class: 'sw', style: `background:${light.intervals.length ? '#2A8CFF' : '#E0A400'};height:8px` }), [light.intervals.length ? '488 on' : '', light.tracking.length ? `${light.tracking.length} re-centring${light.tracking.length > 1 ? 's' : ''}` : ''].filter(Boolean).join(' · ')) : '',
-      layerChip(f, 'legend', 'Legend'), fit && f.tt.norm === 'none' && f.tt.layout !== 'percent' ? layerChip(f, 'results', 'Results', null, { title: 'Fitted values of the drawn decays in a box on the plot. Drag it to move it.' }) : '', foldButton());
-  } else {
-    // Only layers this file can show: a chip that could never turn on (no fit yet, no per-point SEM, a single
-    // iteration) is left out instead of sitting greyed out, which keeps the row to one line.
-    const its = d?.iterations, bars = errorBars(d, f.errorSource);
-    chips.append(
-      layerChip(f, 'data', 'Data', filePresentation(f, f).color), fit ? layerChip(f, 'fit', 'Fit', 'dash') : null,
-      bars ? layerChip(f, 'band', `± ${bars.name}${f.errorMode === 'bars' ? ' bars' : ''}`, '#3D5E8C', { tall: true, title: bars.kind === 'shot' ? 'Shot noise of the photon counts saved with every point: the least error the measurement can have. Plot tab: band or bars, and which error.' : 'Standard error of the mean across iterations. Plot tab: band or bars, and which error.' }) : null,
-      fit ? layerChip(f, 'res', 'Residuals') : null, layerChip(f, 'smooth', 'Smoothed', 'var(--text2)'),
-      its?.count > 1 ? h('button', { class: `chip ${f.layers.iter ? 'on' : ''}`, title: sharedLayerTitle(f, 'Show individual iterations (choose which in Process)'),
-        onclick: (e) => { sharedLayerClick(f, e); f.layers.iter = !f.layers.iter; emit(); } }, 'Iterations ', h('span', { class: 'mono dim' }, its.selected.length)) : null,
-      layerChip(f, 'legend', 'Legend'),
-      fit ? (() => { const hidden = f.layers.results && comparisonFiles(f).length > 1 && baseStyle(f.style).results?.whenComparing !== 'show';
-        return layerChip(f, 'results', hidden ? h('span', {}, 'Results ', h('span', { class: 'dim', style: 'font-size:10.5px' }, 'off')) : 'Results', null,
-          { title: hidden ? 'The main file’s results box is hidden while other files are compared. To keep it: Edit plot → Text & results → While comparing files.' : 'Fitted values in a box on the plot. Drag it to move it.' }); })() : null,
-      moreLayers(f, fit));
-  }
-  const tools = h('div', { class: 'grow' },
-    (() => { const n = comparisonFiles(f).length - 1;
-      return h(n ? 'div' : 'frag', n ? { class: 'joined' } : {}, h('button', { class: `btn ${n ? 'primary' : ''}`, title: 'Overlay other files on this plot (independent data/fit/style per file). Also: “+ Compare” on any Library row, or drag files onto the plot.', onclick: () => openOverlayPicker(f) }, n ? `Comparing ${n + 1}…` : 'Compare…'),
-        n ? h('button', { class: 'btn primary', title: 'Main file only: remove every compared file (one Ctrl+Z brings them all back). Files stay open.', 'aria-label': 'Clear comparison', onclick: () => { commit('clear comparison'); S.overlays = []; emit(); toast(`Removed ${n} compared file${n > 1 ? 's' : ''}. Ctrl+Z to bring them back.`); } }, '✕') : null); })(),
-    !tt ? h('button', { class: 'btn', title: 'Choose iterations, fit each iteration, or pool runs', onclick: (e) => {
-      const r = e.currentTarget.getBoundingClientRect();
-      contextMenu(r.left, r.bottom + 4, [
-        { label: 'Choose iterations for mean + fit…', run: () => { f.tab = 'proc'; emit('insp'); } },
-        d?.iterations ? { label: 'Fit each selected iteration', run: () => import('./iterations.js').then((m) => m.runIterationFits(f)) } : null,
-        { label: 'Combine runs (pool iterations)…', run: () => openCombineDialog(f) }]);
-    } }, `Iterations${d?.iterations ? ` ${d.iterations.selected.length}/${d.iterations.count}` : ''} ▾`) : null,
-    !tt && (isNormalizedT1(fit) || isDirectT1(fit)) ? t1DisplayControl(f, true) : null,
-    !tt ? h('label', { class: 'row', style: 'gap:4px', title: 'X-axis display unit (display only; fits stay in native units)' }, h('span', { class: 'dim' }, 'X'),
-      select(unitOptions(f.info.x_unit), f.display.xunit || 'auto', (xunit) => { commit('x display units'); f.display.xunit = xunit; emit(); }, { style: 'width:72px', 'aria-label': 'X unit' })) : null,
-    tt ? seg([['both', 'Line + points'], ['pts', 'Points'], ['line', 'Line']], f.styleMode, (v) => { f.styleMode = v; emit(); })
-      : select([['both', 'Line + points'], ['pts', 'Points'], ['line', 'Line']], f.styleMode, (v) => { f.styleMode = v; emit(); }, { style: 'width:112px', title: 'Data drawing style', 'aria-label': 'Data drawing style' }),
-    kindOf(f) === '1d' ? logXChip(f) : null);
-  // Under the plot only what is switched all the time; drawing style and axis unit are under Look, iterations have their own tool.
-  const quick = h('div', { class: 'quick' }, [...tools.children].filter((el) => el.matches('.joined, .chip') || /^Compar/.test(el.textContent)));
-  return { chips, figure: figureButtons(f), tools, pointer: pointerTools(f), quick };
-}
-function pointerTools(f) {
-  const tt = kindOf(f) === 'tt', map = kindOf(f) === '2d';
-  return h('div', { class: 'end' },
-    tt ? h('button', { class: `btn sm ${f.ttPick === 'a' ? 'primary' : ''}`, title: 'Then drag a box on the plot to set window A', onclick: () => setWindowByDrag(f, 'a') }, 'Set A') : null,
-    tt ? h('button', { class: `btn sm ${f.ttPick === 'b' ? 'primary' : ''}`, title: 'Then drag a box on the plot to set window B', onclick: () => setWindowByDrag(f, 'b') }, 'Set B') : null,
-    h('button', { class: 'ibtn', title: 'Reset view (Ctrl+Home)', onclick: () => resetView(f) }, icon('home')),
-    h('button', { class: `ibtn ${f.tool === 'zoom' || !f.tool ? 'on' : ''}`, title: 'Box zoom (scroll also zooms)', onclick: () => setTool(f, 'zoom') }, icon('zoom')),
-    h('button', { class: `ibtn ${f.tool === 'pan' ? 'on' : ''}`, title: 'Pan', onclick: () => setTool(f, 'pan') }, icon('pan')),
-    tt || map ? null : (f.tool === 'select'
-      ? h('button', { class: 'btn sm primary', title: 'Drag a box around points to exclude them. Click again or press Esc to cancel.', onclick: () => setTool(f, 'zoom') }, icon('edit', 13), 'Drag to exclude · cancel')
-      : h('button', { class: 'ibtn', title: 'Exclude points: drag a box around them (one-shot)', onclick: () => setTool(f, 'select') }, icon('exclude'))),
-    map ? null : h('button', { class: `ibtn ${f.tool === 'measure' ? 'on' : ''}`, title: 'Measure: click two points', onclick: () => { setTool(f, f.tool === 'measure' ? 'zoom' : 'measure'); f.measure = []; } }, icon('measure')));
-}
-function figureButtons(f) {
-  return h('div', { class: 'end' },
-    h('button', { class: `ibtn ${S.editor.open ? 'on' : ''}`, title: 'Edit plot: series, legend, axes, text, style. Right-click for its pages. Double-click titles or the legend on the plot to edit in place.', 'aria-label': 'Edit plot',
-      onclick: () => { S.editor.open = !S.editor.open; if (S.editor.open) setUi({ showTools: true, panelOpen: true }, { redraw: false }); emit(); },
-      oncontextmenu: (e) => { e.preventDefault(); contextMenu(e.clientX, e.clientY, editorTabs(f).map(([tab, label]) => ({ label, run: () => { S.editor.open = true; S.editor.tab = tab; emit(); } }))); } }, icon('edit', 16)),
-    h('button', { class: 'ibtn', title: 'Copy the processed data (and fit, residual) as a tab-separated table', 'aria-label': 'Copy data', onclick: () => copyData(f) }, icon('table', 16)),
-    h('button', { class: 'ibtn', title: 'Copy figure to the clipboard (Ctrl+Shift+C)', 'aria-label': 'Copy figure', onclick: () => copyFigure(f) }, icon('copy', 16)));
-}
-// Chips that do not fit in one row wait under "More", still one click away.
-function foldButton(items = () => []) {
-  return h('button', { class: 'chip fold', title: 'More layers', onclick: (e) => {
-    const r = e.currentTarget.getBoundingClientRect(), hidden = [...e.currentTarget.parentElement.querySelectorAll('.folded')];
-    contextMenu(r.left, r.bottom + 4, [...hidden.map((c) => (c.matches('.chip') ? { label: `${c.classList.contains('on') ? '✓ ' : '   '}${c.textContent.trim()}`, disabled: c.disabled, run: () => c.click() } : null)), ...items()]);
-  } });
-}
-function foldChips(strip) {
-  const row = strip?.querySelector('.grow'), more = row?.querySelector('.fold');
-  if (!more) return;
-  const fit = () => {
-    if (!row.isConnected || row.clientWidth < 60) return;
-    const chips = [...row.children].filter((c) => c !== more && c.matches('.chip')), own = Number(more.dataset.on || 0), always = more.dataset.items === '1';
-    chips.forEach((c) => c.classList.remove('folded')); more.hidden = !always; more.textContent = `More${own ? ` · ${own}` : ''} ▾`;
-    let folded = 0;
-    // what is switched off goes first, from the end
-    for (const c of [...chips].reverse().sort((a, b) => a.classList.contains('on') - b.classList.contains('on'))) { if (row.scrollWidth <= row.clientWidth + 1) break; c.classList.add('folded'); more.hidden = false; folded++; }
-  };
-  fit(); new ResizeObserver(fit).observe(row);
-}
-
-// Log x in one click for scans spaced over decades (T1, long echoes). Offered when every plotted x is above zero.
-function logXChip(f) {
-  const x = f.data[f.detector]?.proc?.x || [], on = !!f.style.x?.log;
-  const positive = x.length > 2 && x.every((v) => v === null || v > 0);
-  if (!on && !positive) return null;
-  return h('button', { class: `chip ${on ? 'on' : ''}`, title: 'Logarithmic x axis (display only; the fit is unchanged)', 'aria-pressed': String(on),
-    onclick: () => { commit('x axis scale'); f.style.x = { ...(f.style.x || {}), log: !on }; f.xrange = null; emit(); } }, 'Log x');
-}
-
-function setTool(f, tool) {
+export function setTool(f, tool) {
   f.tool = tool;
   if (plotEl?.data) Plotly.relayout(plotEl, { dragmode: f.ttPick ? 'select' : tool === 'pan' ? 'pan' : tool === 'select' ? 'select' : 'zoom' });
   emit();
 }
 
 function plotSection(f) {
-  const card = h('section', { class: 'plotcard', 'aria-label': 'Plot', 'data-drop': kindOf(f) !== '2d' ? 'compare' : null }, plotDiv());
-  if (f.fitStale) card.append(h('div', { style: 'position:absolute;right:12px;bottom:10px;z-index:2', class: 'row' },
-    h('span', { class: 'pill WARN' }, 'Fit is from earlier settings'), h('button', { class: 'btn sm', onclick: () => runFit(f) }, 'Refit')));
-  if (f.data[f.detector]?.baseline_note) card.append(h('div', { style: 'position:absolute;left:12px;bottom:8px;z-index:2;color:#4A5262;font-size:11.5px' }, f.data[f.detector].baseline_note));
+  const card = h('section', { class: `plotcard ${asSaved() ? 'as-saved' : ''}`, 'aria-label': 'Plot', 'data-drop': kindOf(f) !== '2d' ? 'compare' : null }, plotDiv());
+  const said = f.data[f.detector]?.baseline_note; if (said) card.append(h('span', { class: 'pc-remark' }, said));
+  if (f.fitStale) card.append(h('div', { class: 'pc-stale' }, h('span', {}, 'The curve is from earlier settings'), btn('Fit again', () => runFit(f), { kind: 'main' })));
   if (kindOf(f) === '2d') {
     const cuts = besideCuts(f) ? null : linecuts(f);
     // Maps keep their shape, so several side by side leave the height free: their cuts go below them, not beside them.
@@ -507,11 +305,8 @@ function drawPlot(f, now = false) {
   else if (k === 'tt') fig = figureTT(f);
   else fig = dressMap(figureMaps(f, displayedOverlay(f)), f);
   if (!fig) return;
-  if (fftEl?.isConnected) {
-    const pk = fig.fftPeak, sampling = fftAvailability(f);
-    fftEl.textContent = f.layers.fft && !sampling.ok ? `FFT unavailable: ${sampling.reason}`
-      : f.layers.fft && pk && Number.isFinite(pk.f) ? `FFT peak ≈ ${fmt(pk.f, 5)} ${pk.unit || ''}` : '';
-  }
+  const pk = fig.fftPeak, sampling = fftAvailability(f), spectrum = k !== '1d' || !f.layers.fft ? '' : !sampling.ok ? `No FFT: ${sampling.reason}` : pk && Number.isFinite(pk.f) ? `FFT peak at ${fmt(pk.f, 5)} ${pk.unit || ''}` : '';
+  const words = asSaved() ? {} : onScreen(fig, f, { map: k === '2d', alone: comparisonFiles(f).length < 2 });
   fig.layout.dragmode = f.ttPick && k === 'tt' ? 'select' : f.tool === 'pan' ? 'pan' : f.tool === 'select' ? 'select' : 'zoom';
   // Only the newest request draws. If the box is not laid out yet, retry each frame: the plot div is reused, so the
   // ResizeObserver alone never fires when it settles at its previous size (the next file then stayed undrawn/stale).
@@ -530,7 +325,8 @@ function drawPlot(f, now = false) {
     Plotly.react(el, fig.data, fig.layout, plotConfig({ edits: { ...plotConfig().edits, titleText: false, axisTitleText: false, legendText: false } }));
     bindPlot(el);
     if (k === '2d') stopGlide(el); else glide(el, before);
-    if (k === '2d') { fitColorbars(el).then(() => { rememberMapRanges(el); drawEdges(f, el, fig.panels); }); drawCuts(f); }
+    if (words.names?.length || k !== '2d') writeOver(f, el, words, spectrum); placeRange(f, el, !asSaved());
+    if (k === '2d') { fitColorbars(el).then(() => { rememberMapRanges(el); drawEdges(f, el, fig.panels); writeOver(f, el, words); }); drawCuts(f); }
   };
   if (now) attempt(); else requestAnimationFrame(attempt);
 }
@@ -637,32 +433,13 @@ function bindPlot(el) {
     hoverRaf = requestAnimationFrame(() => {
       hoverRaf = 0;
       const f = active(), p = hoverEv?.points?.[0];
-      if (!f || !p || !readoutLive || !readoutLive.isConnected) return;
-      let text = null;
-      if (kindOf(f) === '2d') {
-        if (p.data.type !== 'heatmap') return;
-        const parts = [];
-        for (const det of f.info.detectors) {
-          const m = f.data[det]?.map;
-          if (!m) continue;
-          const d = displayMap(m, f.map.swap, f.map.source || 'value');
-          parts.push(`${detLabel(f, det)} ${fmt(d.z[nearest(d.y, p.y)]?.[nearest(d.x, p.x)], 6)}${mapUnitSuffix(f)}`);
-        }
-        const d0 = displayMap(f.data[f.detector].map, f.map.swap);
-        text = [`${friendlyAxis(d0.xl).split(' [')[0]} ${fmt(p.x, 6)}`, `${friendlyAxis(d0.yl).split(' [')[0]} ${fmt(p.y, 6)}`, ...parts].join(' · ');
-      } else {
-        const key = p.data.meta?.key;
-        if (key !== 'data' && !String(key || '').startsWith('tt:')) return;
-        text = `x ${fmt(p.x, 6)} · y ${fmt(p.y, 6)}`;
-      }
-      readoutLive.textContent = text;
-      readoutLive.classList.add('mono');
+      if (!f || p?.data.type !== 'heatmap') return; // a curve says its values beside the pointer
+      const d0 = displayMap(f.data[f.detector].map, f.map.swap), name = (l) => friendlyAxis(l).split(' [')[0].replace(/^Stage /, '').toLowerCase();
+      const values = f.info.detectors.filter((det) => f.data[det]?.map).map((det) => { const d = displayMap(f.data[det].map, f.map.swap, f.map.source || 'value'); return `${detLabel(f, det).replace(/^Detector /, 'D')} ${fmt(d.z[nearest(d.y, p.y)]?.[nearest(d.x, p.x)], 5)}${mapUnitSuffix(f)}`; });
+      sayLive([`${name(d0.xl)} ${fmt(p.x, 5)}`, `${name(d0.yl)} ${fmt(p.y, 5)}`, ...values].join('   ').replaceAll('-', '−'));
     });
   });
-  el.on('plotly_unhover', () => {
-    hoverEv = null;
-    if (readoutLive?.isConnected) { readoutLive.textContent = readoutLive.dataset.def; readoutLive.classList.remove('mono'); }
-  });
+  el.on('plotly_unhover', () => { hoverEv = null; sayLive(null); });
   el.on('plotly_doubleclick', cancelMapClick);
   el.on('plotly_relayout', (ev) => {
     const f = active();
@@ -800,66 +577,24 @@ function dataTable(f) {
   return lines.join('\n');
 }
 
-function copyData(f) {
+export function copyData(f) {
   if (!f.data[f.detector]?.proc) { toast('No processed data to copy yet.'); return; }
   const t = dataTable(f);
   copyText(t, `Data copied (${t.split('\n').length - 1} rows, tab-separated)`);
 }
 
 // Time traces: drag a box on the plot to set window A or B.
-function setWindowByDrag(f, which) {
+export function setWindowByDrag(f, which) {
   f.ttPick = f.ttPick === which ? null : which;
   if (plotEl?.data) Plotly.relayout(plotEl, { dragmode: f.ttPick ? 'select' : (f.tool === 'pan' ? 'pan' : 'zoom') });
   if (f.ttPick) toast(`Drag a box on the plot to set window ${which.toUpperCase()}.`);
   emit();
 }
 
-function readout(f) {
-  const d = f.data[f.detector];
-  const fit = currentResult(f);
-  const row = h('div', { class: 'readout' });
-  readoutLive = null; fftEl = null;
-  if (f.tool === 'measure') {
-    const m = f.measure || [];
-    if (m.length < 2) row.append(h('span', { class: 'muted' }, `Measure: click ${2 - m.length} point${m.length ? '' : 's'} on the plot.`));
-    else row.append(h('span', { class: 'muted' }, 'Δ'), h('span', { class: 'mono' }, `Δx ${fmt(m[1].x - m[0].x, 6)}`), h('span', { class: 'mono' }, `Δy ${fmt(m[1].y - m[0].y, 6)}`),
-      h('span', { class: 'mono dim' }, `slope ${fmt((m[1].y - m[0].y) / (m[1].x - m[0].x), 4)}`), h('button', { class: 'btn sm', onclick: () => { f.measure = []; emit(); } }, 'Clear'));
-    return row;
-  }
-  if (!f.pins.length) {
-    const hint = h('span', { class: 'dim hint-line', title: kindOf(f) === 'tt' ? '' : 'Click a point to pin it · Ctrl-click adds more · Esc clears · double-click a legend label, title or axis title to rename it · Alt-click a legend entry (or Series → Style & legend) to change its appearance · drag the legend/results box to move it · right-click for more' },
-      kindOf(f) === 'tt' ? 'Click a sample to inspect its timing. Set A and Set B mark the two windows.' : 'Click to pin a point · double-click any text to edit · right-click for more');
-    hint.dataset.def = hint.textContent; readoutLive = hint;
-    fftEl = f.layers.fft ? h('span', { class: 'mono' }) : null;
-    row.append(hint, fftEl, h('span', { class: 'sp' }));
-    return row;
-  }
-  const p = f.pins[f.pins.length - 1];
-  if (f.layers.fft && kindOf(f) === '1d') { fftEl = h('span', { class: 'mono' }); row.append(fftEl); }
-  row.append(h('span', { class: 'row', style: 'gap:6px' }, h('span', { style: 'width:9px;height:9px;border-radius:5px;border:2px solid #E0A400;display:inline-block' }), h('span', { class: 'muted' }, f.pins.length > 1 ? `${f.pins.length} pinned` : 'Pinned')),
-    h('span', { class: 'mono' }, `x ${p.x}`), h('span', { class: 'mono' }, `y ${p.y}`));
-  if (kindOf(f) === 'tt') {
-    const det = String(p.key).split(':')[1] || f.detector;
-    const tm = f.data[det]?.time;
-    const retry = tm?.retries?.find((r) => r.index === p.i);
-    const sched = tm?.scheduled?.[p.i], late = tm?.lateness?.[p.i];
-    row.append(h('span', { class: 'mono dim' }, `sample ${p.i + 1} · scheduled ${Number.isFinite(Number(sched)) ? fmt(Number(sched), 5) + ' s' : 'n/a'} · lateness ${Number.isFinite(Number(late)) ? fmt(Number(late), 3) + ' s' : 'n/a'} · ${retry ? `${retry.count} retry` : 'no retry'}`));
-  } else {
-    const bars = errorBars(d, f.errorSource), err = bars?.values[p.i];
-    if (err) row.append(h('span', { class: 'mono dim' }, `± ${fmt(err, 3)} ${bars.name}`));
-    if (fit) { const nativeX = xDisplay(f, comparisonFiles(f)).inverse(p.x); const j = fit.x.findIndex((v) => Math.abs(v - nativeX) < 1e-9 * Math.max(1, Math.abs(v))); if (j >= 0) row.append(h('span', { class: 'mono dim' }, `fit ${fmt(fit.y_fit[j], 6)}`)); }
-    if (f.pins.length > 1) { const q = f.pins[f.pins.length - 2]; row.append(h('span', { class: 'mono dim' }, `Δx ${fmt(p.x - q.x, 6)} · Δy ${fmt(p.y - q.y, 5)}`)); }
-    row.append(h('span', { class: 'sp' }), h('button', { class: 'btn sm', onclick: () => excludePins(f) }, `Exclude ${f.pins.length > 1 ? f.pins.length + ' points' : 'point'}`));
-  }
-  row.append(h('button', { class: 'btn sm', onclick: () => copyText(f.pins.map((q) => `${q.x}\t${q.y}`).join('\n'), 'Pinned values copied') }, 'Copy'),
-    h('button', { class: 'btn sm', onclick: () => { f.pins = []; emit(); } }, 'Clear'));
-  return row;
-}
-
 // ---------------------------------------------------------------- 2D toolbar
 // Choosing "No cut" is respected by later clicks, which then only read out a cell. Until it is chosen, the first
 // click on a map opens a horizontal cut.
-function setCut(f, v) {
+export function setCut(f, v) {
   const M = f.map;
   if (v !== 'none' && v !== 'line' && !M.cursor) M.cursor = peakCell(f, f.detector);
   Object.assign(M, { linecut: v, inspect: v === 'none' }); emit();
@@ -876,50 +611,9 @@ function cutAtButtons(f) {
   const M = f.map, at = (dark) => { M.cursor = peakCell(f, f.detector, dark); if (M.linecut === 'none') M.linecut = 'h'; emit(); };
   return [h('button', { class: 'btn sm', title: 'Put the cursor (and linecuts) on the brightest cell', onclick: () => at(false) }, 'Cut at peak'), h('button', { class: 'btn sm', title: 'Put the cursor (and linecuts) on the darkest cell', onclick: () => at(true) }, 'Cut at dip')];
 }
-// What is changed all the time on a map; colours, limits and pixels are under Map, the rest of the cuts under Cuts.
-function mapToolbar(f) {
-  const M = f.map, places = measuredHere(f), taken = places.reduce((n, p) => n + p.scans.length, 0);
-  const set = (patch) => { Object.assign(M, patch); emit(); };
-  const layouts = [['single', 'Single'], ...(f.info.detectors.length > 1 ? [['side', 'Both']] : crossFileSource(f) ? [['side', 'Both']] : []), ['overlay', 'Overlay'], ['maps+overlay', 'Maps + overlay']];
-  const choose = async (v) => { M.prevLayout = M.layout; M.layout = v; if (v.includes('overlay')) await ensureOverlay(f); emit(); };
-  const cuts = [['none', 'No cut', 'Clicks only read out a cell; no cut is drawn'], ['h', '―', 'Horizontal cut'], ['v', '|', 'Vertical cut'], ['cross', '┼', 'Horizontal and vertical cuts'], ['line', '╱', 'Profile between two clicked points']];
-  const chips = h('div', { class: 'grow' }, seg(layouts, M.layout, choose), h('div', { class: 'cutseg' }, seg(cuts, M.linecut, (v) => setCut(f, v))),
-    h('label', { class: 'row cmap', title: 'Colormap' }, h('span', { class: 'cm on', style: `background:linear-gradient(90deg,${CMAP_GRADIENT[M.cmap] || CMAP_GRADIENT.viridis})` }), select(COLORMAPS, M.cmap, (v) => set({ cmap: v }), { 'aria-label': 'Colormap' })),
-    taken ? h('button', { class: `chip ${M.showMeasured ? 'on' : ''}`, 'aria-pressed': String(!!M.showMeasured), onclick: () => set({ showMeasured: !M.showMeasured }),
-      title: `Mark where ${taken} other scan${taken === 1 ? '' : 's'} of this folder ${taken === 1 ? 'was' : 'were'} taken on this map (${kinds(places.flatMap((p) => p.scans))}).\nFrom the stage position each file recorded at its start; drift between the scans is not corrected.\nClick a marker to open its scan.` }, `Measured here ${taken}`) : null, foldButton());
-  return { chips, figure: figureButtons(f), pointer: pointerTools(f), quick: null };
-}
 const COLORMAPS = ['viridis', 'parula', 'cividis', 'magma', 'inferno', 'plasma', 'turbo', 'coolwarm', 'RdBu', 'gray'];
 
 const swapLabel = (f) => { const m = f.data[f.detector]?.map; return m ? `${friendlyAxis(m.x_label).split(' [')[0]} / ${friendlyAxis(m.y_label).split(' [')[0]}` : 'axes'; };
-
-function mapReadout(f) {
-  const cuts = linecuts(f);
-  const row = h('div', { class: 'readout' });
-  readoutLive = null;
-  if (f.map.linecut === 'line') {
-    const L = f.map.line || [];
-    const dd = displayMap(f.data[f.detector].map, f.map.swap);
-    const nm = (l) => friendlyAxis(l).split(' [')[0];
-    if (L.length < 2) row.append(h('span', { class: 'muted' }, L.length ? 'Click the second point on the map' : 'Click two points on the map'));
-    else row.append(h('span', { class: 'muted' }, 'Line'), h('span', { class: 'mono' }, `length ${fmt(lineLength(L), 6)} (axis units)`),
-      h('span', { class: 'mono dim' }, `(${nm(dd.xl)}, ${nm(dd.yl)}): (${fmt(L[0][0], 6)}, ${fmt(L[0][1], 6)}) to (${fmt(L[1][0], 6)}, ${fmt(L[1][1], 6)})`));
-    row.append(h('span', { class: 'sp' }), h('button', { class: 'btn sm', onclick: () => { f.map.cursor = null; f.map.line = null; f.map.linecut = 'none'; emit(); } }, 'Clear'));
-    return row;
-  }
-  if (!f.map.cursor) {
-    const hint = h('span', { class: 'dim hint-line', title: f.map.inspect ? 'Click the map to read out a cell · scroll to zoom · drag to box-zoom · double-click or Ctrl+Home resets. Choose Horiz., Vert. or Both to draw cuts.' : 'Click the map to pin a cell and draw linecuts · scroll to zoom · drag to box-zoom · double-click or Ctrl+Home resets' }, `${f.map.inspect ? 'Click to read out a cell' : 'Click to pin a cell + linecuts'} · drag to zoom · double-click resets`);
-    hint.dataset.def = hint.textContent; readoutLive = hint;
-    row.append(hint, h('span', { class: 'sp' })); return row;
-  }
-  const m = f.data[f.detector].map;
-  const d = displayMap(m, f.map.swap);
-  row.append(h('span', { class: 'muted' }, 'Cursor'), h('span', { class: 'mono' }, `${friendlyAxis(d.xl).split(' [')[0]} ${f.map.cursor[0]}`), h('span', { class: 'mono' }, `${friendlyAxis(d.yl).split(' [')[0]} ${f.map.cursor[1]}`));
-  (cuts || f.info.detectors.map((det) => ({ det, label: detLabel(f, det), value: (() => { const dd = displayMap(f.data[det].map, f.map.swap); return dd.z[nearest(dd.y, f.map.cursor[1])][nearest(dd.x, f.map.cursor[0])]; })() })))
-    .forEach((c) => row.append(h('span', { class: 'mono' }, `${c.label} ${fmt(c.value, 6)}${mapUnitSuffix(f)}`)));
-  row.append(h('span', { class: 'sp' }), h('button', { class: 'btn sm', onclick: () => { f.map.cursor = null; f.map.line = null; f.map.linecut = 'none'; emit(); } }, 'Clear'));
-  return row;
-}
 
 export function mapRequest(f) {
   const M = f.map;
@@ -997,6 +691,7 @@ function keepScroll(f, insp, key) {
 }
 
 export function renderInspector(f, insp) {
+  refitSoon(f);
   const k = kindOf(f), tabs = TABS[k], u = S.ui;
   if (!tabs.some(([t]) => t === f.tab)) f.tab = sectionOf(k, lastSection[k])?.[1] || tabs[0][0];
   const tabRow = (cls) => h('div', { class: cls, role: 'tablist' }, tabs.map(([t, l]) => h('button', { class: f.tab === t ? 'on' : '', role: 'tab', onclick: () => { f.tab = t; f.sect = null; emit('insp'); } }, l)));
@@ -1246,6 +941,8 @@ function fitTab(f) {
   const out = h('div', { style: 'display:flex;flex-direction:column;gap:12px' });
   const generic = [['Auto', fam === 'CustomSequence' ? 'None · plot only' : `Auto · ${fam}`], ['GaussianPeaks', 'Gaussian peaks'], ['CustomModel', 'Custom expression']];
   if (kindOf(f) === 'tt') generic.splice(0, 1, ['Auto', 'TimeTraceDecay · background + A·exp(−t/τ)']);
+  out.append(field('Experiment', select([['', `${typeName(f.info.type)} (from the file)`], ...['Ramsey', 'Rabi', 'SpinEcho', 'DynamicDecoupling', 'T1', 'ODMR', 'DEERFrequency', 'DEERDuration', 'DEERDecay', 'DEERPosition', 'LineScan', 'TimeTrace'].map((t) => [t, typeName(t)])],
+    s.experiment, (v) => { commit('experiment'); s.experiment = v; emit(); }, { title: 'What the file says; another type changes the family of models.' })));
   out.append(field('Model', select(generic, s.model, (v) => set({ model: v }))));
   if (fam === 'ODMR' && kindOf(f) === '1d') out.append(displayControls(f));
   if (fam === 'CustomSequence') out.append(levelCard(f), h('div', { class: 'note' }, `The saved sequence swept ${f.info.metadata?.swept_pulse ? `“${f.info.metadata.swept_pulse}”` : 'no RF pulse'}, so no standard model applies. Pick an experiment above the plot, or a model here, to fit it anyway. The Info tab draws the sequence.`));

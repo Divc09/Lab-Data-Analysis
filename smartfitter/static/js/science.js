@@ -9,7 +9,8 @@ import { filePresentation, comparisonFiles } from './seriescontrol.js';
 import { displayUnit, displayValue, parameterUnit, prettyUnit, unitGroup, unitScale, xDisplay } from './unitdisplay.js';
 
 const sci = (f) => (f._sci = f._sci || {});
-export function historicalToolNote(f) {
+// Results of the tools (bootstrap, steps, drift, …) that were made with other settings than the ones shown now.
+export function outdatedTools(f) {
   const records = [
     ...Object.values(f.boot || {}).map((b) => b.res),
     ...Object.values(f.peakPick || {}),
@@ -20,9 +21,7 @@ export function historicalToolNote(f) {
     f._sci?.tt?.drift,
   ].filter(Boolean);
   const stale = records.filter((r) => !resultFreshness(f, r, r.analysis?.descriptor.detector || f.detector).fresh);
-  return stale.length
-    ? warn(`${stale.length} scientific result(s) are historical or unverified. Rerun their tools for this analysis.`)
-    : null;
+  return stale.length;
 }
 const spin = () => h('span', { class: 'spinner' });
 const card = (...kids) => h('div', { class: 'card pad', style: 'display:flex;flex-direction:column;gap:8px' }, ...kids);

@@ -32,9 +32,10 @@ export function keyFact(p, i) {
   if (found) return found;
   if (target > 0 && done < target) return `${done} of ${target} iterations`;
   if (i.grid) return mapSize(i).split(' · ').pop();
-  if (i.type === 'TimeTrace') return change(i) || `${i.points} points`;
+  const n = i.points ?? f?.data[f.detector]?.raw?.x?.length;
+  if (i.type === 'TimeTrace') return change(i) || (n ? `${n} points` : '');
   if (done > 1) return `${done} iterations`;
-  return i.points ? `${i.points} points` : '';
+  return n ? `${n} points` : '';
 }
 // Colour of the dot on a picture, and what it means. Nothing is marked when nothing needs a look.
 function mark(p, i) {
