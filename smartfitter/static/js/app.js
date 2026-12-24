@@ -1,8 +1,8 @@
 // Application shell: top bar, library, routing, keyboard shortcuts, drag & drop, folder watching.
 import { call, onBusy, busyState } from './api.js';
-import { S, emit, subscribe, active, openFile, reloadFile, followFinalFile, undo, redo, canUndo, canRedo, sessionDoc, applySession, detLabel, addOverlay, removeOverlay, addCompareItem, compareFile, isDirty, markClean, commit, byAcquisition, useCustomCompare } from './state.js';
+import { S, emit, subscribe, active, openFile, reloadFile, followFinalFile, undo, redo, canUndo, canRedo, sessionDoc, applySession, detLabel, addOverlay, removeOverlay, addCompareItem, compareFile, isDirty, markClean, commit, commitFigure, byAcquisition, useCustomCompare } from './state.js';
 import { filePresentation, makePrimary } from './seriescontrol.js';
-import { h, mount, icon, toast, modal, contextMenu, fmt, fmtTime, fmtDate, basename, dirname, tag, debounce, statusLine } from './util.js';
+import { h, mount, icon, toast, modal, contextMenu, fmt, fmtTime, fmtDate, basename, dirname, tag, debounce, statusLine, reportError } from './util.js';
 import { renderAnalyze, renderInspector, runFit, runFitScoped, saveResults, copyFigure, resetView, ALT_TABS, kindOf, currentFigure } from './analyze.js';
 import { renderCompare, hasCompareTrend, hasCompareOverlay, saveCompareTrend, copyCompareOverlay } from './compare.js';
 import { renderFigure, exportFigure } from './figure.js';
@@ -508,6 +508,16 @@ function panelWidth(name) {
 }
 // Unsaved (responsive) panel widths follow the window as it is resized, not only on the next unrelated render.
 window.addEventListener('resize', debounce(() => applyPanelWidths(), 120));
+
+// An action that fails outside a server call must not fail silently. Server errors are already in the tray, and the
+// two notices below only say that a plot was hidden or resized while it was drawing.
+const HARMLESS = /ResizeObserver loop|Resize must be passed a displayed plot/;
+function reportUncaught(err, message = err?.message) {
+  if (!message || err?.reported || HARMLESS.test(message)) return;
+  reportError({ title: 'Action failed', message, trace: err?.stack || '' });
+}
+window.addEventListener('unhandledrejection', (e) => reportUncaught(e.reason, typeof e.reason === 'string' ? e.reason : e.reason?.message));
+window.addEventListener('error', (e) => reportUncaught(e.error, e.message));
 function applyPanelWidths() {
   const lib = els.lib, insp = els.insp;
   if (lib && !lib.classList.contains('rail')) { const w = `${panelWidth('library')}px`; lib.style.width = w; lib.style.flexBasis = w; }
@@ -941,6 +951,7 @@ window.addEventListener('drop', async (e) => {
       else { for (const p of files) { const f=await openFile(p,{primary:false}); addCompareItem(f); } }
     } else if (zone === 'figure') {
       const prev = S.primary, { addCurrentPlot } = await import('./figure.js');
+      commitFigure('add figure panels');
       try { for (const p of files) { await openFile(p, { primary: false }); S.primary = p; await addCurrentPlot({ quiet: true, overlays: [] }); } }
       finally { S.primary = prev; }
       toast(`Added ${files.length} figure panel${files.length === 1 ? '' : 's'}.`, 'ok');

@@ -342,7 +342,7 @@ function toolbar(f) {
         d?.iterations ? { label: 'Fit each selected iteration', run: () => import('./iterations.js').then((m) => m.runIterationFits(f)) } : null,
         { label: 'Combine runs (pool iterations)…', run: () => openCombineDialog(f) }]);
     } }, `Iterations${d?.iterations ? ` ${d.iterations.selected.length}/${d.iterations.count}` : ''} ▾`) : null,
-    !tt && (isNormalizedT1(fit) || isDirectT1(fit)) ? t1DisplayControl(f) : null,
+    !tt && (isNormalizedT1(fit) || isDirectT1(fit)) ? t1DisplayControl(f, true) : null,
     !tt ? h('label', { class: 'row', style: 'gap:4px', title: 'X-axis display unit (display only; fits stay in native units)' }, h('span', { class: 'dim' }, 'X'),
       select(unitOptions(f.info.x_unit), f.display.xunit || 'auto', (xunit) => { commit('x display units'); f.display.xunit = xunit; emit(); }, { style: 'width:78px', 'aria-label': 'X unit' })) : null,
     tt ? seg([['both', 'Line + points'], ['pts', 'Points'], ['line', 'Line']], f.styleMode, (v) => { f.styleMode = v; emit(); })
@@ -912,13 +912,18 @@ function resultHeader(f) {
     key.length ? h('div', { class: 'mono ellip' }, `${key.join(' · ')} · R² ${fmt(fit.r2, 4)}`) : h('div', { class: 'mono' }, `R² ${fmt(fit.r2, 4)}`));
 }
 
-function t1DisplayControl(f) {
+// chip: one on/off button for the toolbar; the Plot tab spells out both choices.
+function t1DisplayControl(f, chip = false) {
   const fit = f.fit[f.detector], direct = isDirectT1(fit), n = direct || t1Normalization(fit);
-  return seg([['original', 'Original units'], ['normalized', direct ? 'Plot as decay' : 'Normalized 1 − data']], displaySpace(f), (v) => {
+  const label = direct ? 'Plot as decay' : 'Normalized 1 − data', shown = displaySpace(f);
+  const set = (v) => {
     commit('T1 display units'); f.display = { ...f.display, t1: v }; f.yrange = null;
     if (f.style.y) { f.style.y.min = null; f.style.y.max = null; }
     emit();
-  }, { disabled: n ? [] : ['original'] });
+  };
+  if (chip) return h('button', { class: `chip ${shown === 'normalized' ? 'on' : ''}`, 'aria-pressed': String(shown === 'normalized'), disabled: !n && shown === 'normalized',
+    title: 'Display only: on shows the T1 as a decay, off shows the original units', onclick: () => set(shown === 'normalized' ? 'original' : 'normalized') }, label);
+  return seg([['original', 'Original units'], ['normalized', label]], shown, set, { disabled: n ? [] : ['original'] });
 }
 
 function overlaysCard(f) {
@@ -951,7 +956,7 @@ function overlaysCard(f) {
       h('tr', {}, h('th', {}, 'File / detector'), h('th', {}, 'T1 ± error'), h('th', {}, 'Unit')),
       rows.map(({ o, det, r, t1 }) => h('tr', { title: `${o.path}\n${r?.selection || 'Not fit'}${o.fitStale ? '\nFit is from earlier settings' : ''}` },
         h('td', { class: 'txt', style: 'max-width:145px;overflow-wrap:anywhere' }, `${o.info.name} · ${detLabel(o, det)}`),
-        h('td', {}, t1 ? displayValue(t1.value, t1.error, t1.unit || o.info.x_unit || 'ns', filePresentation(f, o)).text : 'Not fit'), h('td', {}, t1 ? displayValue(t1.value, t1.error, t1.unit || o.info.x_unit || 'ns', filePresentation(f, o)).unit : '—')))) : null);
+        h('td', {}, t1 ? displayValue(t1.value, t1.error, t1.unit || o.info.x_unit || 'ns', filePresentation(f, o)).text : 'Not fit'), h('td', {}, t1 ? prettyUnit(displayValue(t1.value, t1.error, t1.unit || o.info.x_unit || 'ns', filePresentation(f, o)).unit) : '—')))) : null);
 }
 
 // ---- ODMR display controls (rendering lives in plot1d.js; stored in f.display = { invert, xscale, xoffset })
@@ -1506,13 +1511,15 @@ function reportFigure(f, fig, fit) {
 function infoTab(f) {
   const i = f.info;
   const meta = i.metadata || {};
-  const rows = [['File', i.path], ['Type', i.type], ['Scan', i.dim], ['Axes', (i.axes || []).join(', ')], ['Detectors', i.detectors.map((d) => detLabel(f, d)).join(', ')], ['Units', i.unit || '–']];
+  const rows = [['Type', i.type], ['Scan', i.dim], ['Axes', (i.axes || []).join(', ')], ['Detectors', i.detectors.map((d) => detLabel(f, d)).join(', ')], ['Units', i.unit || '–']];
   f.sample = f.sample || {};
   const sm = (key, label, props = {}) => field(label, input(f.sample[key] ?? '', (v) => { commit('sample'); f.sample[key] = v; emit('insp'); }, props));
   const notes = h('textarea', { class: 'field', rows: 3 }, f.sample.notes || '');
   notes.addEventListener('change', () => { f.sample.notes = notes.value; });
   notes.addEventListener('keydown', (e) => e.stopPropagation());
   return h('div', { style: 'display:flex;flex-direction:column;gap:12px' },
+    h('div', { class: 'f' }, h('span', { class: 'lbl' }, 'File'), h('div', { class: 'mono file-path' }, i.path),
+      h('div', { class: 'row' }, h('button', { class: 'btn sm', onclick: () => call('reveal', { path: f.path }) }, 'Show in folder'), h('button', { class: 'btn sm', onclick: () => copyText(f.path, 'Path copied') }, 'Copy path'))),
     h('div', { class: 'f' }, h('span', { class: 'lbl' }, 'Sample (saved with the session and in results JSON)'),
       h('div', { class: 'g2' }, sm('id', 'Sample ID'), sm('condition', 'Condition')),
       h('div', { class: 'g2' }, sm('power', 'Power'), sm('date', 'Date', { placeholder: 'YYYY-MM-DD' })),
@@ -1523,8 +1530,7 @@ function infoTab(f) {
     Object.keys(i.detector_errors || {}).length ? h('div', { class: 'note', style: 'color:var(--bad)' }, Object.entries(i.detector_errors).map(([k, v]) => `${k}: ${v}`).join('\n')) : null,
     matParamsCard(f),
     h('details', { open: true }, h('summary', {}, `File metadata (${Object.keys(meta).length})`),
-      h('div', { class: 'kv', style: 'margin-top:6px' }, Object.entries(meta).flatMap(([k, v]) => [h('span', { class: 'k' }, k), h('span', { class: 'v', style: 'font-size:11px' }, String(v))]))),
-    h('div', { class: 'row' }, h('button', { class: 'btn sm', onclick: () => call('reveal', { path: f.path }) }, 'Show in folder'), h('button', { class: 'btn sm', onclick: () => copyText(f.path, 'Path copied') }, 'Copy path')));
+      h('div', { class: 'kv', style: 'margin-top:6px' }, Object.entries(meta).flatMap(([k, v]) => [h('span', { class: 'k' }, k), h('span', { class: 'v', style: 'font-size:11px' }, String(v))]))));
 }
 
 // Acquisition settings exactly as saved in the .mat (params / scanInfo / metadata); read on first open, no interpretation.

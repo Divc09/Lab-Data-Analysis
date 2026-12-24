@@ -371,7 +371,22 @@ export function commit(label = '') {
   redoStack.length = 0;
 }
 
+// The Figure page has no active file to snapshot: its undo step is the panel list and layout. Call before the change.
+const figureSnap = () => ({ ...S.figure, panels: S.figure.panels.map((p) => ({ ...p })) });
+export function commitFigure(label) {
+  markDirty();
+  undoStack.push({ label, figure: figureSnap() });
+  if (undoStack.length > 80) undoStack.shift();
+  redoStack.length = 0;
+}
+
 async function restore(entry, into) {
+  if (entry.figure) {
+    into.push({ label: entry.label, figure: figureSnap() });
+    S.figure = entry.figure;
+    emit();
+    return;
+  }
   const f = S.files[entry.path];
   if (!f) return;
   into.push({ label: entry.label, ...snap(f) });
@@ -387,8 +402,8 @@ async function restore(entry, into) {
   await syncOverlays(f);
   emit();
 }
-export async function undo() { const e = undoStack.pop(); if (e) { await restore(e, redoStack); toast(`Undid ${e.label || 'change'}`); } }
-export async function redo() { const e = redoStack.pop(); if (e) { await restore(e, undoStack); toast(`Redid ${e.label || 'change'}`); } }
+export async function undo() { const e = undoStack.pop(); if (e) { await restore(e, redoStack); toast(`Undid ${e.label || 'change'}`, 'ok'); } }
+export async function redo() { const e = redoStack.pop(); if (e) { await restore(e, undoStack); toast(`Redid ${e.label || 'change'}`, 'ok'); } }
 export const canUndo = () => undoStack.length > 0;
 export const canRedo = () => redoStack.length > 0;
 // A replaced workspace starts a new history: undo must never restore another session's state.

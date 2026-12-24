@@ -234,6 +234,11 @@ details[open] > summary::before { content: '▾ '; }
 .prow { display: flex; align-items: center; gap: 10px; padding: 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); cursor: grab; }
 .prow.drag { opacity: .5; }
 .thumb { width: 64px; height: 42px; border-radius: 4px; background: #fff; flex: none; object-fit: contain; }
+.thumb-btn { padding: 0; border: 0; background: none; flex: none; line-height: 0; border-radius: 4px; cursor: pointer; }
+.thumb-btn:hover { box-shadow: 0 0 0 2px var(--accent); }
+.link-btn { padding: 0; margin-top: 2px; border: 0; background: none; color: var(--text3); font: inherit; font-size: 11px; text-align: left; cursor: pointer; }
+.link-btn:hover { color: var(--text); text-decoration: underline; }
+.link-btn.warn, .note.warn { color: var(--warn); }
 .ctx { position: fixed; z-index: 55; background: var(--panel); border: 1px solid var(--line2); border-radius: 8px; padding: 4px; min-width: 200px; box-shadow: 0 10px 30px rgba(0,0,0,.45); }
 .ctx button { display: flex; width: 100%; text-align: left; padding: 7px 10px; border: 0; background: transparent; border-radius: 5px; cursor: pointer; gap: 8px; justify-content: space-between; }
 .ctx button:hover { background: var(--sel); }
@@ -273,6 +278,8 @@ body.resizing { cursor: col-resize; user-select: none; }
 .iteration-checks { display: grid; grid-template-columns: repeat(auto-fill,minmax(55px,1fr)); gap: 5px; max-height: 190px; overflow: auto; }
 .iteration-checks .ck { padding: 3px 5px; border: 1px solid var(--line); border-radius: 4px; }
 .iteration-card > summary { cursor: pointer; font-weight: 600; }
+.iteration-card > :not(summary) + * { margin-top: 8px; }
+.file-path { font-size: 11.5px; overflow-wrap: anywhere; user-select: text; }
 .iteration-source-list { max-height: 130px; overflow: auto; font-size: 11px; overflow-wrap: anywhere; }
 .iteration-results-modal { width: min(1120px,94vw); max-width: 94vw; }
 .iteration-results, .combine-dialog { display: flex; flex-direction: column; gap: 10px; }

@@ -27,6 +27,7 @@ export async function call(name, args = {}, { quiet = false, label = '', retry =
     }
     return body.result;
   } catch (err) {
+    err.reported = !quiet;
     if (!quiet) reportError({ title: label || name, message: err.message, trace: err.trace || '', context: { call: name, path: args.path, detector: args.detector, mode: args.mode }, retry });
     console.error(name, err, err.trace || '');
     throw err;

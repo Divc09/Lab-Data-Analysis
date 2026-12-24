@@ -1,7 +1,7 @@
 // Day workspace: everything acquired in the current library folder, grouped by experiment type in order of
 // acquisition start (from the file name when it carries a time, else the save time), with batch fitting and a summary.
 import { call } from './api.js';
-import { S, emit, openFile, acquisitionTime, byAcquisition } from './state.js';
+import { S, emit, openFile, acquisitionTime, byAcquisition, commitFigure } from './state.js';
 import { h, mount, fmt, fmtPm, fmtDate, fmtTime, toast, basename, tag, TAG_COLORS } from './util.js';
 import { displayValue } from './unitdisplay.js';
 import { resultLines } from './plotstyle.js';
@@ -110,18 +110,15 @@ async function fitAll(files) {
 }
 
 async function addAllPlots(rows) {
-  const prev = S.primary;
+  const prev = S.primary, fitted = rows.filter((s) => s.value || s.value === 0);
+  if (!fitted.length) { toast('No fitted files to add.'); return; }
+  commitFigure('add day plots');
   D.adding = true; emit();
-  let n = 0;
   try {
-    for (const s of rows) {
-      if (!s.value && s.value !== 0) continue;
-      S.primary = s.path;
-      await addCurrentPlot();
-      n++;
-    }
+    // Each file on its own: the comparison open in Analyze belongs to another plot.
+    for (const s of fitted) { S.primary = s.path; await addCurrentPlot({ quiet: true, overlays: [] }); }
   } finally { S.primary = prev; D.adding = false; emit(); }
-  if (!n) toast('No fitted files to add.');
+  toast(`Added ${fitted.length} panel${fitted.length === 1 ? '' : 's'} to the figure.`, 'ok');
 }
 
 // ------------------------------------------------------------------ view
