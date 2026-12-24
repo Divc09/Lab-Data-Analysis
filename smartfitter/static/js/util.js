@@ -281,7 +281,10 @@ export const TAG_COLORS = {
   XY: ['#2A2240', '#C9B6FF'], TT: ['#33261E', '#F2B48C'], RH: ['#1E2A3A', '#9CC8F0'], SEQ: ['#2B2F38', '#C9D1DD'], '?': ['#3A1B1B', '#FF8A80'],
 };
 // Type names as shown; the others read well as they are.
-export const typeName = (t) => ({ CustomSequence: 'Custom sequence' }[t] || t);
+// Experiment types in words; the code names stay in files and settings.
+const TYPE_NAMES = { CustomSequence: 'Custom sequence', Scan2D: '2D map', LineScan: 'Line scan', TimeTrace: 'Time trace', SpinEcho: 'Spin echo', DynamicDecoupling: 'Dynamical decoupling',
+  DEERFrequency: 'DEER frequency', DEERDuration: 'DEER duration', DEERDecay: 'DEER decay', DEERPosition: 'DEER position', Unreadable: 'No readable data' };
+export const typeName = (t) => TYPE_NAMES[t] || t;
 export function tag(t) {
   const [bg, fg] = TAG_COLORS[t] || ['#2A2F3A', '#C9D1DD'];
   return h('span', { class: 'tag', style: { background: bg, color: fg } }, t || '…');

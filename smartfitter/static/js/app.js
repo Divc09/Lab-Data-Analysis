@@ -207,7 +207,13 @@ const flushPeeks = debounce(async () => {
   // A map offers the scans taken on it, which are only known once the folder has been read.
   else if (S.view === 'analyze' && active()?.info.dim === 'scan2d') emit();
 }, 30);
-function requestPeeks(paths) { paths.filter((p) => !S.library.peeks[p]).forEach((p) => peekQueue.add(p)); flushPeeks(); }
+// The latest request is read first: it is what is on the screen now.
+export function requestPeeks(paths) {
+  const waiting = [...peekQueue];
+  peekQueue.clear();
+  [...paths.filter((p) => !S.library.peeks[p]), ...waiting].forEach((p) => peekQueue.add(p));
+  flushPeeks();
+}
 
 function fileMatches(p, info) {
   const lib = S.library;
@@ -233,7 +239,7 @@ function statusChips(p, info, f, checkpointOf) {
   const failed = Object.keys(f?.info?.detector_errors || {});
   if (failed.length) chips.push(['bad', `${failed.map((d) => detLabel(f, d)).join(', ')} failed`, Object.values(f.info.detector_errors).join('\n')]);
   const [done, target] = String(info.iterations || '').split('/').map(Number);
-  if (Number.isFinite(done) && Number.isFinite(target) && target > 0 && done < target) chips.push(['warn', `partial ${done}/${target}`, 'Run stopped or still acquiring: fewer iterations than planned']);
+  if (Number.isFinite(done) && Number.isFinite(target) && target > 0 && done < target) chips.push(['warn', `partial ${done}/${target}`, info.stopped ? `Stopped early: ${info.stopped}` : 'Run stopped or still acquiring: fewer iterations than planned']);
   if (checkpointOf) chips.push(['dim', 'checkpoint', `Checkpoint of ${checkpointOf}: its iterations are also in the final file, so do not pool both`]);
   else if (isCheckpoint(basename(p))) chips.push(['dim', 'checkpoint', 'Checkpoint; no final file for this run in this folder yet']);
   return chips.map(([kind, text, title]) => h('span', { class: `chip-s ${kind}`, title }, text));
@@ -257,7 +263,7 @@ function fileRow(p, meta, { checkpointOf = null, child = false } = {}) {
   else if (info.points) sub.push(`${info.points} pts`);
   if ((Array.isArray(info.detectors) ? info.detectors.length : info.detectors) > 1) sub.push('2 detectors');
   if (info.iterations && info.iterations !== '/') sub.push(`${info.iterations} it`);
-  if (info.error) sub.push('unreadable');
+  if (info.error) sub.push(info.stopped ? 'no data, stopped early' : 'unreadable');
   const chips = statusChips(p, info, f, checkpointOf);
   return h('div', {
     class: `frow ${isPrimary ? 'sel primary' : ''} ${inComparison ? 'compared' : ''} ${libSelected.has(p) ? 'multi-sel' : ''} ${newer ? 'newfile' : ''} ${checkpointOf || child ? 'cp-child' : ''}`,

@@ -1,4 +1,4 @@
-// Day workspace: everything acquired in the current library folder, grouped by experiment type in order of
+// Day workspace: what was acquired in the current library folder on one day (or all of them), grouped by experiment type in order of
 // acquisition start (recorded in the file, else from its name, else the save time), with batch fitting and a summary.
 import { call } from './api.js';
 import { S, emit, openFile, acquisitionTime, commitFigure } from './state.js';
@@ -9,7 +9,8 @@ import { runFit, kindOf } from './analyze.js';
 import { addCurrentPlot } from './figure.js';
 import { copyText } from './export.js';
 
-const D = { fitting: '', adding: false, onlyFitted: false };
+const D = { fitting: '', adding: false, onlyFitted: false, day: null, folder: null }; // day: a dayKey, 'all', or null for the newest
+const dayFiles = () => shownDay(folderFiles());
 const daySummaryRows = () => dayFiles().map(summaryOf).filter((s) => !D.onlyFitted || s.value !== null);
 export const hasDaySummary = () => !!daySummaryRows().length;
 export const saveDaySummary = () => saveCsv(daySummaryRows());
@@ -32,7 +33,36 @@ function rangeText(a, b, always = false) {
   return a === b ? first : `${first} – ${same ? '' : `${fmtDate(b)} `}${fmtTime(b)}`;
 }
 
-function dayFiles() {
+const dayOf = (r) => dayKey(r.start.t);
+// Days of the folder, oldest first, with their number of files.
+export function daysOf(files) {
+  const days = new Map();
+  files.forEach((r) => days.set(dayOf(r), { key: dayOf(r), t: days.get(dayOf(r))?.t ?? r.start.t, n: (days.get(dayOf(r))?.n || 0) + 1 }));
+  return [...days.values()];
+}
+function currentDay(days) {
+  if (D.folder !== S.library.folder) { D.folder = S.library.folder; D.day = null; }
+  return D.day === 'all' ? 'all' : days.some((d) => d.key === D.day) ? D.day : days[days.length - 1]?.key;
+}
+function shownDay(files) {
+  const day = currentDay(daysOf(files));
+  return day === 'all' ? files : files.filter((r) => dayOf(r) === day);
+}
+function dayPicker(all) {
+  const days = daysOf(all);
+  if (days.length < 2) return null;
+  const at = currentDay(days), i = days.findIndex((d) => d.key === at), go = async (key) => {
+    D.day = key; emit();
+    (await import('./app.js')).requestPeeks(shownDay(all).map((r) => r.path)); // the chosen day before the rest of the folder
+  };
+  const step = (by, label) => h('button', { class: 'btn sm', title: label, 'aria-label': label, disabled: at === 'all' || !days[i + by] || !!D.fitting, onclick: () => go(days[i + by].key) }, by < 0 ? '‹' : '›');
+  return h('div', { class: 'row', style: 'gap:4px' }, step(-1, 'Previous day'),
+    h('select', { class: 'field', style: 'flex:1;min-width:0', 'aria-label': 'Day', disabled: !!D.fitting, onchange: (e) => go(e.target.value) },
+      days.slice().reverse().map((d) => h('option', { value: d.key, selected: d.key === at }, `${fmtDate(d.t)} (${d.n})`)), h('option', { value: 'all', selected: at === 'all' }, `All ${days.length} days (${all.length})`)),
+    step(1, 'Next day'));
+}
+
+function folderFiles() {
   const lst = S.library.listing;
   if (!lst) return [];
   // Rehone_* run scans (listed under their parent folder in the Library) belong to the same day's timeline.
@@ -45,8 +75,8 @@ function dayFiles() {
 function summaryOf(row) {
   const f = S.files[row.path];
   const info = row.info || {};
-  const out = { time: row.start.t, saved: row.mtime, from: row.start.from, path: row.path, name: basename(row.path), type: typeName(info.type) || 'Not read yet', tag: info.tag, qty: '', value: null, err: null, unit: '', r2: null, status: '', lines: [] };
-  if (info.error) { out.status = 'unreadable'; return out; }
+  const out = { time: row.start.t, saved: info.ended ?? row.mtime, level: info.level, stopped: info.stopped || (info.run_status === 'aborted' ? 'reason not recorded' : ''), from: row.start.from, path: row.path, name: basename(row.path), type: typeName(info.type) || 'Not read yet', kind: info.type || '', tag: info.tag, qty: '', value: null, err: null, unit: '', r2: null, status: '', lines: [] };
+  if (info.error) { out.status = info.stopped ? 'no data' : 'unreadable'; return out; }
   if (info.dim === 'scan2d') { out.status = '2D map (not fitted here)'; return out; }
   const fit = f?.fit?.[f.detector];
   if (!fit) { out.status = f && (f.info.fit_allowed === false || f.info.type === 'LineScan') && f.fitSpec.model !== 'GaussianPeaks' ? 'plot-only' : 'not fitted'; return out; }
@@ -62,11 +92,13 @@ function summaryOf(row) {
 const timeTitle = (s) => (s.from ? `Started ${fmtDate(s.time)} ${fmtTime(s.time)} (${s.from === 'recorded' ? 'recorded in the file' : 'file name'}) · saved ${fmtDate(s.saved)} ${fmtTime(s.saved)}` : `Saved ${fmtDate(s.saved)} ${fmtTime(s.saved)}; neither the file nor its name gives a start time`);
 const valText = (v, e, u) => (v === null || v === undefined ? '–' : displayValue(v, e ?? null, u || '').withUnit);
 const lineText = (l) => openRange(l) || `${l.label} ${valText(l.value, l.err, l.unit)}`;
+// What an unfitted pulsed scan (a pulse check, a phase sweep) says without a fit.
+const levelText = (s) => (Number.isFinite(s.level?.mean) ? `mean contrast ${valText(s.level.mean, s.level.sem, '')}` : '');
 const qtyText = (s) => (s.qty ? lineText(s.main) : '');
 // Compact status chip; the full status stays in the tooltip.
 function statusChip(s) {
   const st = s.status || '';
-  const [txt, cls] = st === 'unreadable' ? ['Error', 'FAIL'] : st.startsWith('2D map') ? ['Map', ''] : st === 'plot-only' ? ['Plot', ''] : st === 'not fitted' ? ['Unfit', ''] : [st.toUpperCase() === 'FIT' ? 'Fit' : st, st];
+  const [txt, cls] = st === 'unreadable' ? ['Error', 'FAIL'] : st === 'no data' ? ['Empty', ''] : st.startsWith('2D map') ? ['Map', ''] : st === 'plot-only' ? ['Plot', ''] : st === 'not fitted' ? ['Unfit', ''] : [st.toUpperCase() === 'FIT' ? 'Fit' : st, st];
   return h('span', { class: `pill ${cls}`, title: st }, txt);
 }
 
@@ -75,12 +107,14 @@ function tableText(rows, sep = '\t') {
     const s = v === null || v === undefined ? '' : String(v);
     return sep === ',' && /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
   };
-  const head = ['time', 'time_source', 'file', 'type', 'quantity', 'value', 'error', 'low_68', 'high_68', 'unit', 'R2', 'status'];
-  return [head.join(sep), ...rows.map((s) => [new Date(s.time * 1000).toLocaleString(), s.from ? `${s.from} (start)` : 'save time', s.name, s.type, s.qty, s.value, s.err, s.main?.ranges?.[0]?.low, s.main?.ranges?.[0]?.high, s.unit, s.r2, s.status].map(q).join(sep))].join('\n');
+  const head = ['time', 'time_source', 'file', 'type', 'quantity', 'value', 'error', 'low_68', 'high_68', 'unit', 'R2', 'status', 'mean_contrast', 'mean_contrast_error', 'stopped_early'];
+  return [head.join(sep), ...rows.map((s) => [new Date(s.time * 1000).toLocaleString(), s.from ? `${s.from} (start)` : 'save time', s.name, s.kind, s.qty, s.value, s.err, s.main?.ranges?.[0]?.low, s.main?.ranges?.[0]?.high, s.unit, s.r2, s.status, s.level?.mean, s.level?.sem, s.stopped].map(q).join(sep))].join('\n');
 }
 
 async function saveCsv(rows) {
-  const p = await call('dialog', { kind: 'save', title: 'Save day summary', filename: `day_summary_${basename(S.library.folder || 'folder')}.csv`, directory: S.library.folder || '' });
+  const d = rows.length && new Set(rows.map((s) => dayKey(s.time))).size === 1 ? new Date(rows[0].time * 1000) : null;
+  const date = d ? `_${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` : '';
+  const p = await call('dialog', { kind: 'save', title: 'Save day summary', filename: `day_summary_${basename(S.library.folder || 'folder')}${date}.csv`, directory: S.library.folder || '' });
   if (!p) return;
   await call('write_text', { path: p.endsWith('.csv') ? p : `${p}.csv`, text: tableText(rows, ',') });
   toast('Saved day summary', 'ok');
@@ -127,7 +161,7 @@ async function addAllPlots(rows) {
 
 // ------------------------------------------------------------------ view
 export function renderDay(root) {
-  const files = dayFiles();
+  const all = folderFiles(), files = shownDay(all);
   const sums = files.map(summaryOf);
   const lst = S.library.listing;
   const peeked = files.filter((r) => r.info).length;
@@ -148,7 +182,7 @@ export function renderDay(root) {
     h('span', { class: 'lbl' }, 'Day'),
     lst ? h('div', { class: 'card pad', style: 'min-width:0' }, h('div', { style: 'font-weight:600;overflow-wrap:anywhere' }, lst.name), h('div', { class: 'note ellip path-tail', title: lst.path }, h('bdi', {}, lst.path)),
       h('div', { class: 'note' }, `${files.length} .mat files · ${groups.length} experiment types${peeked < files.length ? ` · scanning ${peeked}/${files.length}` : ''}`),
-      files.length ? h('div', { class: 'note' }, rangeText(files[0].start.t, files[files.length - 1].start.t, true)) : null)
+      files.length ? h('div', { class: 'note' }, rangeText(files[0].start.t, files[files.length - 1].start.t, true)) : null, dayPicker(all))
       : h('div', { class: 'note' }, 'Open a data folder (Analyze view, Library) to see its timeline.'),
     h('button', { class: 'btn primary block', disabled: !nFit || !!D.fitting, onclick: () => fitAll(files) }, D.fitting ? `Fitting ${D.fitting}` : `Fit all fittable files (${nFit})`),
     h('div', { class: 'note' }, 'Each file is opened in the background and fitted with its current Fit settings (Auto model for its experiment type). 2D maps and plot-only scans are skipped.'),
@@ -159,7 +193,7 @@ export function renderDay(root) {
   stripEl = stripEl || h('div', { class: 'plot' });
   const main = h('main', { class: 'main' },
     h('div', { class: 'row wrap' }, h('h1', { style: 'margin:0;font-size:17px;font-weight:600;margin-right:auto' }, 'Timeline by experiment type'),
-      h('span', { class: 'note' }, 'click a row to open it in Analyze')),
+      h('span', { class: 'note' }, 'green = fitted · grey bar = until the last save · click a row to open it')),
     files.length ? h('section', { class: 'plotcard', style: `flex:none;height:${Math.max(150, 46 + 34 * groups.length)}px;min-height:150px` }, stripEl) : null,
     groups.length ? groups.map((g) => {
       const rows = g.rows.filter((s) => !D.onlyFitted || s.value !== null);
@@ -170,7 +204,7 @@ export function renderDay(root) {
         rows.map((s) => h('div', { class: 'frow', style: `border-left:3px solid ${fg}`, title: s.path, onclick: () => openFile(s.path).catch(() => {}) },
           h('span', { class: 'mono dim', style: 'flex:none;white-space:nowrap;min-width:64px', title: timeTitle(s) }, when(s)),
           h('div', { style: 'min-width:0;flex:1' }, h('div', { class: 'fname ellip' }, s.name.replace(/\.mat$/i, '')),
-            h('div', { class: 'sub' }, s.lines.length ? s.lines.map(lineText).join(' · ') : s.status)),
+            h('div', { class: 'sub' }, [...(s.lines.length ? s.lines.map(lineText) : [s.status, levelText(s)]), s.stopped && `stopped early: ${s.stopped}`].filter(Boolean).join(' · '))),
           s.r2 !== null ? h('span', { class: 'mono dim' }, `R² ${fmt(s.r2, 3)}`) : null,
           s.value !== null ? h('span', { class: `pill ${s.status}` }, s.status) : null)));
     }) : h('div', { class: 'card pad', style: 'display:flex;flex-direction:column;gap:10px;align-items:flex-start' },
@@ -184,7 +218,7 @@ export function renderDay(root) {
       h('button', { class: 'btn sm', disabled: !rows.length, onclick: () => saveCsv(rows).catch(() => {}) }, 'Save CSV')),
     rows.length ? h('div', { class: 'day-sum' }, rows.map((s) => h('div', { class: 'day-sum-row', title: `${s.path}\n${s.status}`, onclick: () => openFile(s.path).catch(() => {}) },
       h('div', { class: 'row', style: 'gap:6px' }, h('span', { class: 'mono dim', title: timeTitle(s) }, when(s)), h('span', { class: 'fname ellip', style: 'flex:1;min-width:0' }, s.name.replace(/\.mat$/i, '')), statusChip(s)),
-      h('div', { class: 'sub ellip' }, `${s.tag || s.type}${s.qty ? ` · ${qtyText(s)}` : ''}${s.r2 === null ? '' : ` · R² ${fmt(s.r2, 3)}`}`))))
+      h('div', { class: 'sub ellip' }, `${s.tag || s.type}${s.qty ? ` · ${qtyText(s)}` : levelText(s) ? ` · ${levelText(s)}` : ''}${s.r2 === null ? '' : ` · R² ${fmt(s.r2, 3)}`}`))))
       : h('div', { class: 'note' }, 'Nothing to summarize yet.')));
 
   mount(root, left, main, right);
@@ -195,14 +229,14 @@ function drawStrip(sums) {
   if (!sums.length || !stripEl) return;
   const types = [...new Set(sums.map((s) => s.type))];
   const trace = { type: 'scatter', mode: 'markers', x: sums.map((s) => new Date(s.time * 1000)), y: sums.map((s) => s.type), customdata: sums.map((s) => s.path),
-    text: sums.map((s) => `${s.name}<br>${s.status}${s.qty ? '<br>' + qtyText(s) : ''}`), hovertemplate: '%{text}<br>%{x|%H:%M:%S}<extra></extra>',
+    text: sums.map((s) => `${s.name}<br>${s.status}${s.qty ? '<br>' + qtyText(s) : levelText(s) ? '<br>' + levelText(s) : ''}`), hovertemplate: '%{text}<br>%{x|%H:%M:%S}<extra></extra>',
     marker: { size: 11, color: sums.map((s) => (s.value !== null ? '#2E8B57' : '#FFFFFF')), line: { color: sums.map((s) => (TAG_COLORS[s.tag] || ['', '#555'])[1]), width: 2 } } };
   // Start to last save, when that is a plausible run length (a copied file can carry a much later save time).
   const runs = sums.filter((s) => s.from && s.saved > s.time && s.saved - s.time < 43200);
   const bars = { type: 'scatter', mode: 'lines', hoverinfo: 'skip', line: { color: '#B9C2D0', width: 5 },
     x: runs.flatMap((s) => [new Date(s.time * 1000), new Date(s.saved * 1000), null]), y: runs.flatMap((s) => [s.type, s.type, null]) };
   const layout = { separators: '.', margin: { l: 120, r: 16, t: 8, b: 40 }, font: { family: 'Arial', size: 12, color: '#1D2330' }, showlegend: false, paper_bgcolor: '#fff', plot_bgcolor: '#fff',
-    xaxis: { automargin: true, title: { text: 'Acquisition start (green = fitted; grey bar = until last save)' }, showline: true, mirror: true, ticks: 'outside', gridcolor: '#ECEEF2' },
+    xaxis: { automargin: true, title: { text: 'Acquisition start' }, showline: true, mirror: true, ticks: 'outside', gridcolor: '#ECEEF2' },
     yaxis: { categoryorder: 'array', categoryarray: types.slice().reverse(), showline: true, mirror: true, gridcolor: '#ECEEF2', automargin: true } };
   Plotly.react(stripEl, [bars, trace], layout, { responsive: true, displayModeBar: false });
   setTimeout(() => stripEl.isConnected && Plotly.Plots.resize(stripEl), 60);

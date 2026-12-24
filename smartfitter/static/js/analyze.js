@@ -263,7 +263,7 @@ function header(f) {
   if (i.detectors.length > 1) bits.push(`${i.detectors.length} detectors`);
   const ctlr = h('div', { class: 'row wrap' });
   if (i.dim !== 'scan2d') {
-    ctlr.append(select([['', `Auto · ${typeName(i.type)}`], ...['Ramsey', 'Rabi', 'SpinEcho', 'DynamicDecoupling', 'T1', 'ODMR', 'DEERFrequency', 'DEERDuration', 'DEERDecay', 'DEERPosition', 'LineScan', 'TimeTrace'].map((t) => [t, t])],
+    ctlr.append(select([['', `Auto · ${typeName(i.type)}`], ...['Ramsey', 'Rabi', 'SpinEcho', 'DynamicDecoupling', 'T1', 'ODMR', 'DEERFrequency', 'DEERDuration', 'DEERDecay', 'DEERPosition', 'LineScan', 'TimeTrace'].map((t) => [t, typeName(t)])],
       f.fitSpec.experiment, (v) => { commit('experiment'); f.fitSpec.experiment = v; emit(); }, { style: 'width:138px', title: 'Experiment type (override the detected type; changes the fit model family)', 'aria-label': 'Experiment type' }));
   }
   if (i.detectors.length > 1) {

@@ -170,7 +170,7 @@ SETTINGS_DIR = (Path.home() / "Library" / "Application Support" / "SmartFitter" 
 SETTINGS_PATH = SETTINGS_DIR / "settings.json"
 PEEK_CACHE_NAME = "peek_cache.json"
 PEEK_CACHE_MAX = 20000
-PEEK_VERSION = 2  # raise it when a file's description changes, so stored ones are read again
+PEEK_VERSION = 4  # raise it when a file's description changes, so stored ones are read again
 MODES = ("contrast", "signal", "reference", "difference")
 FWHM_PER_SIGMA = 2.0 * math.sqrt(2.0 * math.log(2.0))
 
@@ -300,9 +300,9 @@ def stage_position(meta: dict) -> dict | None:
     return {a: float(v) for a, v in found.items() if v is not None} or None
 
 
-def run_started(meta: dict) -> float | None:
+def run_started(meta: dict, key: str = "run_started_at") -> float | None:
     """Epoch seconds of the run start recorded in the file (the acquisition PC's clock); None in older files."""
-    when = meta.get("run_started_at")
+    when = meta.get(key)
     return datetime.fromisoformat(when).timestamp() if when else None
 
 
@@ -443,6 +443,9 @@ class Workspace:
         info: dict[str, Any] = {"path": str(p), "name": p.name, "mtime": mtime / 1e9, "size": p.stat().st_size, "stage": None, "started": None}
         try:
             ds = self.dataset(str(p), "contrast")
+            info.update({"started": run_started(ds.metadata), "stopped": ds.metadata.get("run_stopped") or ""})
+            if not ds.detectors:
+                raise ValueError(next(iter(ds.detector_errors.values())).message)
             tr = next(iter(ds.detectors.values()))
             meta = tr.metadata or {}
             info.update(
@@ -451,6 +454,9 @@ class Workspace:
                     "tag": type_tag(tr),
                     "stage": stage_position(meta),
                     "started": run_started(meta),
+                    "ended": run_started(meta, "saved_at"),
+                    "stopped": meta.get("run_stopped") or "",
+                    "level": contrast_level(tr),
                     "dim": tr.scan_dim,
                     "detectors": len(ds.available_detectors),
                     "points": int(tr.z2d.size if tr.scan_dim == "scan2d" and tr.z2d is not None else len(tr.x_ns)),
@@ -848,15 +854,19 @@ def trace_payload(ws: Workspace, path: str, detector: str | None, mode: str, pro
         out["time"] = _time_trace_extras(tr)
     elif tr.scan_dim == "time":
         point_shot = shot_sem(counts, mode, columns)
-        out["level"] = mean_level(x, y, None if plot_its is None else plot_its[:, indices], proc, point_shot)
+        out["level"] = mean_level(x, y, None if plot_its is None else plot_its[:, indices], proc, point_shot, mode == "contrast")
     if its is not None and indices:
         out["noise"] = excess_noise(its[:, indices], counts, mode, mean_columns(original.metadata, mode, indices))
     return clean(out)
 
 
-def mean_level(x, y, matrix, proc: dict | None, shot=None) -> dict | None:
+FEW_ITERATIONS = 5  # the scatter of fewer means is itself uncertain by a third or more
+
+
+def mean_level(x, y, matrix, proc: dict | None, shot=None, at_shot_noise: bool = False) -> dict | None:
     """Mean over the scan points (range and exclusions applied); its error from how the iterations' means scatter,
-    or from the photon counts (``shot``, per point) when there is only one iteration."""
+    or from the photon counts (``shot``, per point) when there is only one iteration. An observable known to scatter
+    by its shot noise (``at_shot_noise``: contrast) uses the counts for a few iterations as well."""
     use = selected_samples(x, y, proc)
     if not len(use):
         return None
@@ -865,11 +875,19 @@ def mean_level(x, y, matrix, proc: dict | None, shot=None) -> dict | None:
         means = np.mean(np.asarray(matrix, float)[use], axis=0)
         means = means[np.isfinite(means)]
         out["iterations"] = int(len(means))
-        if len(means) > 1:
+        if len(means) >= (FEW_ITERATIONS if at_shot_noise and shot is not None else 2):
             out["sem"], out["sem_from"] = float(np.std(means, ddof=1) / np.sqrt(len(means))), "iterations"
     if out["sem"] is None and shot is not None:
         out["sem"], out["sem_from"] = float(np.sqrt(np.sum(shot[use] ** 2)) / len(use)), "shot"
     return out
+
+
+def contrast_level(tr: ExperimentTrace) -> dict | None:
+    """Mean contrast of a pulsed scan as saved, for lists that do not open the file."""
+    if tr.scan_dim != "time" or tr.experiment_type == "TimeTrace" or tr.mode != "contrast" or tr.signal is None:
+        return None
+    shot = shot_sem(tr.photon_counts, "contrast", mean_columns(tr.metadata, "contrast"))
+    return mean_level(tr.x_ns, tr.y, iteration_matrix(tr, "contrast"), None, shot, True)
 
 
 def light_of(tr: ExperimentTrace) -> dict | None:
