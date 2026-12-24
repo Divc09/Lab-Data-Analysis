@@ -106,6 +106,23 @@ def current_parameter_controls(model_name):
     return scope[1]
 
 
+HELD_NOTE = "Auto kept this model because its parameters have locked values or limits"
+
+
+def held_candidates(candidates, scope=None):
+    """Candidates of the model whose parameters carry a lock or a limit; empty when none do.
+
+    Automatic selection chooses among these first: another model would silently ignore what was entered.
+    ``scope`` is (model name, controls) and defaults to the active ``parameter_controls``.
+    """
+    model_name, controls = scope or _controls.get() or (None, None)
+    names = {
+        name for name, (value, locked, lo, hi) in (controls or {}).items()
+        if lo is not None or hi is not None or (locked and value is not None and np.isfinite(value))
+    }
+    return [c for c in candidates if names and c is not None and c.model_name == model_name and names <= set(c.param_names)]
+
+
 @contextmanager
 def parameter_controls(controls, *, model_name):
     """Apply controls only to the named model, never to nested/fallback models."""

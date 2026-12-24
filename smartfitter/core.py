@@ -942,6 +942,9 @@ def fit_inputs(ws: Workspace, path: str, detector: str | None, mode: str, proc: 
     usable_sem = sem is not None and sem.shape == keep.shape and not proc.get("steps") and not spec.get("fit_smoothed")
     tr = replace(tr, x_ns=x.copy(), y=y.copy(), y_sem=sem[keep] if usable_sem else None)
     if len(x) < 5:
+        measured = int(np.count_nonzero(np.isfinite(ws.trace(path, detector, mode).y)))
+        if measured < 5:
+            raise ValueError(f"This scan has only {measured} point{'' if measured == 1 else 's'}; a fit needs at least 5.")
         raise ValueError(f"Fewer than 5 finite points in the fit range (found {len(x)}); widen the range or reduce binning.")
     if np.unique(x).size < 3:
         raise ValueError("The fit range holds fewer than 3 distinct x values; no model can be identified.")

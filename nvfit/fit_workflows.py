@@ -14,6 +14,8 @@ from .fit_engine import (
     fit_model_multistart,
     reduced_chi2,
     sem_to_weights,
+    HELD_NOTE,
+    held_candidates,
     parameter_controls,
     current_parameter_controls,
     selection_score,
@@ -911,11 +913,14 @@ def _rabi_early_rmse(y: np.ndarray, y_fit: np.ndarray, x: np.ndarray) -> float:
     return float(np.sqrt(np.mean((y[mask] - y_fit[mask]) ** 2)))
 
 
-def _optional_candidate(fit):
+def _optional_candidate(fit, spare: int = 0):
+    """The fit, or None when the data cannot identify it or leave fewer than ``spare`` points beyond its parameters."""
     try:
-        return fit()
+        result = fit()
     except UnderdeterminedFitError:
         return None
+    free = len(result.params) if result.free_mask is None else sum(result.free_mask)
+    return result if len(result.y_fit) - free >= spare else None
 
 
 def _choose_rabi_model(
@@ -928,6 +933,10 @@ def _choose_rabi_model(
     adaptive: FitResult | None = None,
     long_damped: FitResult | None = None,
 ) -> FitResult:
+    held = held_candidates([phase_ramp, constant, chirped, adaptive, long_damped])
+    if held:
+        return _with_selection(held[0], HELD_NOTE)
+
     if adaptive is not None:
         adaptive_reason = _rabi_adaptive_pathology(adaptive, x)
         alternatives = (
@@ -977,6 +986,9 @@ def _choose_rabi_model(
                 chirped, "selected chirped Rabi fallback because phase-ramp still missed startup alignment"
             )
 
+    # The ramp model contains the plain cosine, so its residuals are never larger; it has to earn its extra parameter.
+    if selection_score(constant) <= selection_score(phase_ramp):
+        return _with_selection(constant, "selected constant-frequency Rabi model: a start-up ramp does not improve the fit")
     if phase_ramp.rmse < constant.rmse:
         return _with_selection(
             phase_ramp, f"selected phase-ramp Rabi model; first-peak mismatch remains {ramp_peak_error:.2f} ns"
@@ -1760,9 +1772,9 @@ def _fit_non_ramsey_impl(
             )
         phase_ramp = _fit_rabi_phase_ramp(x, y, weights, n_starts)
         constant = _fit_rabi_constant_reference(x, y, weights, n_starts)
-        # Optional richer candidates are skipped when the data cannot identify them; the phase-ramp and
-        # constant references above stay required.
-        chirped = _optional_candidate(lambda: _fit_rabi_chirp(x, y, weights, n_starts))
+        # Optional richer candidates are skipped when the data cannot identify them, or when so few points are left
+        # over that they would only trace the noise; the phase-ramp and constant references above stay required.
+        chirped = _optional_candidate(lambda: _fit_rabi_chirp(x, y, weights, n_starts), spare=2)
         adaptive = _optional_candidate(lambda: _fit_rabi_adaptive(
             x,
             y,
@@ -1770,10 +1782,10 @@ def _fit_non_ramsey_impl(
             n_starts,
             metadata=(trace.metadata if trace is not None else None),
             chirped_reference=chirped,
-        ))
+        ), spare=2)
         features = _rabi_long_scan_features(x, y)
         long_damped = (
-            _optional_candidate(lambda: _fit_rabi_long_damped(x, y, weights, n_starts))
+            _optional_candidate(lambda: _fit_rabi_long_damped(x, y, weights, n_starts), spare=2)
             if bool(features["is_long_decayed"]) else None
         )
         if mode.startswith("phase-ramp"):
@@ -1868,9 +1880,16 @@ def _fit_non_ramsey_impl(
                     ))
                     for k in (range(2, most + 1) if not constrained_ranges else (most,))
                 ]
+            held = held_candidates([single, *fits])
+            if held:
+                candidates.append(_with_selection(
+                    min(held, key=selection_score), HELD_NOTE,
+                    {"detected_peaks": _reported_odmr_peaks(x, y, polarity, peak_indices)},
+                ))
+                continue
             multi = min((f for f in fits if f is not None), key=selection_score, default=None)
             candidates.append(_select_odmr_candidate(single, multi, _reported_odmr_peaks(x, y, polarity, peak_indices)))
-        best = min(candidates, key=selection_score)
+        best = min(held_candidates(candidates) or candidates, key=selection_score)
         polarity = str(best.extras.get("odmr_polarity", "dip"))
         if cfg.odmr_polarity.lower() == "auto":
             best.selection_note = f"{best.selection_note}; auto-selected {polarity} polarity"

@@ -196,9 +196,11 @@ _LIFETIMES = ("T1", "T2", "T2_star", "tau", "tau_s")
 
 
 def undetermined(param_names, params, errors) -> list[str]:
-    """Lifetimes less than two standard errors from zero."""
+    """Lifetimes, and the frequency of a Rabi fit, less than two standard errors from zero. (A Ramsey detuning may be
+    zero, and in a chirped Rabi fit f is only the rate at the start.)"""
+    rabi = "beta" in param_names and "f" in param_names and "alpha" not in param_names
     return [name for name, value, error in zip(param_names, params, errors)
-            if name in _LIFETIMES and np.isfinite(error) and 2 * error >= abs(value) > 0]
+            if (name in _LIFETIMES or (rabi and name == "f")) and np.isfinite(error) and 2 * error >= abs(value) > 0]
 
 
 def _listed(names) -> str:

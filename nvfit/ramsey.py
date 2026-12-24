@@ -190,7 +190,7 @@ def fit_ramsey_physics_first(
     x_ns, y, sem=None, *, multistart=None, locks=None, model="Auto", parameter_model=None
 ) -> RamseySelectionResult:
     """Fit the requested Ramsey candidate(s), retaining general parameter controls."""
-    from .fit_engine import parameter_controls
+    from .fit_engine import HELD_NOTE, held_candidates, parameter_controls
 
     x_ns, y = np.asarray(x_ns, float), np.asarray(y, float)
     weights = ramsey_weights(x_ns, y, sem)
@@ -297,8 +297,12 @@ def fit_ramsey_physics_first(
         raise skipped[0]
     # BIC charges each extra parameter, so noisy data keep the simplest adequate model. (An R² gate would instead
     # hand noisy data to whichever model has the most parameters.)
-    best = min([c for c in candidates if c.success] or candidates, key=selection_score)
-    selected_by = "lowest_bic_plus_10_per_bound_hit"
+    held = held_candidates(candidates, (control_model, locks)) if len(candidates) > 1 else []
+    pool = held or candidates
+    best = min([c for c in pool if c.success] or pool, key=selection_score)
+    selected_by = "locked_or_limited_parameters" if held else "lowest_bic_plus_10_per_bound_hit"
+    if held:
+        best.selection_note = "; ".join(filter(None, (best.selection_note, HELD_NOTE)))
     from .fit_workflows import describe_parameter_controls
 
     describe_parameter_controls(best, locks, control_model)
