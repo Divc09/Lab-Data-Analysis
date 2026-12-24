@@ -1,11 +1,12 @@
 // Batch workspace: wraps nvfit.pro_batch with live progress and a filterable results table.
 import { call } from './api.js';
 import { S, emit, openFile, loadData, addCompareItem, useCustomCompare } from './state.js';
-import { h, mount, seg, select, input, field, check, toast, fmt, num, basename, clone } from './util.js';
+import { h, mount, seg, select, input, field, check, toast, fmt, num, basename, clone, startPanel } from './util.js';
 import { copyText } from './export.js';
 import { BATCH_STATUSES, comparableBatchRow, needsBatchRetry, batchTableText } from './batchstatus.js';
 
 let timer = null;
+const STATUS_LABELS = { PASS: 'Fit pass', WARN: 'Fit check', FAIL: 'Fail', PLOT_ONLY: 'Plot only', UNCONVERGED: 'Unconverged', FALLBACK: 'Fallback', EXCLUDED: 'Excluded' };
 
 export async function saveBatchSummary() {
   const path = await call('dialog', { kind: 'save', title: 'Export batch summary', filename: 'batch_summary.csv', directory: S.batch.opts?.output_dir || '' });
@@ -75,26 +76,41 @@ export function renderBatch(root) {
   const st = B.status;
   const pathOf = (r) => r.source_path || `${B.ranInput || o.input_dir}\\${r.relative_path || r.file}`;
   const filterEl = input(B.text || '', (v) => { B.text = v; emit(); }, { placeholder: 'Filter rows', style: 'width:220px' });
+  const loadPrevious = async () => {
+    B.rows = await call('batch_summary', { output_dir: o.output_dir });
+    const run = await call('batch_run_record', { output_dir: o.output_dir });
+    B.manifestPath = run?.manifest_path; B.ranInput = run?.options.input_dir || o.input_dir; B.ranOpts = run?.ui_options || null;
+    B.status = run ? { state: run.state, done: run.completed_count, total: run.requested_rows.length, unfinished_count: run.rows.filter((r) => r.state === 'pending').length, discovery_complete: run.discovery_complete } : null;
+    emit();
+  };
+  if (!rows.length && !st && !running) {
+    mount(root, left, h('main', { class: 'main' }, startPanel('Fit a whole folder at once',
+      'Each file is fitted with the model for its experiment type. You get one table to scan for bad fits, plus a figure per fit and a summary CSV.',
+      ['Choose the input folder, and where the results should go.', 'Leave Model on Auto unless every file is the same experiment.', 'Run the batch, then filter by status, open any row in Analyze, or send the good fits to Compare.'],
+      h('button', { class: 'btn primary', disabled: !o.input_dir || !o.output_dir, title: o.input_dir, onclick: start }, o.input_dir ? `Run batch on ${basename(o.input_dir)}` : 'Run batch'),
+      h('button', { class: 'btn', disabled: !o.output_dir, title: `Read the summary already saved in ${o.output_dir || 'the output folder'}`, onclick: loadPrevious }, 'Load previous results'))));
+    return;
+  }
   const main = h('main', { class: 'main' },
-    h('div', { class: 'row wrap' }, h('h1', { style: 'margin:0;font-size:17px;font-weight:600' }, basename(o.input_dir) || 'Batch'),
+    h('div', { class: 'row wrap' }, h('h1',{ style: 'margin:0;font-size:17px;font-weight:600' }, basename(o.input_dir) || 'Batch'),
       st ? h('span', { class: 'muted' }, `${st.done}/${st.total || '?'} · ${st.state}${st.error ? ': ' + st.error : ''}`) : h('span', { class: 'muted' }, 'Not run yet'),
       st ? h('div', { class: 'progress' }, h('div', { style: `width:${st.total ? (100 * st.done) / st.total : 0}%` })) : null),
-    h('div', { class: 'row wrap', style: 'gap:6px' }, [['all', 'All'], ['PASS', 'Fit pass'], ['WARN', 'Fit check'], ['FAIL', 'Fail'], ['PLOT_ONLY', 'Plot only'], ['UNCONVERGED', 'Unconverged'], ['FALLBACK', 'Fallback'], ['EXCLUDED', 'Excluded'], ['other', 'Other']].map(([k, l]) => h('button', { class: `chip ${B.filter === k ? 'on' : ''}`, onclick: () => { B.filter = k; emit(); } }, `${l} ${counts[k]}`)),
+    h('div', { class: 'row wrap', style: 'gap:6px' }, [['all', 'All'], ...Object.entries(STATUS_LABELS), ['other', 'Other']].filter(([k]) => k === 'all' || counts[k] || B.filter === k).map(([k, l]) => h('button', { class: `chip ${B.filter === k ? 'on' : ''}`, onclick: () => { B.filter = k; emit(); } }, `${l} ${counts[k]}`)),
       h('span', { class: 'sp' }), filterEl),
     h('div', { class: 'card', style: 'flex:1;overflow:auto;min-height:200px' },
-      rows.length ? h('table', { class: 'tbl bigtbl' }, h('tr', {}, ['File', 'Detector', 'Type', 'Status', 'Model', 'R²', 'Reason', ''].map((t) => h('th', {}, t))),
+      rows.length ? h('table', { class: 'tbl bigtbl' }, h('tr', {}, ['File', 'Detector', 'Type', 'Status', 'Model', 'R²', 'Reason', ''].map((t) => h('th', { style: t === 'R²' ? 'text-align:right' : '' }, t))),
         shown.map((r) => h('tr', {},
           h('td', { class: 'txt', title: r.relative_path }, r.file), h('td', { class: 'txt' }, r.detector_label), h('td', { class: 'txt' }, r.experiment_type),
-          h('td', { class: 'txt' }, h('span', { class: `pill ${r.status}` }, r.status)), h('td', { class: 'txt' }, r.model), h('td', { class: 'num' }, r.r2 ? fmt(Number(r.r2), 4) : ''),
+          h('td', { class: 'txt' }, h('span', { class: `pill ${r.status}`, title: r.status }, STATUS_LABELS[r.status] || r.status)), h('td', { class: 'txt' }, r.model), h('td', { class: 'num' }, r.r2 ? fmt(Number(r.r2), 4) : ''),
           h('td', { class: 'txt ellip', style: 'max-width:340px', title: r.status_reason }, r.status_reason),
-          h('td', {}, h('button', { class: 'btn sm', onclick: () => openFile(pathOf(r)).then((f) => { if (r.detector_id && f.info.detectors.includes(r.detector_id)) f.detector = r.detector_id; emit(); }) }, 'Open'), ' ', h('button', { class: 'btn sm', onclick: () => openFigure(r) }, 'Figure')))))
-        : h('div', { class: 'empty', style: 'padding:40px' }, running ? 'Running…' : 'Results appear here as a table with one row per file and detector.')),
+          h('td', { class: 'txt' }, h('button', { class: 'btn sm', onclick: () => openFile(pathOf(r)).then((f) => { if (r.detector_id && f.info.detectors.includes(r.detector_id)) f.detector = r.detector_id; emit(); }) }, 'Open'), ' ', h('button', { class: 'btn sm', onclick: () => openFigure(r) }, 'Figure')))))
+        : h('div', { class: 'empty', style: 'padding:40px' }, running ? 'Running…' : 'No rows. Check that the input folder holds .mat files, or see the log below.')),
     st?.log?.length ? h('details', { class: 'card pad' }, h('summary', {}, `Log (${st.log.length} lines)`), h('pre', { class: 'mono', style: 'font-size:11px;max-height:200px;overflow:auto;white-space:pre-wrap' }, st.log.slice(-300).join('\n'))) : null,
     h('div', { class: 'row wrap' },
       h('button', { class: 'btn', disabled: !rows.some(comparableBatchRow), title: 'Import the saved curves and exact run settings for each converged fitted row', onclick: sendToCompare }, 'Send fitted rows to Compare'),
       h('button', { class: 'btn', disabled: !o.output_dir, onclick: () => call('open_path', { path: o.output_dir }) }, 'Open results folder'),
       h('button', { class: 'btn', disabled: !rows.length, onclick: () => call('open_path', { path: `${o.output_dir}\\batch_summary.csv` }) }, 'Open summary CSV'),
-      h('button', { class: 'btn', disabled: !o.output_dir, onclick: async () => { B.rows=await call('batch_summary',{output_dir:o.output_dir});const run=await call('batch_run_record',{output_dir:o.output_dir});B.manifestPath=run?.manifest_path;B.ranInput=run?.options.input_dir || o.input_dir;B.ranOpts=run?.ui_options || null;B.status=run?{state:run.state,done:run.completed_count,total:run.requested_rows.length,unfinished_count:run.rows.filter(r=>r.state==='pending').length,discovery_complete:run.discovery_complete}:null;emit();} }, 'Load previous results'),
+      h('button', { class: 'btn', disabled: !o.output_dir, onclick: loadPrevious }, 'Load previous results'),
       h('button', { class: 'btn', disabled: running || !rows.some(r=>needsBatchRetry(r) && r.row_id && r.manifest_path), title: 'Retry these row IDs using the saved run’s sources and options', onclick: rerunFailed }, 'Re-run problem rows'),
       h('button',{class:'btn',disabled:running || !B.manifestPath || !(B.status?.unfinished_count || B.status?.discovery_complete===false),onclick:resumeUnfinished},'Resume unfinished rows')));
   mount(root, left, main);

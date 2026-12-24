@@ -64,7 +64,8 @@ a { color: #7DBBF5; }
 .chip .sw { width: 10px; height: 3px; border-radius: 2px; }
 .chip.sm { height: 24px; font-size: 12px; }
 .tag { display: inline-flex; align-items: center; height: 18px; padding: 0 6px; border-radius: 4px; font-size: 10.5px; font-weight: 600; letter-spacing: .04em; flex: none; }
-.lbl { font-size: 11px; color: var(--text3); letter-spacing: .04em; text-transform: uppercase; font-weight: 500; }
+/* Labels keep their case: uppercase turned σ into Σ, ns into NS and changed folder names. */
+.lbl { font-size: 12px; color: var(--text2); font-weight: 500; }
 .field { height: 30px; border: 1px solid var(--line2); background: #111419; border-radius: 6px; color: var(--text); padding: 0 8px; font-size: 12.5px; min-width: 0; width: 100%; }
 .field:focus { outline: none; border-color: var(--accentLine); box-shadow: 0 0 0 2px rgba(90,169,240,.18); }
 textarea.field { height: auto; padding: 6px 8px; font-family: var(--mono); resize: vertical; }
@@ -168,15 +169,13 @@ details[open] > summary::before { content: '▾ '; }
 .tbl tr.click { cursor: pointer; }
 .tbl tr.click:hover td { background: var(--hover); }
 .tbl input.field { height: 24px; padding: 0 5px; font-size: 11.5px; text-align: right; font-family: var(--mono); }
-.bigtbl th { text-align: left; padding: 8px 10px; position: sticky; top: 0; background: var(--bar); border-bottom: 1px solid var(--line); text-transform: uppercase; letter-spacing: .04em; }
+.bigtbl th { text-align: left; padding: 8px 10px; position: sticky; top: 0; background: var(--bar); border-bottom: 1px solid var(--line); }
 .bigtbl td { padding: 7px 10px; text-align: left; border-top: 0; border-bottom: 1px solid #1E222B; white-space: nowrap; }
 .bigtbl td.num { text-align: right; }
 .metric { background: #111419; border-radius: 8px; padding: 8px 10px; min-width: 0; }
 .metric .val { font-family: var(--mono); font-size: 18px; margin-top: 2px; }
 .metric .val small { font-size: 12px; color: var(--text2); }
 .metric .sub { font-size: 11px; color: var(--text3); }
-/* Symbols keep their case: uppercase turned π into Π and T2ρ into T2P. */
-.metric .lbl { text-transform: none; letter-spacing: 0; font-size: 12px; }
 .pill { display: inline-flex; align-items: center; height: 18px; padding: 0 6px; border-radius: 4px; font-size: 10.5px; font-weight: 600; letter-spacing: .04em; }
 .pill.PASS { background: var(--okBg); color: var(--ok); } .pill.WARN { background: var(--warnBg); color: var(--warn); } .pill.FAIL { background: var(--badBg); color: var(--bad); }
 .pill.PLOT_ONLY, .pill.EXCLUDED { background: var(--panel2); color: var(--text2); }
@@ -383,7 +382,24 @@ body.resizing { cursor: col-resize; user-select: none; }
 .result-head { padding: 8px 12px; border-bottom: 1px solid var(--line); display: flex; flex-direction: column; gap: 2px; font-size: 12px; min-width: 0; }
 .pill.STALE { background: var(--warnBg); color: var(--warn); }
 
+/* First-use panel of a workspace: what it does, the steps, and the button that starts it. */
+.start-panel { margin: auto; width: min(560px, 100%); padding: 26px 28px; display: flex; flex-direction: column; gap: 14px; }
+.start-panel h2 { margin: 0; font-size: 17px; font-weight: 600; }
+.start-panel p { margin: 0; color: var(--text2); line-height: 1.5; }
+.start-panel ol { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 7px; color: var(--text2); line-height: 1.45; }
+.start-panel li::marker { color: var(--text3); font-family: var(--mono); font-size: 12px; }
+
+/* AutoFind */
+.af-side { flex: 0 0 300px; width: 300px; padding: 12px; gap: 10px; overflow: auto; }
+.af-run { padding: 7px 8px; border: 1px solid var(--line); border-radius: 8px; display: flex; gap: 8px; align-items: flex-start; flex: none; cursor: pointer; }
+.af-run:hover { background: var(--hover); }
+.af-run.on { background: var(--sel); border-color: var(--accentLine); }
+.af-run .fname { font-size: 12.5px; overflow-wrap: anywhere; }
+.af-tbl { overflow: auto; max-height: 360px; border: 1px solid var(--line); border-radius: 8px; }
+.af-tbl td { white-space: normal; font-family: var(--sans); text-align: left; padding: 5px 10px; }
+.af-export { border-top: 1px solid var(--line); padding-top: 12px; display: flex; flex-direction: column; gap: 8px; flex: none; }
+
 /* Plot editor: column headings over the series rows; checkboxes centred under them. */
-.srow-head { border-top: none; padding-bottom: 2px; font-size: 10.5px; color: var(--text3); text-transform: uppercase; letter-spacing: .04em; }
+.srow-head { border-top: none; padding-bottom: 2px; font-size: 11px; color: var(--text3); }
 .srow > input[type=checkbox] { justify-self: center; }
 .ellip.path-tail { direction: rtl; text-align: left; } /* long paths: keep the end, which names the folder */

@@ -673,9 +673,12 @@ def track_spots(
         f = linear_fit([d["t_min"] for d in good], [d["drift"][k] for d in good])
         f["units"] = f"{k} stage units per minute"
         rate[k] = f
-    if len(good) < 3:
-        warnings.append("Fewer than 3 files with drift estimates; drift-rate SE unavailable.")
-    if good and np.ptp([d["t_min"] for d in good]) == 0:
+    # The first map always "has" drift 0, so one good entry means nothing was matched to it.
+    if len(good) < 2:
+        warnings.append("No map could be matched to the first one, so there is no drift to report.")
+    elif len(good) < 3:
+        warnings.append("Only 2 maps have drift estimates; the rate has no standard error.")
+    if len(good) > 1 and np.ptp([d["t_min"] for d in good]) == 0:
         warnings.append("All files share one timestamp; drift rate undefined.")
     for tr in tracks:
         for p in tr["points"]:

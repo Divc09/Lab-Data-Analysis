@@ -4,7 +4,7 @@ import { finiteExtent } from './numeric.js';
 // Maps are shown at native resolution (no interpolation, no regridding) with equal axis scaling.
 import { call } from './api.js';
 import { S, emit, detLabel, recordResult } from './state.js';
-import { h, mount, select, field, num, fmt, fmtPm, toast, basename, dirname, tag } from './util.js';
+import { h, mount, select, field, num, fmt, fmtPm, toast, basename, dirname, tag, startPanel } from './util.js';
 import { copyText } from './export.js';
 
 const UNITS = 'stage units (as recorded)';
@@ -66,6 +66,7 @@ async function buildStack() {
 async function trackZ() {
   if (ST.sel.length < 2) { toast('Select at least two maps for a z trajectory.'); return; }
   if (!ST.stack || ST.built !== selKey()) await buildStack();
+  if (ST.stack.slices && ST.stack.slices.length < 2) { ST.traj = null; return; } // the main panel explains what is missing
   const dets = [ST.det];
   const other = ST.det === 'detector1' ? 'detector2' : 'detector1';
   if (ST.both && ST.sel.every((p) => detectorCount(peekOf(p)) > 1)) dets.push(other);
@@ -78,7 +79,8 @@ async function trackDrift() {
 }
 
 // ------------------------------------------------------------------ tables / export
-const keysOf = () => ST.traj?.plane_keys || ST.stack?.plane_keys || ST.drift?.plane_keys || ['x', 'y'];
+// A stack whose files were all skipped reports blank plane keys; look past it.
+const keysOf = () => [ST.traj, ST.stack, ST.drift].map((r) => r?.plane_keys).find((k) => k?.every(Boolean)) || ['x', 'y'];
 
 function walkRows() {
   const out = [];
@@ -96,7 +98,7 @@ function offsetRows() {
   return keysOf().map((k) => ({ key: k, ...(o.fit_vs_z?.[k] || {}) }));
 }
 function driftRows() {
-  return keysOf().map((k) => ({ key: k, ...(ST.drift?.drift_rate?.[k] || {}) })).filter((r) => r.n !== undefined);
+  return keysOf().map((k) => ({ key: k, ...(ST.drift?.drift_rate?.[k] || {}) })).filter((r) => r.n > 1); // one point is the zero of the scale, not a rate
 }
 function sliceRows() {
   const out = [];
@@ -160,8 +162,9 @@ function checkSources() {
   }
 }
 function warnings() {
+  const skipped = (ST.stack?.skipped || []).map((s) => basename(s.path)); // already listed, with the reason, under Skipped
   return [
-    ...new Set([...historicalWarnings(), ...(ST.stack?.warnings || []), ...(ST.traj?.warnings || []), ...(ST.drift?.warnings || [])]),
+    ...new Set([...historicalWarnings(), ...(ST.stack?.warnings || []).filter((w) => !(/excluded\.$/.test(w) && skipped.some((n) => w.startsWith(`${n}:`)))), ...(ST.traj?.warnings || []), ...(ST.drift?.warnings || [])]),
   ];
 }
 
@@ -306,11 +309,11 @@ function drawDrift() {
   const D = ST.drift;
   if (!D) return;
   const good = (D.drift || []).filter((d) => d.drift);
-  if (!good.length) {
-    // No usable points: say why instead of drawing empty axes that look like a failed load.
+  if (good.length < 2) {
+    // The first map is the zero of the drift scale, so one point is no measurement: say why instead of drawing empty axes.
     const el = plot('drift'); Plotly.purge(el);
     el.replaceChildren(h('div', { class: 'empty', style: 'padding:24px' }, (D.drift || []).length
-      ? 'No drift points: no spot could be matched across the selected maps (see Skipped / Warnings).'
+      ? 'No drift to show: no spot in the first map was found again in the next one. Check that the maps cover the same region, or widen the drift gate.'
       : 'Run "Drift across maps" with two or more 2D maps of the same region.'));
     return;
   }
@@ -354,7 +357,7 @@ export function renderStack(root) {
     h('div', { class: 'row wrap', style: 'gap:6px' },
       h('button', { class: 'btn sm', title: 'Select every XY map in the library folder', onclick: () => { ST.sel = cands.filter(isXY); emit(); } }, 'Select all XY in folder'),
       h('button', { class: 'btn sm', onclick: () => { ST.sel = [...cands]; emit(); } }, 'All 2D')),
-    h('div', { style: 'flex:1;min-height:80px;overflow:auto;display:flex;flex-direction:column;gap:2px' }, cands.length ? cands.map((p) => {
+    h('div', { style: 'flex:0 1 auto;min-height:110px;overflow:auto;display:flex;flex-direction:column;gap:2px' }, cands.length ? cands.map((p) => {
       const info = peekOf(p) || {};
       return h('label', { class: 'frow', style: 'cursor:default', title: p },
         h('input', { type: 'checkbox', checked: ST.sel.includes(p), onchange: (e) => toggle(p, e.target.checked) }), tag(info.tag),
@@ -374,7 +377,7 @@ export function renderStack(root) {
         h('input', { type: 'checkbox', checked: ST.both, onchange: (e) => { ST.both = e.target.checked; } }), 'Both detectors (offset vs z)')),
     h('div', { style: 'display:flex;flex-direction:column;gap:6px' },
       h('button', { class: 'btn block', disabled: busy || !sel.length, onclick: () => run('Building stack', buildStack) }, 'Build stack'),
-      h('button', { class: 'btn primary block', disabled: busy || sel.length < 2, onclick: () => run('Tracking', trackZ) }, 'Track spot through Z'),
+      h('button', { class: 'btn primary block', disabled: busy || sel.length < 2, onclick: () => run('Tracking', trackZ) }, 'Track spot through z'),
       h('button', { class: 'btn block', disabled: busy || sel.length < 2, onclick: () => run('Drift', trackDrift) }, 'Drift across maps'),
       busy ? h('div', { class: 'row busy' }, h('span', { class: 'spinner' }), ST.busy) : null),
     h('div', { class: 'note' }, `Maps stay at native resolution. Positions, FWHM and offsets are in ${UNITS}; the file does not store the unit.`));
@@ -386,13 +389,27 @@ export function renderStack(root) {
     oninput: (e) => { ST.idx = Number(e.target.value); drawSlice(); } });
 
   const showTraj = !!ST.traj, showOff = !!ST.traj?.offset, showDrift = !!ST.drift;
+  const noZ = !nSl && !!ST.stack?.skipped?.length && ST.stack.skipped.every((s) => /no z|z-axis|z value/i.test(s.reason));
+  const nXY = cands.filter(isXY).length;
+  const start = () => startPanel('Follow a spot through a set of 2D maps',
+    'Stack XY maps taken at different heights to see how a spot moves and spreads with z, or take repeat maps of one region and measure its drift over time.',
+    ['Tick the maps on the left. Two or more are needed for tracking; one is enough to look at.',
+      'Build stack lets you step through the slices. They are ordered by z, read from the file metadata when it is there and otherwise from the file name, which is flagged.',
+      'Track spot through z gives position, FWHM and amplitude against z, plus the offset between detectors. Drift across maps gives displacement against time.'],
+    ...(sel.length ? [h('button', { class: 'btn primary', disabled: busy, onclick: () => run('Building stack', buildStack) }, `Build stack from ${sel.length} map${sel.length === 1 ? '' : 's'}`)]
+      : nXY ? [h('button', { class: 'btn primary', onclick: () => { ST.sel = cands.filter(isXY); emit(); } }, `Select the ${nXY} XY map${nXY === 1 ? '' : 's'} in this folder`)]
+        : [h('div', { class: 'note' }, S.library.listing ? 'This library folder has no XY maps. Open another folder in Analyze.' : 'Open a data folder in Analyze first.')]));
   const main = h('main', { class: 'main' },
-    h('div', { class: 'row wrap' }, h('h1', { style: 'margin:0;font-size:17px;font-weight:600;margin-right:auto' }, 'Stack slice'),
-      stale ? h('span', { class: 'pill WARN' }, 'selection changed since build') : null),
-    nSl ? h('div', { class: 'row' }, h('span', { class: 'lbl' }, 'Z slice'), slider) : null,
-    els.sliceInfo,
+    nSl || showTraj || showDrift ? h('div', { class: 'row wrap' }, h('h1', { style: 'margin:0;font-size:17px;font-weight:600;margin-right:auto' }, nSl ? 'Stack slice' : 'Stack results'),
+      stale ? h('span', { class: 'pill WARN' }, 'Selection changed since build') : null) : null,
+    nSl ? h('div', { class: 'row' }, h('span', { class: 'lbl' }, 'z slice'), slider) : null,
+    nSl ? els.sliceInfo : null,
     nSl ? h('section', { class: 'plotcard', style: 'flex:none;height:420px;min-height:420px' }, plot('slice'))
-      : h('div', { class: 'card pad note' }, 'Select 2D maps on the left (for example “Select all XY in folder”) and press Build stack. Slices are ordered by their fixed third-axis value. Z comes from file metadata when present, otherwise from the file name (flagged).'),
+      : noZ ? h('section', { class: 'card start-panel', style: 'margin:0 auto;flex:none' }, h('h2', {}, 'These maps have no z value'),
+        h('p', {}, `None of the ${ST.stack.skipped.length} selected maps records its z position, in the file metadata or in the file name, so they cannot be ordered into a stack. Drift across maps still works, because it uses the time each map was taken.`),
+        h('p', {}, 'To stack maps taken at different heights, put the height in the file name, for example XY_Z10130.mat.'),
+        showDrift ? null : h('div', { class: 'row' }, h('button', { class: 'btn primary', disabled: busy || sel.length < 2, onclick: () => run('Drift', trackDrift) }, 'Drift across maps')))
+      : showTraj || showDrift ? null : start(),
     showTraj || showDrift ? h('div', { style: 'display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,460px),1fr));gap:14px' },
       showTraj ? card('Spot centre vs z', 'bars: position uncertainty; dashed: linear fit', plot('traj'), 420) : null,
       showTraj ? card('FWHM and amplitude vs z', 'major-axis FWHM; amplitude in map units', plot('shape'), 420) : null,
@@ -425,10 +442,11 @@ export function renderStack(root) {
           h('td', { class: 'txt', style: kind === 'metadata' ? '' : 'color:var(--warn)', title: r.z_source }, kind), h('td', {}, r.linked === null ? '–' : r.linked ? 'yes' : 'no'));
       }))) : null,
     ST.stack?.skipped?.length ? h('div', { class: 'card pad' }, h('div', { style: 'font-weight:600' }, `Skipped (${ST.stack.skipped.length})`),
-      ST.stack.skipped.map((s) => h('div', { class: 'note' }, `${basename(s.path)}: ${s.reason}`))) : null,
+      [...new Set(ST.stack.skipped.map((s) => s.reason))].map((reason) => h('div', { style: 'margin-top:4px' }, h('div', { class: 'muted', style: 'font-size:12px' }, reason.charAt(0).toUpperCase() + reason.slice(1)),
+        ST.stack.skipped.filter((s) => s.reason === reason).map((s) => h('div', { class: 'note ellip', title: s.path }, basename(s.path)))))) : null,
     warn.length ? h('div', { class: 'card pad', style: 'display:flex;flex-direction:column;gap:4px' }, h('div', { style: 'font-weight:600' }, `Warnings (${warn.length})`),
       warn.map((w) => h('div', { class: 'note', style: 'color:var(--warn)' }, w))) : null,
-    any ? null : h('div', { class: 'note' }, 'Run Track spot through Z or Drift across maps to fill the results.')));
+    any || warn.length ? null : h('div', { class: 'note' }, 'Slopes, offsets and drift rates appear here after Track spot through z or Drift across maps.')));
 
   mount(root, left, main, right);
   drawSlice(); drawTraj(); drawShape(); drawOffset(); drawDrift();

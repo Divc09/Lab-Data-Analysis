@@ -246,6 +246,12 @@ export function field(label, control, props = {}) {
   return h(single ? 'label' : 'div', { class: 'f', ...(single ? {} : { role: 'group', 'aria-label': label }), ...props }, h('span', { class: 'lbl' }, label), control);
 }
 
+// What a workspace shows before it has anything to show: purpose, steps, and the buttons that start it.
+export function startPanel(title, purpose, steps, ...actions) {
+  return h('section', { class: 'card start-panel' }, h('h2', {}, title), h('p', {}, purpose),
+    steps.length ? h('ol', {}, steps.map((s) => h('li', {}, s))) : null, actions.length ? h('div', { class: 'row wrap' }, actions) : null);
+}
+
 export const TAG_COLORS = {
   RABI: ['#3A2A18', '#FFC78A'], ODMR: ['#182A3C', '#8EC5FF'], RAMSEY: ['#26213A', '#C4B5FF'], ECHO: ['#1F2E22', '#9FE0AC'],
   DD: ['#1F2E22', '#9FE0AC'], T1: ['#2F2A1A', '#E8D38A'], DEER: ['#2A1E2E', '#E3A6F0'], Z: ['#1E3330', '#8FE3CF'],
