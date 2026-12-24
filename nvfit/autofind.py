@@ -19,6 +19,7 @@ import numpy as np
 from scipy.io import loadmat
 from scipy.ndimage import convolve, label, maximum_filter
 
+from . import run_log
 from .map_comparison import axis_edges
 from .matlab_objects import CLASSES, UNREADABLE, decode_loaded, store_from_hdf5
 
@@ -433,6 +434,7 @@ class AutoFindStore:
                     runs.append(self.summary(run))
                 except Exception as exc:
                     errors.append({'path': str(source), 'error': str(exc)})
+        runs.sort(key=lambda r: -(r['started_at'] or 0))  # newest first; runs without a recorded start last
         return {'root': str(root), 'runs': runs, 'errors': errors, 'load_seconds': time.perf_counter() - t0}
 
     def run(self, source):
@@ -559,6 +561,7 @@ class AutoFindStore:
                'has_log': has_log, 'params': params, 'scans': scans, 'events': events, 'particles': particles,
                'pursuits': pursuits, 'visits': visits, 'duration_s': duration, 'duration_source': 'L.elapsed' if 'elapsed' in l else 'last available scan/event; incomplete or reconstructed',
                'activity_seconds': activity, 'candidate_detections': counts if has_log else None,
+               'started_at': _timestamp(l.get('startedAt')) if has_log else None, 'console': run_log.clean(str(l.get('console') or '')),
                'start': vector(l.get('start')), 'final_position': vector(l.get('finalPosition')),
                'z_limits': vector(l.get('zLimits')), 'stop_reason': str(l.get('stopReason', 'unfinished log' if has_log else 'no log: decisions unavailable')),
                'simulated': bool(number(l.get('simulated'), 0)), 'error': str(l.get('error', '')),
@@ -652,7 +655,7 @@ class AutoFindStore:
         return groups
 
     def summary(self, run):
-        return {k: run[k] for k in ('source', 'folder', 'name', 'run_id', 'has_log', 'duration_s', 'duration_source',
+        return {k: run[k] for k in ('source', 'folder', 'name', 'run_id', 'has_log', 'started_at', 'duration_s', 'duration_source',
                                    'stop_reason', 'params', 'candidate_detections', 'loaded_seconds', 'simulated')} | {
             'tiles': len({v['tile'] for v in run['visits'] if v['tile'] is not None}) or len(run['visits']),
             'scans': len(run['scans']), 'pursued': len(run['pursuits']), 'particles': len(run['particles']),
@@ -660,7 +663,7 @@ class AutoFindStore:
 
     def payload(self, source):
         run = self.run(source)
-        return {k: v for k, v in run.items() if k not in ('events', 'params')} | {'params': run['params'],
+        return {k: v for k, v in run.items() if k not in ('events', 'params', 'console')} | {'params': run['params'], 'has_console': bool(run['console']),
             'events': [{k: v for k, v in e.items() if k != 'data'} for e in run['events']], 'summary': self.summary(run)}
 
     def scan(self, source, scan_id, mode='metric'):

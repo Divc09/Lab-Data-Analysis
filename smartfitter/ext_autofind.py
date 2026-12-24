@@ -27,6 +27,14 @@ def autofind_run(ws, source):
 
 
 @core.plain_endpoint
+def autofind_log(ws, source):
+    from nvfit.run_log import without_call_stacks
+
+    text = _store(ws).run(source)["console"]
+    return {"text": text, "short": without_call_stacks(text)}
+
+
+@core.plain_endpoint
 def autofind_maps(ws, source, mode="metric", offset=0, limit=12):
     return clean(_store(ws).map_batch(source, mode, offset, limit))
 

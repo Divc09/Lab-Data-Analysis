@@ -407,6 +407,8 @@ body.resizing { cursor: col-resize; user-select: none; }
 /* AutoFind */
 .af-side { flex: 0 0 300px; width: 300px; padding: 12px; gap: 10px; overflow: auto; }
 .af-run { padding: 7px 8px; border: 1px solid var(--line); border-radius: 8px; display: flex; gap: 8px; align-items: flex-start; flex: none; cursor: pointer; }
+.af-details { display: flex; flex-wrap: wrap; gap: 0 20px; }
+.af-details > details[open] { flex: 1 0 100%; min-width: 0; }
 .af-run:hover { background: var(--hover); }
 .af-run.on { background: var(--sel); border-color: var(--accentLine); }
 .af-run .fname { font-size: 12.5px; overflow-wrap: anywhere; }
