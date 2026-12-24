@@ -987,6 +987,27 @@ def _stage_position(meta: Any) -> dict[str, float]:
     return {}
 
 
+def _stage_readback(meta: Any) -> dict[str, float]:
+    """Encoder reading minus commanded position in x and y (um), at the start of the run and how much it changed by the end.
+
+    On 135 map pairs of December 2026 the image moved by -1.10 +/- 0.06 times the change of this difference in x, so
+    it is where the stage really stood and not only the reading. y varied too little to test. Commanded coordinates
+    stay the frame of every map and marker.
+    """
+    off = []
+    for name in ("stagePositionAtStart", "stagePositionAtSave"):
+        pos = getattr(meta, name, None)
+        try:
+            axes = [str(a).strip().lower() for a in np.atleast_1d(pos.axes)]
+            read, commanded = (np.ravel(np.asarray(v, float)) for v in (pos.measuredMicrometers, pos.micrometers))
+            off.append({a: float(m - c) for a, m, c in zip(axes, read, commanded, strict=True) if a in ("x", "y") and np.isfinite(m - c)})
+        except (AttributeError, TypeError, ValueError):
+            off.append({})
+    out = {f"stage_readback_{a}_um": round(v, 4) for a, v in off[0].items()}
+    out.update({f"stage_slip_{a}_um": round(off[1][a] - v, 4) for a, v in off[0].items() if a in off[1]})
+    return out
+
+
 def _extract_snapshot_metadata(raw: dict[str, Any]) -> dict[str, object]:
     metadata: dict[str, object] = {"schema": "snapshot_run"}
     progress = raw.get("progress")
@@ -1015,6 +1036,7 @@ def _extract_snapshot_metadata(raw: dict[str, Any]) -> dict[str, object]:
         if detector2_avg_png:
             metadata["detector2_average_contrast_png"] = detector2_avg_png
         metadata.update(_stage_position(meta))
+        metadata.update(_stage_readback(meta))
         for attr_name, key in (("runStartTime", "run_started_at"), ("savedAt", "saved_at")):
             when = getattr(meta, attr_name, None)
             if isinstance(when, datetime):

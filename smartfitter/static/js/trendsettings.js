@@ -7,6 +7,8 @@ const KNOWN = {
   RFAmplitude: ['RF amplitude', 'dBm'], rf_frequency_ghz: ['RF frequency', 'GHz'],
   RF2Amplitude: ['RF2 amplitude', 'dBm'], rf2_frequency_ghz: ['RF2 frequency', 'GHz'], rf2_duration_ns: ['RF2 pulse', 'ns'],
   laser488Power_mW: ['488 nm power', 'mW'], stage_z_um: ['Stage z', 'µm'], stage_x_um: ['Stage x', 'µm'], stage_y_um: ['Stage y', 'µm'],
+  stage_readback_x_um: ['Stage read-back − commanded, x', 'µm'], stage_readback_y_um: ['Stage read-back − commanded, y', 'µm'],
+  stage_slip_x_um: ['Stage slip during the run, x', 'µm'], stage_slip_y_um: ['Stage slip during the run, y', 'µm'],
   completed_iterations: ['Iterations', ''], collection_duration_ns: ['Collection window', 'ns'], repolarization_ns: ['Repolarization', 'ns'],
   sequenceTimePerDataPoint: ['Time per point', 's'], measured_run_seconds: ['Run time', 's'],
   recentring_move_x_um: ['Re-centring moved X', 'µm'], recentring_move_y_um: ['Re-centring moved Y', 'µm'], recentring_move_z_um: ['Re-centring moved Z (focus drift)', 'µm'],

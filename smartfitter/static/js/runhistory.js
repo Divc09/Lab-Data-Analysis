@@ -25,6 +25,12 @@ export function levelChange(per, error) {
   const [[a, da], [b, db]] = [seen[0], seen[seen.length - 1]];
   return { change: 100 * (b / a - 1), error: 100 * (b / a) * Math.hypot(da / a, db / b) };
 }
+// Read-back is steady to about 0.01 µm within a run, so 0.05 µm is a real slip.
+export function slipText(meta = {}) {
+  const s = ['x', 'y'].map((a) => [a.toUpperCase(), meta[`stage_slip_${a}_um`]]).filter(([, v]) => Math.abs(v) >= 0.05);
+  return s.length ? `Read-back: the stage slipped ${s.map(([a, v]) => `${v < 0 ? '−' : '+'}${fmt(Math.abs(v), 2)} µm in ${a}`).join(' and ')} beyond its commanded moves.` : '';
+}
+
 export function historyFacts(d, name = (k) => k) {
   const out = [`${span(d.duration)} from the first point to the last${d.iterations > 1 ? `, ${span(d.duration / d.iterations)} per iteration` : ''}; ${fmt(100 * d.measuring / d.duration, 2)}% of it measuring.`];
   for (const [det, per] of Object.entries(d.per_iteration || {})) {
@@ -74,7 +80,7 @@ export function openRunHistory(f) {
   if (!d) return;
   const name = (k) => detLabel(f, k);
   chartModal({ title: `During the run · ${stem(f.info.name)}`, fig: historyFigure(d, name), table: table(d),
-    note: `${historyFacts(d, name).join(' ')}${d.pauses.length ? ` Shaded: ${d.recentring ? 're-centring (breaks between points while optimization was on)' : 'breaks between points'}.` : ''}` });
+    note: `${[...historyFacts(d, name), slipText(f.info.metadata)].filter(Boolean).join(' ')}${d.pauses.length ? ` Shaded: ${d.recentring ? 're-centring (breaks between points while optimization was on)' : 'breaks between points'}.` : ''}` });
 }
 
 // The MATLAB console output saved with the run, read when opened.
@@ -98,5 +104,5 @@ export function runCard(f) {
   const d = load(f);
   if (!d) return null;
   return h('div', { class: 'f' }, h('div', { class: 'row' }, h('span', { class: 'lbl' }, 'During the run'), h('span', { class: 'sp' }), h('button', { class: 'btn sm', onclick: () => openRunHistory(f) }, 'Plot…')),
-    historyFacts(d, (k) => detLabel(f, k)).map((t) => h('div', { class: 'note' }, t)));
+    [...historyFacts(d, (k) => detLabel(f, k)), slipText(f.info.metadata)].filter(Boolean).map((t) => h('div', { class: 'note' }, t)));
 }

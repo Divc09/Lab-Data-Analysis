@@ -170,7 +170,7 @@ SETTINGS_DIR = (Path.home() / "Library" / "Application Support" / "SmartFitter" 
 SETTINGS_PATH = SETTINGS_DIR / "settings.json"
 PEEK_CACHE_NAME = "peek_cache.json"
 PEEK_CACHE_MAX = 20000
-PEEK_VERSION = 4  # raise it when a file's description changes, so stored ones are read again
+PEEK_VERSION = 5  # raise it when a file's description changes, so stored ones are read again
 MODES = ("contrast", "signal", "reference", "difference")
 FWHM_PER_SIGMA = 2.0 * math.sqrt(2.0 * math.log(2.0))
 
@@ -297,6 +297,12 @@ def type_tag(tr: ExperimentTrace) -> str:
 def stage_position(meta: dict) -> dict | None:
     """Stage coordinates (µm) recorded when the run started, e.g. {"x": .., "y": .., "z": ..}; None in older files."""
     found = {a: meta.get(f"stage_{a}_um") for a in "xyz"}
+    return {a: float(v) for a, v in found.items() if v is not None} or None
+
+
+def stage_readback(meta: dict) -> dict | None:
+    """Encoder reading minus commanded position (µm) in x and y at the run start; None in older files."""
+    found = {a: meta.get(f"stage_readback_{a}_um") for a in "xy"}
     return {a: float(v) for a, v in found.items() if v is not None} or None
 
 
@@ -453,6 +459,7 @@ class Workspace:
                     "type": tr.experiment_type,
                     "tag": type_tag(tr),
                     "stage": stage_position(meta),
+                    "readback": stage_readback(meta),
                     "started": run_started(meta),
                     "ended": run_started(meta, "saved_at"),
                     "stopped": meta.get("run_stopped") or "",
@@ -622,6 +629,7 @@ def describe(ds: ExperimentDataset, tr: ExperimentTrace) -> dict:
             "type": tr.experiment_type,
             "tag": type_tag(tr),
             "stage": stage_position(meta),
+            "readback": stage_readback(meta),
             "started": run_started(meta),
             "dim": tr.scan_dim,
             "fit_allowed": bool(tr.fit_allowed) or tr.experiment_type == "TimeTrace",

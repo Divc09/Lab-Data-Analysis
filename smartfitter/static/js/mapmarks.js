@@ -9,6 +9,7 @@ const POINT_TAGS = new Set(['T1', 'RABI', 'ODMR', 'RAMSEY', 'ECHO', 'DD', 'DEER'
 const TAG_NAMES = { RABI: 'Rabi', RAMSEY: 'Ramsey', ECHO: 'Echo', TT: 'Time trace' };
 export const tagName = (t) => TAG_NAMES[t] || t;
 export const MERGE_UM = 0.5; // about one focus spot: closer scans share a marker
+export const READBACK_UM = 0.1; // a larger difference in read-back means the spot is not where the marker says
 export const DEPTH_UM = 5; // farther from the map's plane is another layer, or the sample was remounted
 
 const folderOf = (p) => String(p).replace(/[\\/][^\\/]*$/, '').toLowerCase();
@@ -38,7 +39,10 @@ export function measuredHere(f) {
     if (path === f.path || !POINT_TAGS.has(i.tag) || !sameSample(folderOf(path), home) || !(x >= x0 && x <= x1 && y >= y0 && y <= y1)) continue;
     const dz = Number.isFinite(plane) && Number.isFinite(st[depth]) ? st[depth] - plane : null;
     if (dz !== null && Math.abs(dz) > DEPTH_UM) continue;
-    const scan = { path, name: i.name || path.split(/[\\/]/).pop(), tag: i.tag, x, y, dz, dt: acquisitionTime(i, path) - t0, saved: i.mtime || 0 };
+    // Read-back minus commanded, scan against map: how far from its marker the scan really sat.
+    const off = {};
+    for (const a of [ax, ay]) { const v = i.readback?.[a] - f.info.readback?.[a]; if (Math.abs(v) >= READBACK_UM) off[a] = v; }
+    const scan = { off, path, name: i.name || path.split(/[\\/]/).pop(), tag: i.tag, x, y, dz, dt: acquisitionTime(i, path) - t0, saved: i.mtime || 0 };
     const key = `${folderOf(path)}/${runFamily(scan.name)}`, had = runs.get(key), rank = (s) => (isCheckpoint(s.name) ? 0 : 1);
     if (!had || rank(scan) - rank(had) > 0 || (rank(scan) === rank(had) && scan.saved > had.saved)) runs.set(key, scan);
   }
@@ -62,10 +66,11 @@ export function kinds(scans) {
   return [...n].map(([t, k]) => `${tagName(t)}${k > 1 ? ` ×${k}` : ''}`).join(', ');
 }
 
+const offText = (off) => Object.entries(off || {}).map(([a, v]) => ` · read-back ${a} ${v > 0 ? '+' : '−'}${Math.abs(v).toFixed(2)} µm`).join('');
 const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;');
 export function placeHover(p, max = 6) {
   const short = (s) => { const n = s.name.replace(/\.mat$/i, ''); return n.length > 44 ? `${n.slice(0, 43)}…` : n; };
-  const rows = p.scans.slice(0, max).map((s) => `${esc(short(s))}${Number.isFinite(s.dt) ? ` · ${sinceMap(s.dt)}` : ''}${s.dz === null || Math.abs(s.dz) < 0.05 ? '' : ` · ${p.depth} ${s.dz > 0 ? '+' : '−'}${Math.abs(s.dz).toFixed(2)} µm`}`);
+  const rows = p.scans.slice(0, max).map((s) => `${esc(short(s))}${Number.isFinite(s.dt) ? ` · ${sinceMap(s.dt)}` : ''}${s.dz === null || Math.abs(s.dz) < 0.05 ? '' : ` · ${p.depth} ${s.dz > 0 ? '+' : '−'}${Math.abs(s.dz).toFixed(2)} µm`}${offText(s.off)}`);
   return [`<b>${kinds(p.scans)}</b>`, ...rows, ...(p.scans.length > max ? [`and ${p.scans.length - max} more`] : []), 'Click to open'].join('<br>');
 }
 
