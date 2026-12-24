@@ -50,6 +50,15 @@ SCALES = {'live': 'log10 max(value, 1)', 'log': 'log10 value (values <= 0 blank)
 _scale = 'live'   # set per export under _EXPORT_LOCK
 
 
+def _colorbar(ax, artist, m, fontsize):
+    """A colour bar attached to the map (equal-aspect axes shrink inside their cell), labelled with its quantity."""
+    label = m.get('metric_label', 'value')
+    label = {'live': f'log10 max(value, 1); value = {label}', 'log': f'log10 of {label}', 'linear': label}[_scale]
+    cb = ax.figure.colorbar(artist, cax=ax.inset_axes([1.03, 0, 0.045, 1]))
+    cb.set_label('\n'.join(textwrap.wrap(label, 48)), fontsize=fontsize)
+    cb.ax.tick_params(labelsize=fontsize)
+
+
 def _log(m):
     v = np.asarray(m['values'], float)
     with np.errstate(divide='ignore', invalid='ignore'):
@@ -88,8 +97,8 @@ def _raster(ax, m, norm=None, contours=False, params=None, alpha=1):
                     cs = ax.contour(m['x'], m['y'], r, levels=[level], colors=['#111111'], linewidths=0.8, linestyles=style)
                     ax.clabel(cs, fmt={level: f'{key} {level:g}x'}, fontsize=7)
     ax.set_aspect('equal', adjustable='box')
-    ax.set_xlabel(f'{m["axes"][0]} (um)')
-    ax.set_ylabel(f'{m["axes"][1]} (um)')
+    ax.set_xlabel(f'{m["axes"][0]} (µm)')
+    ax.set_ylabel(f'{m["axes"][1]} (µm)')
     ax.ticklabel_format(useOffset=False, style='plain')
     return artist
 
@@ -102,11 +111,11 @@ def _markers(ax, run, maps):
     for g in run['pursuits']:
         if g['particle'] or g['verdict'] == 'unavailable':
             continue
-        seq = [s for s in run['scans'] if s['id'] in g['scan_ids'] and s.get('xLim') is not None]
-        if seq:
-            s = seq[0]
-            ax.scatter(np.mean(s['xLim']), np.mean(s['yLim']), marker='x', s=38, color='#d03b3b', linewidths=1,
-                       label='Rejected pursuit (window centre)' if not any(t.get_label().startswith('Rejected') for t in ax.collections) else None)
+        if g['center']:
+            name, color = (('Count rate outside range (window centre)', '#c2570c') if g['verdict'].startswith('count rate')
+                           else ('Rejected pursuit (window centre)', '#d03b3b'))
+            ax.scatter(*g['center'], marker='x', s=38, color=color, linewidths=1,
+                       label=name if not any(t.get_label() == name for t in ax.collections) else None)
     for definitive, symbol, name in ((False, 'D', 'Particle: not definitive'), (True, '*', 'Particle: definitive (logged)')):
         parts = [p for p in run['particles'] if bool(number(p.get('definitive'), 0)) == definitive]
         if parts:
@@ -117,7 +126,10 @@ def _markers(ax, run, maps):
         if key == 'final_position' and run['final_position_source'] != 'L.finalPosition':
             name = 'Last saved stage (final not logged)'
         if len(v) >= 2 and all(x is not None and np.isfinite(x) for x in v[:2]):
-            ax.scatter(v[0], v[1], marker=symbol, s=55, c='#111111', edgecolors='white', linewidths=1.2, label=name, zorder=11)
+            if key == 'start':  # open, so a particle found at the start point stays visible
+                ax.scatter(v[0], v[1], marker=symbol, s=150, facecolors='none', edgecolors='#111111', linewidths=1.5, label=name, zorder=11)
+            else:
+                ax.scatter(v[0], v[1], marker=symbol, s=55, c='#111111', edgecolors='white', linewidths=1.2, label=name, zorder=11)
 
 
 def _save(fig, path):
@@ -151,16 +163,14 @@ def search_map(run, maps, path, contours=False):
         ax.text(0.5, 0.9, 'Raster unavailable: missing / overwritten evidence.\nFootprint is logged geometry, not a replacement raster.',
                 transform=ax.transAxes, ha='center', va='top', fontsize=10, bbox={'facecolor': 'white', 'edgecolor': 'none', 'alpha': 0.85})
     handles, labels = ax.get_legend_handles_labels()
-    handles += [Line2D([], [], color=COLORS[k], linestyle=DASH.get(k, ':'), linewidth=1, label=f'{k} footprint') for k in sorted(kinds)]
+    handles += [Line2D([], [], color=COLORS[k], linestyle=DASH.get(k, ':'), linewidth=1, label='coarse scan (planned area)' if k == 'coarse' else f'{k} scan') for k in sorted(kinds)]
     if handles:
-        ax.legend(handles=handles, loc='upper left', bbox_to_anchor=(1.02, 0.72), fontsize=8, frameon=False)
+        ax.legend(handles=handles, loc='upper center', bbox_to_anchor=(0.5, -0.09), ncol=4, fontsize=8, frameon=False)
     if artist:
-        metric = next(m['metric_label'] for m in maps if 'values' in m)
-        cb = fig.colorbar(artist, ax=ax, shrink=0.75, pad=0.02)
-        cb.set_label(SCALES[_scale] + '\n' + '\n'.join(textwrap.wrap(metric, 42)), fontsize=9)
+        _colorbar(ax, artist, next(m for m in maps if 'values' in m), 9)
     ax.set_aspect('equal', adjustable='box')
-    ax.set_xlabel('x (um)' if not maps else f'{next((m["axes"][0] for m in maps if "axes" in m), "x")} (um)')
-    ax.set_ylabel('y (um)' if not maps else f'{next((m["axes"][1] for m in maps if "axes" in m), "y")} (um)')
+    ax.set_xlabel('x (µm)' if not maps else f'{next((m["axes"][0] for m in maps if "axes" in m), "x")} (µm)')
+    ax.set_ylabel('y (µm)' if not maps else f'{next((m["axes"][1] for m in maps if "axes" in m), "y")} (µm)')
     ax.ticklabel_format(useOffset=False, style='plain')
     ax.set_title(f'{run["name"]} / {run["run_id"]}\nStitched search: native physical pixels, no interpolation', fontsize=12)
     fig.supxlabel('Replotted saved evidence. Candidate detections/reference fits recomputed with current MATLAB formulas.\n' + ('No log: decisions unavailable.' if not run['has_log'] else 'Historical multidetector reference state may differ; opaque tables reconstructed.'), fontsize=8)
@@ -227,7 +237,7 @@ def pursuit_figures(store, run, group, directory, mode):
             if b and not b.get('noData'):
                 ax.scatter(*b['center'], marker='+', s=90, color='#111111', linewidths=1.2, label='Recomputed blob centre')
                 ax.legend(loc='upper right', fontsize=6)
-            fig.colorbar(artist, ax=ax, shrink=0.72).set_label(SCALES[_scale], fontsize=8)
+            _colorbar(ax, artist, m, 8)
         ax.set_title(m['scan']['label'], fontsize=9)
     zax = fig.add_subplot(grid[0, 1])
     zscans = [s for s in seq if s['type'] == 'z']
@@ -246,7 +256,7 @@ def pursuit_figures(store, run, group, directory, mode):
         zax.legend(fontsize=6, ncol=2, loc='upper center', bbox_to_anchor=(0.5, -0.24))
     else:
         zax.text(0.5, 0.5, 'No z scan in this pursuit', transform=zax.transAxes, ha='center')
-    zax.set_xlabel('z (um); lower z = stage higher')
+    zax.set_xlabel('z (µm); lower z = stage higher')
     zax.set_ylabel('\n'.join(textwrap.wrap(next((store.scan(run['source'], s['id'], 'metric' if mode == 'ratio' else mode).get('metric_label', '') for s in zscans), 'No data'), 36)), fontsize=8)
     zax.set_title('First z search: forward / reverse passes', fontsize=10)
     zax.ticklabel_format(useOffset=False, style='plain')
@@ -269,7 +279,7 @@ def pursuit_figures(store, run, group, directory, mode):
     reason = '\n'.join(textwrap.wrap(group['reason'], 140))
     fig.suptitle(f'{run["run_id"]} / {group["id"]} — {group["verdict"]}\n{reason}', fontsize=10)
     fig.supxlabel('Replotted saved evidence. XY panels: last refine / fine (or repeat fallback); blob recomputed.\n' + (maps[0].get('metric_label', '') if maps else '') + '\nAll scans, passes, messages and provenance are retained in the manifest/CSV and interactive workspace.', fontsize=8)
-    out.append(_save(fig, directory / f'pursuit_{group["id"]}.png'))
+    out.append(_save(fig, directory / f'pursuit_{group["id"].replace(" (", "_").rstrip(")")}.png'))
     # Later z-searches get separate pages with every pass and extension overlaid.
     for tag in ztags[1:]:
         fig = _figure(9, 5.5)
@@ -283,11 +293,11 @@ def pursuit_figures(store, run, group, directory, mode):
             rev = '_rev' in s['label']
             ax.plot(m['z'], m['values'], 'o--' if rev else 'o-', color=PALETTE[1] if rev else PALETTE[0], markersize=3, linewidth=1, label=s['label'])
             ax.set_ylabel(m['metric_label'], fontsize=9)
-        ax.set_xlabel('z (um); lower z = stage higher')
+        ax.set_xlabel('z (µm); lower z = stage higher')
         ax.ticklabel_format(useOffset=False, style='plain')
         ax.legend(fontsize=7, ncol=2)
         ax.set_title(f'{run["run_id"]} / {group["id"]}: Z{tag}\nForward / reverse, extensions and fine pass (saved evidence)', fontsize=11)
-        out.append(_save(fig, directory / f'pursuit_{group["id"]}_Z{tag}.png'))
+        out.append(_save(fig, directory / f'pursuit_{group["id"].replace(" (", "_").rstrip(")")}_Z{tag}.png'))
     return out
 
 
@@ -305,8 +315,8 @@ def comparison(runs, maps_by_run, path):
         if visits:
             ax.plot([v['x'] for v in visits], [v['y'] for v in visits], color=color, linestyle=['-', '--', '-.'][i], marker=['o', 's', '^'][i], markersize=3, linewidth=1, label=run['run_id'])
     ax.set_aspect('equal', adjustable='box')
-    ax.set_xlabel('x (um)')
-    ax.set_ylabel('y (um)')
+    ax.set_xlabel('x (µm)')
+    ax.set_ylabel('y (µm)')
     ax.ticklabel_format(useOffset=False, style='plain')
     ax.legend(loc='upper left', fontsize=9)
     ax.set_title('Multi-run overlay in shared absolute stage coordinates\nNative pixels, independent per-run colour ranges; no alignment or interpolation', fontsize=11)

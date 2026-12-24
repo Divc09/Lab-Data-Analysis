@@ -565,17 +565,42 @@ class AutoFindStore:
                 warn.append(f'Last saved stage position unavailable: {exc}')
         return run
 
-    def _pursuits(self, scans, events, particles):
-        groups = OrderedDict()
+    @staticmethod
+    def _attempts(scans):
+        """[(tag, attempt number, scans)] in order of their first scan.
+
+        autoFindParticle restarts its candidate numbers whenever it resumes a partly scanned tile, so one tag can name
+        several different spots. Every pursuit takes its steps in the same order: a repeat of its first step (normally
+        ``_refine``) is the next pursuit. A checkpoint beside its finished file is not a repeat.
+        """
+        current, out = {}, []
         for s in scans:
             m = re.search(r'T\d+C\d+', str(s.get('label', '')))
-            if m:
-                tag = m.group(0)
-                groups.setdefault(tag, {'id': tag, 'scan_ids': [], 'events': [], 'particle': None})['scan_ids'].append(s['id'])
-        for tag, g in groups.items():
-            seq = [s for s in scans if s['id'] in g['scan_ids']]
-            lo, hi = seq[0]['start_t'], seq[-1]['end_t']
-            g['events'] = [e for e in events if re.search(rf'\b{re.escape(tag)}(?:_|\b)', str(e.get('message', ''))) and lo <= e['t'] <= hi + 30]
+            if not m:
+                continue
+            tag = m.group(0)
+            stem = re.sub(r'_checkpoint$', '', Path(s['file_name']).stem)
+            last = current.get(tag)
+            if last is None or (s['label'] == last['label'] and stem not in last['stems']):
+                last = {'number': last['number'] + 1 if last else 1, 'label': s['label'], 'stems': set(), 'scans': []}
+                current[tag] = last
+                out.append((tag, last['number'], last['scans']))
+            last['stems'].add(stem)
+            last['scans'].append(s)
+        return out
+
+    def _pursuits(self, scans, events, particles):
+        attempts = self._attempts(scans)
+        groups = []
+        for k, (tag, number_, seq) in enumerate(attempts):
+            g = {'id': tag if number_ == 1 else f'{tag} ({number_})', 'tag': tag, 'attempt': number_,
+                 'scan_ids': [s['id'] for s in seq], 'particle': None}
+            groups.append(g)
+            lo, hi = seq[0]['start_t'] if number_ == 1 else seq[0]['end_t'], seq[-1]['end_t']
+            # Decisions come after a pursuit's first scan is saved, so that moment separates two pursuits with one tag.
+            until = next((later[0]['end_t'] for t, _, later in attempts[k + 1:] if t == tag), np.inf)
+            g['events'] = [e for e in events if re.search(rf'\b{re.escape(tag)}(?:_|\b)', str(e.get('message', '')))
+                           and lo <= e['t'] <= hi + 30 and e['t'] < until]
             # confirm events lack a candidate tag: link by the logged scan completion interval.
             g['events'] += [e for e in events if e.get('type') == 'confirm' and any(s['kind'] == 'confirm' and s['end_t'] <= e['t'] <= s['end_t'] + 2 for s in seq)]
             g['events'] = sorted({e['id']: e for e in g['events']}.values(), key=lambda e: e['t'])
@@ -584,10 +609,14 @@ class AutoFindStore:
                 if any(s['file_name'].casefold() in names for s in seq):
                     g['particle'] = part
                     break
-            verdicts = [e for e in g['events'] if e.get('type') in ('reject', 'lost', 'repeat', 'confirm', 'noData')]
+            verdicts = [e for e in g['events'] if e.get('type') in ('reject', 'lost', 'repeat', 'confirm', 'noData', 'outOfRange')
+                        or (e.get('type') == 'skip' and 'abandoned' in str(e.get('message')))]
+            ended = verdicts[-1].get('type') if verdicts else None
             g['reason'] = str(verdicts[-1].get('message')) if verdicts else 'No final verdict recorded for this pursuit.'
             part = g['particle']
-            g['verdict'] = 'definitive (logged)' if part and bool(number(part.get('definitive'), 0)) else 'not definitive (logged)' if part else 'rejected / not repeated' if verdicts else 'unavailable'
+            g['verdict'] = 'definitive (logged)' if part and bool(number(part.get('definitive'), 0)) else 'not definitive (logged)' if part else {None: 'unavailable', 'outOfRange': 'count rate outside the wanted range', 'skip': 'skipped by the user'}.get(ended, 'rejected / not repeated')
+            located = [s for s in seq if s.get('xLim') is not None and s.get('yLim') is not None]
+            g['center'] = [float(np.mean(located[-1][k])) for k in ('xLim', 'yLim')] if located else None
             g['ratios'] = []
             for e in sorted(g['events'], key=lambda e: e['t']):
                 if e.get('type') in ('refine', 'reject', 'fine', 'repeat'):
@@ -604,9 +633,9 @@ class AutoFindStore:
             g['bleaching_events'] = [{'t': e['t'], 'message': e.get('message', ''), 'source': 'logged z-pass bleaching decision'}
                                      for e in g['events'] if e.get('type') == 'bleach']
             g['time_range'] = [lo, hi]
-            if sum(e.get('type') == 'repeat' for e in g['events']) > 1:
-                g['reason'] += ' Candidate tag was reused; all attempts are shown together.'
-        return list(groups.values())
+            if any(t == tag and n != number_ for t, n, _ in attempts):
+                g['reason'] = g['reason'].rstrip('. ') + f'. The search used the name {tag} for more than one spot; each is listed separately.'
+        return groups
 
     def summary(self, run):
         return {k: run[k] for k in ('source', 'folder', 'name', 'run_id', 'has_log', 'duration_s', 'duration_source',

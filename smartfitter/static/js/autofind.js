@@ -9,10 +9,13 @@ const COLORS = { coarse: '#757575', confirm: '#757575', refine: '#eb6834', z: '#
 const DASH = { coarse: 'solid', confirm: 'dot', refine: 'solid', fine: 'solid', patch: 'dash', repeat: 'dashdot', other: 'dot' };
 const RAMP = [[0, '#cde2fb'], [0.35, '#6da7ec'], [0.7, '#2a78d6'], [1, '#0d366b']];
 const PALETTE = ['#2a78d6', '#eb6834', '#1baf7a'];
-const MODES = [['metric', 'AutoFind metric (detector choice from log)'], ['det1', 'Raw det1'], ['det2', 'Raw det2'], ['ratio', 'autoFindDetect line-normalized ratio']];
+const MODES = [['metric', 'AutoFind metric'], ['det1', 'Raw det1'], ['det2', 'Raw det2'], ['ratio', 'Line-normalized ratio']];
 // 'live' = autoFindLivePlot's log10(max(v,1)); it blanks everything below 1, i.e. the background of the dimensionless metrics.
-const SCALES = [['live', 'Scale: log10 max(v,1) (live)'], ['log', 'Scale: log10 v (v ≤ 0 blank)'], ['linear', 'Scale: linear (raw values)']];
+const SCALES = [['linear', 'Linear scale'], ['log', 'log10 (v ≤ 0 blank)'], ['live', 'log10 max(v, 1), as live']];
 const SCALE_LABEL = { live: 'log10 max(value, 1)', log: 'log10 value', linear: 'value (linear)' };
+// Colour-bar and axis title in the scan's own quantity and unit, e.g. "det1 (counts/s)"; the full label is in the note.
+const quantity = (m) => { const [, name, unit] = /^(?:AutoFind |Raw )?(.+?) \(([^;)]+)/.exec(m?.metric_label || '') || []; return name ? { name, unit } : { name: 'value', unit: '' }; };
+const scaleTitle = (m, br = '<br>') => { const { name, unit } = quantity(m); return `${ST.scale === 'linear' ? name : ST.scale === 'log' ? `log10 ${name}` : `log10 max(${name}, 1)`}${unit ? `${br}(${unit})` : ''}`; };
 const ST = { root: '', runs: [], source: '', run: null, view: 'map', mode: 'metric', scale: 'linear', contours: false, selected: [], busy: '', errors: [],
   pursuit: null, pursuitData: [], refine: '', fine: '', ztag: '', exportDir: '', exportResult: null, progress: '', epoch: 0, compare: [], colors: new Map() };
 const cache = new Map();
@@ -223,6 +226,22 @@ function heatmap(m, source, opts = {}) {
     coloraxis: 'coloraxis', meta: { source, scanId: m.scan.id, mode: m.mode }, name: m.scan.label,
     hovertemplate: `${m.scan.label}<br>${m.axes[0]} %{x:.6g} µm<br>${m.axes[1]} %{y:.6g} µm<br>${SCALE_LABEL[ST.scale]} %{z:.4g}<br>Scan completion ${fmt(m.scan.t)} s<extra></extra>`, ...opts };
 }
+// Share of the planned coarse grid that holds data (null when the rasters use different steps).
+function coverage(maps) {
+  const planned = new Set(), measured = new Set();
+  let step = null;
+  for (const m of maps) {
+    if (m.x.length < 2 || m.y.length < 2) return null;
+    const s = Math.abs(m.x.at(-1) - m.x[0]) / (m.x.length - 1);
+    if (step !== null && Math.abs(s - step) > 0.01 * step) return null;
+    step ??= s;
+    m.values.forEach((row, i) => row.forEach((v, j) => {
+      const cell = `${Math.round(m.x[j] / step)},${Math.round(m.y[i] / step)}`;
+      planned.add(cell); if (v !== null && Number.isFinite(v)) measured.add(cell);
+    }));
+  }
+  return planned.size ? measured.size / planned.size : null;
+}
 function range(maps) {
   const v = maps.flatMap((m) => m.values ? logValues(m).flat().filter((x) => x !== null) : []).sort((a, b) => a - b);
   const lo = v.length ? v[Math.max(0, Math.round(0.02 * v.length) - 1)] : 0;
@@ -244,7 +263,7 @@ function footprints(run) {
     const [x0, x1] = finiteExtent(s.xLim), [y0, y1] = finiteExtent(s.yLim);
     const showlegend = !present.has(s.kind); present.add(s.kind);
     return { type: 'scatter', mode: 'lines', x: [x0, x1, x1, x0, x0], y: [y0, y0, y1, y1, y0],
-      line: { color: COLORS[s.kind], width: 1, dash: DASH[s.kind] || 'dot' }, name: `${s.kind} footprint`, showlegend,
+      line: { color: COLORS[s.kind], width: 1, dash: DASH[s.kind] || 'dot' }, name: s.kind === 'coarse' ? 'Coarse scan (planned area)' : `${s.kind[0].toUpperCase()}${s.kind.slice(1)} scan`, showlegend,
       meta: { source: run.source, scanId: s.id }, hovertemplate: `${s.label}<br>${s.kind}<br>Completion ${fmt(s.t)} s<br>Click: Analyze<extra></extra>` };
   });
 }
@@ -253,23 +272,23 @@ function markerTraces(run, maps) {
   if (candidates.length) out.push({ type: 'scatter', mode: 'markers', x: candidates.map((c) => c.pos1), y: candidates.map((c) => c.pos2),
     marker: { symbol: 'circle-open', size: 9, color: PALETTE[0], line: { width: 1.5 } }, name: 'Candidate (recomputed)',
     text: candidates.map((c) => `Ratio ${fmt(c.ratio)}x; ${c.provenance}`), hovertemplate: '%{text}<br>Position %{x:.6g}, %{y:.6g} µm<extra></extra>' });
-  const rejected = run.pursuits.filter((p) => !p.particle && p.verdict !== 'unavailable').map((p) => {
-    const s = run.scans.find((s) => p.scan_ids.includes(s.id) && s.xLim && s.yLim);
-    return s ? { x: (s.xLim[0] + s.xLim.at(-1)) / 2, y: (s.yLim[0] + s.yLim.at(-1)) / 2, p } : null;
-  }).filter(Boolean);
-  if (rejected.length) out.push({ type: 'scatter', mode: 'markers', x: rejected.map((r) => r.x), y: rejected.map((r) => r.y),
-    marker: { symbol: 'x', size: 10, color: '#d03b3b' }, name: 'Rejected (pursuit window centre)', text: rejected.map((r) => r.p.reason), hovertemplate: '%{text}<extra></extra>' });
+  const ended = run.pursuits.filter((p) => !p.particle && p.verdict !== 'unavailable' && p.center);
+  for (const [name, color, symbol, list] of [['Count rate outside range', '#c2570c', 'x-thin', ended.filter((p) => p.verdict.startsWith('count rate'))],
+    ['Rejected', '#d03b3b', 'x', ended.filter((p) => !p.verdict.startsWith('count rate'))]]) {
+    if (list.length) out.push({ type: 'scatter', mode: 'markers', x: list.map((p) => p.center[0]), y: list.map((p) => p.center[1]),
+      marker: { symbol, size: 10, color, line: { color, width: symbol === 'x' ? 0 : 2.5 } }, name, text: list.map((p) => `${p.id}: ${p.reason}`), hovertemplate: '%{text}<extra></extra>' });
+  }
   for (const definitive of [false, true]) {
     const p = run.particles.filter((p) => Boolean(p.definitive) === definitive);
     if (p.length) out.push({ type: 'scatter', mode: 'markers', x: p.map((p) => p.position[0]), y: p.map((p) => p.position[1]),
       marker: { symbol: definitive ? 'star' : 'diamond', size: definitive ? 14 : 10, color: definitive ? '#0ca30c' : '#fab219', line: { color: 'white', width: 2 } },
       name: definitive ? 'Definitive particle (logged)' : 'Not definitive (logged)', text: p.map((p) => `Logged ratio ${fmt(p.ratio)}x; z ${fmt(p.position[2])} µm`), hovertemplate: '%{text}<extra></extra>' });
   }
-  for (const [field, name, symbol] of [['start', 'Start', 'square'], ['final_position', 'Final', 'cross']]) {
+  for (const [field, name, symbol] of [['start', 'Start', 'square-open'], ['final_position', 'Final', 'cross']]) {
     const p = run[field];
     const label = field === 'final_position' && run.final_position_source !== 'L.finalPosition' ? 'Last saved stage (final not logged)' : name;
     if (p?.length >= 2 && p.slice(0, 2).every((v) => typeof v === 'number' && Number.isFinite(v))) out.push({ type: 'scatter', mode: 'markers', x: [p[0]], y: [p[1]],
-      marker: { symbol, size: 11, color: '#111111', line: { color: 'white', width: 2 } }, name: label, hovertemplate: `${label}<br>%{x:.6g}, %{y:.6g} µm<extra></extra>` });
+      marker: field === 'start' ? { symbol, size: 19, color: '#111111', line: { width: 2 } } : { symbol, size: 11, color: '#111111', line: { color: 'white', width: 2 } }, name: label, hovertemplate: `${label}<br>%{x:.6g}, %{y:.6g} µm<extra></extra>` });
   }
   return out;
 }
@@ -277,11 +296,12 @@ function mapView() {
   const run = ST.run, maps = mapsOf(ST.source), good = maps.filter((m) => m.values);
   const visits = run.visits;
   const path = { type: 'scatter', mode: 'lines+markers', x: visits.map((v) => v.x), y: visits.map((v) => v.y), marker: { size: 6, color: '#52514e' }, line: { width: 1, color: '#52514e' }, name: 'Coarse visit order', text: visits.map((v, i) => `Visit ${i + 1}; tile ${v.tile ?? 'unknown'}; ${fmt(v.t)} s`), hovertemplate: '%{text}<extra></extra>' };
-  const coloraxis = { ...range(good), colorbar: { title: { text: SCALE_LABEL[ST.scale] }, thickness: 15 } };
-  return h('div', {}, note(good[0]?.metric_label || 'No available coarse raster. Footprints and timing still show logged evidence.'),
+  const coloraxis = { ...range(good), colorbar: { title: { text: scaleTitle(good[0]) }, thickness: 15 } };
+  const share = coverage(good), full = cache.get(key(ST.source, ST.mode)), done = full && full.offset >= full.total;
+  return h('div', {}, note(good[0] ? `${good[0].metric_label}${done && share !== null && share < 0.995 ? ` · ${fmt(100 * share, 3)} % of the planned area was measured; blank parts inside the grey outlines were not scanned.` : ''}` : 'No available coarse raster. Footprints and timing still show logged evidence.'),
     plot('stitched search map', [...good.flatMap((m, i) => [heatmap(m, run.source), ...contourTraces(m, run, i === 0)]), ...footprints(run), path, ...markerTraces(run, maps)],
       layout(`${run.run_id} — native search map`, { coloraxis, uirevision: `${ST.source}:${ST.mode}`, xaxis: { ...layout('').xaxis, title: { text: `${good[0]?.axes[0] || 'x'} (µm)` } }, yaxis: { ...layout('').yaxis, title: { text: `${good[0]?.axes[1] || 'y'} (µm)` } } }), 640),
-    note('Native pixels; equal physical axis scale; no interpolation or registration. Grey line is visit order. Rejected markers are pursuit-window centres, not decoded candidate centroids. Definitive status is the historical log verdict, not a new scientific validation.'),
+    note('Native pixels; equal physical axis scale; no interpolation or registration. Grey line is visit order. Crosses mark the centre of a candidate’s last x/y scan, not a fitted position; hover for the logged reason. Definitive status is the historical log verdict, not a new scientific validation.'),
     ...[...new Set(good.flatMap((m) => m.notes))].map(note),
     ...cache.get(key(ST.source, ST.mode))?.errors.map((e) => note(`Raster error ${e.scan_id}: ${e.error}`)) || [], scanTable(run));
 }
@@ -306,10 +326,10 @@ function timelineView() {
     name: 'Short scan completion tick', showlegend: false, meta: { source: r.source, scanId: s.id }, hovertemplate: `${s.label}<br>Completion ${fmt(s.end_t)} s<br>Interval ${fmt(s.duration_s)} s<extra></extra>` }));
   const events = { type: 'scatter', mode: 'markers', x: r.events.map((e) => e.t / scale), y: r.events.map(() => 'events'), marker: { symbol: 'diamond', size: 8, color: '#111111' }, name: 'Events', text: r.events.map((e) => `${e.type}: ${e.message}`), hovertemplate: '%{text}<br>%{x:.5g} ' + unit + '<extra></extra>' };
   // Each bar point has its own scan ID (unlike whole-raster traces).
-  const el = plot('search timeline', [...bands, ...ticks, events], layout(`${r.run_id}: scan completion intervals / events`, { barmode: 'overlay', xaxis: { title: { text: `Elapsed time (${unit})` }, range: [0, Math.max(1, r.duration_s / scale)], showgrid: true, gridcolor: '#e1e0d9' }, yaxis: { type: 'category', categoryorder: 'array', categoryarray: [...kinds, 'events'], automargin: true } }), 420);
+  const el = plot('search timeline', [...bands, ...ticks, events], layout(`${r.run_id}: scan completion intervals / events`, { barmode: 'overlay', xaxis: { title: { text: `Elapsed time (${unit})` }, range: [0, 1.012 * Math.max(1, r.duration_s / scale)], showgrid: true, gridcolor: '#e1e0d9' }, yaxis: { type: 'category', categoryorder: 'array', categoryarray: [...kinds, 'events'], automargin: true } }), 420);
   const active = Object.entries(r.activity_seconds).filter(([k, v]) => v > 0);
   return h('div', {}, el, note('L.scans.t is scan COMPLETION. L.diag.seconds gives acquisition duration if present; otherwise bands include settling, decisions and overhead. Unassigned time is retained, not charged to acquisition. Very short scans use completion ticks without stretching their intervals.'),
-    plot('time by activity', [{ type: 'bar', x: active.map(([k]) => k), y: active.map(([k, v]) => v / scale), marker: { color: PALETTE[0] }, text: active.map(([k, v]) => `${fmt(v / scale)} ${unit}`), textposition: 'auto', hovertemplate: '%{x}: %{y:.5g} ' + unit + '<extra></extra>' }],
+    plot('time by activity', [{ type: 'bar', x: active.map(([k]) => k), y: active.map(([k, v]) => v / scale), marker: { color: active.map(([k]) => COLORS[k] || '#b9b7ae') }, text: active.map(([k, v]) => `${fmt(v / scale, 3)} ${unit}`), textposition: 'outside', cliponaxis: false, hovertemplate: '%{x}: %{y:.5g} ' + unit + '<extra></extra>' }],
       layout('Time-per-activity summary', { xaxis: { title: { text: 'Activity' } }, yaxis: { title: { text: `Time (${unit})` }, gridcolor: '#e1e0d9' } }), 280),
     table(['Elapsed (s)', 'Decision / event', 'Message'], r.events.map((e) => [fmt(e.t), e.type, e.message])), scanTable(r));
 }
@@ -320,17 +340,21 @@ function xyPanel(kind, id, assign) {
   const m = options.find((m) => m.scan.id === id) || options.at(-1);
   if (!options.length) return h('div', { style: 'flex:0 1 200px' }, note(`No ${kind} scan`));
   return h('div', { style: 'flex:1;min-width:300px' }, select(options.map((m) => [m.scan.id, m.scan.label]), m?.scan.id || '', (v) => { assign(v); emit(); }),
-    !m?.values ? note(m?.unavailable || `No ${kind} scan`) : plot(`${kind} pursuit map`, [heatmap(m, ST.source), ...contourTraces(m, ST.run)],
-      layout(`${m.scan.label}`, { coloraxis: { ...range([m]), colorbar: { title: { text: SCALE_LABEL[ST.scale] }, thickness: 10 } }, xaxis: { ...layout('').xaxis, title: { text: `${m.axes[0]} (µm)` } }, yaxis: { ...layout('').yaxis, title: { text: `${m.axes[1]} (µm)` } } }), 350),
+    !m?.values ? note(m?.unavailable || `No ${kind} scan`) : plot(`${kind} pursuit map`, [heatmap(m, ST.source), ...contourTraces(m, ST.run), ...loggedRing(ST.pursuit?.particle?.position)],
+      layout(`${m.scan.label}`, { coloraxis: { ...range([m]), colorbar: { title: { text: scaleTitle(m) }, thickness: 10 } }, showlegend: false, xaxis: { ...layout('').xaxis, nticks: 5, title: { text: `${m.axes[0]} (µm)` } }, yaxis: { ...layout('').yaxis, title: { text: `${m.axes[1]} (µm)` } } }), 350),
     note(m?.metric_label || ''), m?.scan ? button('Open scan in Analyze', () => openScan(ST.source, m.scan.id), !m.scan.path || m.scan.evidence_unavailable) : null);
 }
-function zPanel(height = 420) {
+// The position AutoFind logged for a particle, on an x/y map.
+const loggedRing = (pos) => pos?.length >= 2 ? [{ type: 'scatter', mode: 'markers', x: [pos[0]], y: [pos[1]], marker: { symbol: 'circle-open', size: 16, color: '#d03b3b', line: { width: 2 } }, hovertemplate: 'Logged position<br>%{x:.4f}, %{y:.4f} µm<extra></extra>' }] : [];
+function zPanel(height = 350) {
   if (!zTags().length) return h('div', { style: 'flex:0 1 200px' }, note('No z scan was recorded for this candidate (the pursuit ended before a z search).'));
   const z = ST.pursuitData.filter((m) => m.scan.type === 'z' && zLabel(m) === ST.ztag && m.values);
   const zseries = z.map((m) => ({ type: 'scatter', mode: 'lines+markers', x: m.z, y: m.values, name: m.scan.label, meta: { source: ST.source, scanId: m.scan.id }, marker: { size: 7, symbol: m.scan.label.includes('_rev') ? 'square' : 'circle' },
     line: { width: 2, dash: m.scan.label.includes('_rev') ? 'dash' : m.scan.label.includes('fine') ? 'dot' : 'solid', color: m.scan.label.includes('_rev') ? PALETTE[1] : PALETTE[0] }, hovertemplate: `${m.scan.label}<br>z %{x:.6g} µm<br>%{y:.6g}<extra></extra>` }));
+  const at = ST.pursuit?.particle?.position?.[2];
+  const zMark = Number.isFinite(at) ? [{ type: 'line', x0: at, x1: at, yref: 'paper', y0: 0, y1: 1, line: { color: '#d03b3b', width: 1, dash: 'dot' } }] : [];
   return h('div', { style: 'flex:1;min-width:300px' }, select(zTags().map((t) => [t, `Z search ${t}: all passes`]), ST.ztag, (v) => { ST.ztag = v; emit(); }),
-    zseries.length ? plot('pursuit z passes', zseries, layout('Forward / reverse z (no sign flip)', { xaxis: { title: { text: 'z (µm); lower z = stage higher' }, exponentformat: 'none', hoverformat: '.7g' }, yaxis: { title: { text: 'AutoFind metric (see label below)' }, gridcolor: '#e1e0d9' }, hovermode: 'x unified', margin: { l: 62, r: 15, b: 135, t: 55 }, legend: { orientation: 'h', y: -0.5, font: { size: 9 } } }), height) : note('This z search has no readable scans.'), zseries.length ? note(z[0]?.metric_label || '') : null);
+    zseries.length ? plot('pursuit z passes', zseries, layout(z.length > 1 ? 'z passes (no sign flip)' : z[0].scan.label, { xaxis: { title: { text: 'z (µm); lower z = stage higher' }, exponentformat: 'none', tickformat: '.6~g', hoverformat: '.7g' }, yaxis: { title: { text: `${quantity(z[0]).name} (${quantity(z[0]).unit})` }, gridcolor: '#e1e0d9' }, hovermode: 'x unified', showlegend: z.length > 1, margin: { l: 62, r: 15, b: z.length > 1 ? 105 : 65, t: 55 }, legend: { orientation: 'h', y: -0.38, font: { size: 9 } }, shapes: zMark }), height) : note('This z search has no readable scans.'), zseries.length ? note(z[0]?.metric_label || '') : null);
 }
 // Particles: every logged particle with its exact stage position, a MATLAB move command, and its plots on one screen.
 const um4 = (v) => typeof v === 'number' && Number.isFinite(v) ? v.toFixed(4) : 'NaN';
@@ -359,9 +383,8 @@ function particleCard(r) {
   const best = r.best && scanCache.get(scanKey(src, ST.mode, r.best.id));
   const zs = r.z.map((s) => scanCache.get(scanKey(src, zMode(s), s.id))).filter((m) => m?.values);
   const peak = best?.values ? Math.max(...best.values.flat().filter((v) => v !== null && Number.isFinite(v))) : null;
-  const ring = { type: 'scatter', mode: 'markers', x: [pos[0]], y: [pos[1]], marker: { symbol: 'circle-open', size: 16, color: '#d03b3b', line: { width: 2 } }, hovertemplate: `Logged position<br>%{x:.4f}, %{y:.4f} µm<extra></extra>` };
   const xyPlot = !r.best ? note('No x/y scan linked to this particle.') : !best ? note('Loading…') : !best.values ? note(best.unavailable || 'Scan unavailable')
-    : plot(`particle ${r.i} xy`, [heatmap(best, src), ring], compact({ coloraxis: { ...range([best]), colorbar: { thickness: 8, len: 0.9, tickfont: { size: 9 } } },
+    : plot(`particle ${r.i} xy`, [heatmap(best, src), ...loggedRing(pos)], compact({ coloraxis: { ...range([best]), colorbar: { thickness: 8, len: 0.9, tickfont: { size: 9 } } },
       xaxis: { ...layout('').xaxis, title: { text: 'x (µm)', standoff: 2 } }, yaxis: { ...layout('').yaxis, title: { text: 'y (µm)', standoff: 2 } }, uirevision: `${src}:${r.i}:xy` }), 230);
   const zPlot = !r.z.length ? note('No z search recorded.') : !zs.length ? note('Loading…')
     : plot(`particle ${r.i} z`, [...zs.map((m) => ({ type: 'scatter', mode: 'lines+markers', x: m.z, y: m.values, name: m.scan.label, marker: { size: 4 },
@@ -384,7 +407,7 @@ function particleCard(r) {
 }
 function particlesView() {
   const rows = particleRows(ST.run);
-  if (!rows.length) return note('No particles in this run’s log (L.particles is empty). Rejected candidates are on the Stitched map and Candidate pursuit views.');
+  if (!rows.length) return note('No particles in this run’s log (L.particles is empty). The Map and Candidates views show what was rejected and why.');
   const tsv = [['particle', 'pursuit', 'definitive', 'x_um', 'y_um', 'z_um', 'ratio', 'sigma', 'zFWHM_um'].join('\t'),
     ...rows.map((r) => [r.i + 1, r.pursuit?.id || '', r.p.definitive ? 1 : 0, ...r.p.position.slice(0, 3).map(um4), r.p.ratio, r.p.sigma, r.p.zFWHM].join('\t'))].join('\n');
   const label = rows.map((r) => r.best && scanCache.get(scanKey(ST.source, ST.mode, r.best.id))?.metric_label).find(Boolean);
@@ -392,13 +415,19 @@ function particlesView() {
     h('div', { class: 'row', style: 'gap:8px;margin:4px 0 8px;flex-wrap:wrap' }, h('h3', { style: 'margin:0' }, `${rows.length} particle${rows.length === 1 ? '' : 's'}`),
       button('Copy all coordinates (TSV)', () => copyText(tsv, 'Particle coordinates copied')), h('span', { class: 'dim', style: 'font-size:11px' }, label ? `Plots: ${label}; red ring / dotted line = logged position.` : '')),
     h('div', { style: 'display:grid;grid-template-columns:repeat(auto-fill,minmax(460px,1fr));gap:10px' }, rows.map(particleCard)),
-    note('Positions are the logged L.particles.position in absolute stage µm (not re-measured). Copy move pastes a MATLAB command (needs ex) in the same axis order as autoFindStageAcq moveTo, but without its z-limit guard: check z first. Explore opens the full candidate pursuit.'));
+    note('Positions are the logged L.particles.position in absolute stage µm (not re-measured). Copy move pastes a MATLAB command (needs ex) in the same axis order as autoFindStageAcq moveTo, but without its z-limit guard: check z first. Explore opens all scans of that candidate.'));
 }
 function pursuitView() {
   const p = ST.pursuit;
-  const chooser = select(ST.run.pursuits.map((g) => [g.id, `${g.id}: ${g.verdict}`]), p?.id || '', (v) => action('Loading pursuit', () => choosePursuit(v)));
+  const list = ST.run.pursuits, at = list.findIndex((g) => g.id === p?.id);
+  const where = (g) => g.center ? ` · (${g.center.map((v) => v.toFixed(2)).join(', ')}) µm` : '';
+  const go = (id) => action('Loading candidate', () => choosePursuit(id));
+  const step = (d, text, title) => h('button', { class: 'btn sm', title, 'aria-label': title, disabled: at < 0 || !list[at + d], onclick: () => go(list[at + d].id) }, text);
+  const chooser = h('div', { class: 'row', style: 'gap:6px' }, step(-1, '‹', 'Previous candidate'),
+    select(list.map((g) => [g.id, `${g.id}: ${g.verdict}${where(g)}`]), p?.id || '', go, { style: 'max-width:560px', 'aria-label': 'Candidate' }),
+    step(1, '›', 'Next candidate'), h('span', { class: 'dim', style: 'font-size:11px' }, at >= 0 ? `${at + 1} of ${list.length}` : ''));
   if (!p) return h('div', {}, chooser, note('No pursued candidate available. Recomputed coarse candidates are shown on the map.'));
-  return h('div', {}, chooser, h('h3', {}, `${p.id} — ${p.verdict}`), note(p.reason),
+  return h('div', {}, chooser, h('h3', { style: 'margin:10px 0 0' }, `${p.id} — ${p.verdict}`), note(p.reason),
     note(p.bleaching === null ? 'No particle-level bleaching flag saved. Logged z-pass bleaching messages, if present, are shown below; no new bleaching diagnosis is inferred.' : `Particle bleaching flag in log: ${p.bleaching ? 'true' : 'false'}.`),
     h('div', { style: 'display:flex;gap:12px;flex-wrap:wrap' },
       xyPanel('refine', ST.refine, (v) => { ST.refine = v; }), zPanel(), xyPanel('fine / repeat', ST.fine, (v) => { ST.fine = v; })),
@@ -437,7 +466,7 @@ function compareView() {
 export function renderAutoFind(root) {
   if (!ST.root) ST.root = S.library.folder || '';
   const runCard = (r) => h('div', { class: `af-run ${r.source === ST.source ? 'on' : ''}`, onclick: () => action(r.run_id, () => chooseRun(r.source)) },
-    h('input', { type: 'checkbox', checked: ST.selected.includes(r.source), title: 'Include in Multi-run comparison', 'aria-label': `Compare ${r.run_id}`, onclick: (e) => e.stopPropagation(), onchange: (e) => {
+    h('input', { type: 'checkbox', checked: ST.selected.includes(r.source), title: 'Include in Compare runs', 'aria-label': `Compare ${r.run_id}`, onclick: (e) => e.stopPropagation(), onchange: (e) => {
       if (e.target.checked && ST.selected.length >= 24) { e.target.checked = false; toast('Select up to 24 runs.'); return; }
       ST.selected = e.target.checked ? [...ST.selected, r.source] : ST.selected.filter((p) => p !== r.source); emit();
     } }),
@@ -464,9 +493,9 @@ export function renderAutoFind(root) {
   const main = h('main', { class: 'main', style: 'display:block' },
     h('div', { class: 'row wrap', style: 'margin-bottom:8px' }, h('h1', { style: 'margin:0;font-size:17px;font-weight:600' }, ST.run.run_id), h('span', { class: 'sp' }),
       h('span', { class: 'note mono ellip path-tail', style: 'max-width:50%', title: ST.run.folder || ST.run.source }, h('bdi', {}, ST.run.folder || ST.run.source))),
-    h('div', { class: 'row wrap' }, seg([['map', 'Stitched map'], ['particles', 'Particles'], ['timeline', 'Timeline'], ['pursuit', 'Candidate pursuit'], ['compare', 'Multi-run comparison']], ST.view, (k) => action('Loading view', () => changeView(k))),
-      select(MODES, ST.mode, (v) => action('Metric', () => changeMode(v)), { style: 'width:300px', title: 'Map metric', 'aria-label': 'Map metric' }),
-      select(SCALES, ST.scale, (v) => { ST.scale = v; emit(); }, { style: 'width:250px', title: 'Colour scale: log10 or linear (raw values)', 'aria-label': 'Colour scale' }),
+    h('div', { class: 'row wrap' }, seg([['map', 'Map'], ['particles', 'Particles'], ['timeline', 'Timeline'], ['pursuit', 'Candidates'], ['compare', 'Compare runs']], ST.view, (k) => action('Loading view', () => changeView(k))),
+      select(MODES, ST.mode, (v) => action('Metric', () => changeMode(v)), { style: 'width:165px', title: 'What the maps show. AutoFind metric: the detector or combination the search used, from its log. Line-normalized ratio: as computed by autoFindDetect.', 'aria-label': 'Map metric' }),
+      select(SCALES, ST.scale, (v) => { ST.scale = v; emit(); }, { style: 'width:165px', title: 'Colour scale. The last one matches autoFindLivePlot.', 'aria-label': 'Colour scale' }),
       check('Contours', ST.contours, (v) => { ST.contours = v; emit(); }, { disabled: ST.mode !== 'ratio', title: ST.mode === 'ratio' ? 'Draw strongRatio / weakRatio contours' : 'Contours need the line-normalized ratio metric' })),
     // Provenance and caveats stay one click away instead of pushing the plot down.
     (() => {
