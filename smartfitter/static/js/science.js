@@ -4,6 +4,8 @@
 import { call } from './api.js';
 import { S, emit, detLabel, envelopeFor, recordResult, resultFreshness } from './state.js';
 import { h, input, check, field, select, seg, fmt, fmtPm, num } from './util.js';
+import { filePresentation } from './seriescontrol.js';
+import { displayUnit, displayValue, parameterUnit, prettyUnit, unitGroup } from './unitdisplay.js';
 
 const sci = (f) => (f._sci = f._sci || {});
 export function historicalToolNote(f) {
@@ -171,14 +173,26 @@ export function bootstrapCard(f, fit, getSpec) {
   if (s.bootErr) out.append(note(s.bootErr, 'color:var(--bad)'));
   if (b) {
     const r = b.res;
-    const units = Object.fromEntries(fit.params.map((p) => [p.name, p.unit && p.unit !== '-' ? p.unit : '']));
-    const method = r.method === 'iterations' ? 'iteration resampling (whole iterations drawn with replacement, then averaged)' : 'residual resampling (fit residuals redrawn; the per-point SEM stays fixed)';
+    const units = Object.fromEntries(fit.params.map((p) => [p.name, parameterUnit(p, f.info)]));
+    // Same units as the results: 324 µs, not 323540 ns.
+    const shown = filePresentation(f, f).units;
+    const row = ([name, p]) => {
+      const native = unitGroup(units[name]) ? units[name] : '';
+      const d = displayUnit(p.value, native, shown);
+      const v = (x, digits = 4) => (Number.isFinite(x) ? fmt(x * d.scale, digits) : 'n/a');
+      return h('tr', {}, h('td', { class: 'txt' }, d.unit ? `${name} (${prettyUnit(d.unit)})` : name), h('td', {}, displayValue(p.value, p.analytic_error, native, { units: shown }).text),
+        h('td', {}, `± ${v(p.std, 2)}`, h('div', { style: 'color:var(--text3);font-size:10.5px;white-space:nowrap' }, Number.isFinite(p.p16) ? `${v(p.p16)} … ${v(p.p84)}` : '')));
+    };
+    const method = r.method === 'iterations'
+      ? `iteration resampling (${r.n_iterations ? `the ${r.n_iterations} measured iterations` : 'whole iterations'} drawn with replacement, then averaged)`
+      : `residual resampling (fit residuals redrawn${r.weighted ? ' in units of each point’s SEM' : ''})`;
+    const wider = Object.entries(r.params || {}).filter(([, p]) => p.std > 2 * p.analytic_error && p.analytic_error > 0).map(([name]) => name);
     if (b.parentSignature !== fit.analysis?.signature || !resultFreshness(f,r,det).fresh) out.append(warn('Historical bootstrap result; rerun after changing the analysis.'));
-    out.append(h('table', { class: 'tbl' }, th('Parameter', 'Value', 'Analytic ±', 'Bootstrap σ', '16–84 %'),
-      Object.entries(r.params || {}).map(([name, p]) => td(`${name}${units[name] ? ` (${units[name]})` : ''}`, fmt(p.value, 5), p.analytic_error != null ? fmt(p.analytic_error, 2) : 'n/a',
-        Number.isFinite(p.std) ? fmt(p.std, 2) : 'n/a', Number.isFinite(p.p16) ? `${fmt(p.p16, 4)} … ${fmt(p.p84, 4)}` : 'n/a'))));
+    out.append(h('table', { class: 'tbl' }, th('Parameter', 'Fit ± analytic', 'Bootstrap, 16–84 %'), Object.entries(r.params || {}).map(row)));
     out.append(note(`Method: ${method}. Successful refits: ${r.n_success} / ${r.n_boot}. Model: ${r.model}.`));
     if (r.n_success < 0.8 * r.n_boot) out.append(warn('Many refits failed; bootstrap errors are unreliable.'));
+    if (wider.length) out.append(warn(`Bootstrap σ is more than twice the analytic ± for ${wider.join(', ')}. Resampled data can settle on a different solution, so quote the 16–84 % range for ${wider.length > 1 ? 'these' : 'this one'}.`));
+    if (r.method === 'iterations' && r.n_iterations < 6) out.append(note(`With only ${r.n_iterations} iterations the bootstrap σ is itself uncertain by about ${Math.round(100 / Math.sqrt(2 * (r.n_iterations - 1)))} %.`));
     out.append(note('Bootstrap σ is the standard deviation of refit values (the 16–84 % interval is the percentile range). Both include only noise that resampling can reproduce; neither covers systematic model error.'));
   }
   return out;
@@ -343,12 +357,23 @@ export function ttSciCard(f) {
   if (t.steps) {
     const all = t.steps.steps || [];
     const shown = filteredSteps(t);
-    steps.append(h('table', { class: 'tbl' }, th('t (s)', `before (${unit})`, `after (${unit})`, 'size', 'size/σ', 'signif.', '% level'),
-      shown.map((st) => td(fmt(st.t_s, 5), fmt(st.level_before, 5), fmt(st.level_after, 5), fmt(st.size, 3), fmt(st.size_sigma, 3), fmt(st.significance, 3), `${fmt(100 * Math.abs(st.size / st.level_before), 3)}`))));
+    if (shown.length) {
+      steps.append(h('table', { class: 'tbl' }, th('t (s)', `level (${unit})`, 'change', 'signif.'),
+        shown.map((st) => h('tr', { title: `Change ${fmt(st.size, 4)} ${unit} = ${fmt(st.size_sigma, 3)}σ of the point noise; time known to ± ${fmt(st.t_half_gap_s, 2)} s` },
+          h('td', {}, fmt(st.t_s, 4)), h('td', {}, `${fmt(st.level_before, 4)} → ${fmt(st.level_after, 4)}`),
+          h('td', {}, st.level_before ? `${st.size > 0 ? '+' : '−'}${fmt(100 * Math.abs(st.size / st.level_before), 2)} %` : fmt(st.size, 3)), h('td', {}, `${fmt(st.significance, 2)}σ`)))));
+    }
     steps.append(note(`${shown.length} of ${all.length} detected steps shown (≥ ${t.minPct} % of level); σ (noise) = ${fmt(t.steps.sigma, 4)} ${unit} from the point-to-point differences, N = ${t.steps.n}. Marked on the main plot in red.`));
     if (!all.length) steps.append(note('No steps found at this threshold.'));
-    steps.append(warn('Small steps in a drifting trace may be drift, not events. Check the sign pattern: a staircase of same-sign steps is drift.'));
-    steps.append(note('Binary segmentation of a piecewise-constant mean with a white-noise σ; correlated noise makes steps look more significant than they are.'));
+    const drift = t.steps.drift_delta_bic;
+    if (all.length && drift != null) {
+      steps.append(drift < 0
+        ? warn(`A smooth drift (cubic in time) describes this trace better than ${all.length} step${all.length > 1 ? 's' : ''} (ΔBIC = ${fmt(drift, 3)}). Treat these as drift, not events.`)
+        : note(`Steps describe this trace better than a smooth drift (ΔBIC = +${fmt(drift, 3)}).`));
+    }
+    if (t.steps.n_found > all.length) steps.append(warn(`${t.steps.n_found} steps passed the threshold; only the ${all.length} strongest are kept. Raise the minimum size.`));
+    if (t.steps.n_spikes) steps.append(note(`${t.steps.n_spikes} isolated point${t.steps.n_spikes > 1 ? 's' : ''} beyond 4σ limited during the search, so a lone spike is not taken for a step. The levels use the data as measured.`));
+    steps.append(note('Least-squares fit of constant levels, all steps placed together; a step is kept only if removing it would worsen the fit by the minimum size. The noise σ assumes independent points: correlated noise makes steps look more significant than they are.'));
   }
   out.append(steps);
 

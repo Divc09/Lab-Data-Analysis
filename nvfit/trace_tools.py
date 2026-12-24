@@ -74,13 +74,71 @@ def rolling_sigma(y, window: int = 11) -> np.ndarray:
 # Step detection
 # ---------------------------------------------------------------------------
 
-def detect_steps(t, y, min_size_sigma: float = 4.0, min_segment: int = 5, max_steps: int = 100) -> dict:
-    """Binary-segmentation change-point detection on a piecewise-constant mean.
+STEP_SEARCH_POINTS = 20000  # longer traces are searched on block averages, then each step is placed on the full trace
 
-    A split of a segment into left/right parts (each >= ``min_segment`` points) is accepted
-    when its significance  z = |mean_R - mean_L| / (sigma * sqrt(1/nL + 1/nR))  is
-    >= ``min_size_sigma``, where sigma is the robust per-point noise (MAD of first
-    differences). The most significant pending split is taken first, then sides are searched recursively.
+
+def _clip_spikes(y: np.ndarray, sigma: float, min_segment: int) -> tuple[np.ndarray, int]:
+    """Limit points more than 4 sigma from a running median too short to alter any segment of ``min_segment`` points."""
+    from scipy.ndimage import median_filter
+
+    width = 2 * min_segment - 1
+    if width < 3:
+        return y, 0
+    centre = median_filter(y, size=width, mode="nearest")
+    clipped = np.clip(y, centre - 4.0 * sigma, centre + 4.0 * sigma)
+    return clipped, int(np.count_nonzero(clipped != y))
+
+
+def _optimal_boundaries(y: np.ndarray, penalty: float, min_segment: int) -> list[int]:
+    """Segment boundaries minimising sum (y - segment mean)^2 + penalty * (number of boundaries).
+
+    Exact dynamic programme with PELT pruning (Killick, Fearnhead & Eckley, JASA 107, 1590 (2012)).
+    """
+    n = y.size
+    y = y - np.mean(y)  # keeps the sums small
+    s1 = np.concatenate([[0.0], np.cumsum(y)])
+    s2 = np.concatenate([[0.0], np.cumsum(y * y)])
+    best = np.full(n + 1, np.inf)
+    best[0] = -penalty
+    last = np.zeros(n + 1, dtype=int)
+    starts = np.empty(n + 1, dtype=int)
+    expires = np.empty(n + 1, dtype=int)  # a start that has lost can still win until a new segment fits after it
+    used = 0
+    for end in range(min_segment, n + 1):
+        begin = end - min_segment
+        if np.isfinite(best[begin]):
+            starts[used], expires[used] = begin, n + 1
+            used += 1
+        live = starts[:used]
+        cost = best[live] + (s2[end] - s2[live]) - (s1[end] - s1[live]) ** 2 / (end - live)
+        j = int(np.argmin(cost))
+        best[end], last[end] = cost[j] + penalty, live[j]
+        lost = cost > best[end]
+        if lost.any():
+            expires[:used] = np.where(lost, np.minimum(expires[:used], end + min_segment), expires[:used])
+        if end % 16 == 0:
+            keep = expires[:used] > end
+            count = int(np.count_nonzero(keep))
+            if count < used:
+                starts[:count], expires[:count] = starts[:used][keep], expires[:used][keep]
+                used = count
+    bounds, end = [], n
+    while last[end] > 0:
+        end = int(last[end])
+        bounds.append(end)
+    return bounds[::-1]
+
+
+def detect_steps(t, y, min_size_sigma: float = 4.0, min_segment: int = 5, max_steps: int = 100) -> dict:
+    """Change-point detection on a piecewise-constant mean (exact penalised least squares).
+
+    The segmentation minimises  sum (y - segment mean)^2 + min_size_sigma^2 sigma^2 * (number of steps)  with every
+    segment >= ``min_segment`` points, where sigma is the robust per-point noise (MAD of first differences).
+    Removing a step costs z^2 sigma^2, with  z = |mean_R - mean_L| / (sigma * sqrt(1/nL + 1/nR)),  so every step
+    kept has significance z >= ``min_size_sigma``.  All steps are placed jointly, so a short blink in a long trace
+    is found even though neither of its edges stands out alone.  Isolated spikes shorter than ``min_segment`` are
+    limited to 4 sigma for the search (``n_spikes``); levels are means of the unaltered data.
+    ``drift_delta_bic`` = BIC(cubic drift) - BIC(steps): negative means a smooth drift describes the trace better.
 
     Returns a dict with ``steps`` (each: ``t_s`` = midpoint between the last sample before and the
     first after the step, ``t_half_gap_s`` = half that gap, ``index`` = first index after the step,
@@ -95,31 +153,32 @@ def detect_steps(t, y, min_size_sigma: float = 4.0, min_segment: int = 5, max_st
                 "note": f"Too few points ({n}) for min_segment={min_segment}."}
     sigma = robust_sigma(y)
     cs = np.concatenate([[0.0], np.cumsum(y)])
+    searched, n_spikes = _clip_spikes(y, sigma, min_segment)
+    cq = np.concatenate([[0.0], np.cumsum(searched - np.mean(searched))])
 
-    def best_split(lo: int, hi: int):
-        if hi - lo < 2 * min_segment:
-            return None
-        k = np.arange(lo + min_segment, hi - min_segment + 1)
-        n1 = (k - lo).astype(float)
-        n2 = (hi - k).astype(float)
-        m1 = (cs[k] - cs[lo]) / n1
-        m2 = (cs[hi] - cs[k]) / n2
-        z = np.abs(m2 - m1) / (sigma * np.sqrt(1.0 / n1 + 1.0 / n2))
-        j = int(np.argmax(z))
-        return int(k[j]), float(z[j])
+    def split_z(lo: int, k, hi: int):
+        k = np.asarray(k)
+        delta = (cq[hi] - cq[k]) / (hi - k) - (cq[k] - cq[lo]) / (k - lo)
+        return np.abs(delta) / (sigma * np.sqrt(1.0 / (k - lo) + 1.0 / (hi - k)))
 
-    bounds: list[int] = []
-    queue = [(0, n)]
-    while queue and len(bounds) < max_steps:
-        cands = [(best_split(lo, hi), lo, hi) for lo, hi in queue]
-        cands = [c for c in cands if c[0] is not None and c[0][1] >= min_size_sigma]
-        if not cands:
-            break
-        (k, _z), lo, hi = max(cands, key=lambda c: c[0][1])
-        queue = [seg for seg in queue if seg != (lo, hi)]
-        queue += [(lo, k), (k, hi)]
-        bounds.append(k)
-    bounds.sort()
+    block = max(1, math.ceil(n / STEP_SEARCH_POINTS))
+    if block == 1:
+        bounds = _optimal_boundaries(searched, (min_size_sigma * sigma) ** 2, min_segment)
+    else:
+        whole = n // block
+        coarse = searched[: whole * block].reshape(whole, block).mean(axis=1)
+        # A block mean has variance sigma^2/block, so the penalty shrinks alike.
+        found = _optimal_boundaries(coarse, (min_size_sigma * sigma) ** 2 / block, math.ceil(min_segment / block))
+        bounds = [k * block for k in found]
+        for j, k in enumerate(bounds):
+            lo, hi = (bounds[j - 1] if j else 0), (bounds[j + 1] if j + 1 < len(bounds) else n)
+            near = np.arange(max(lo + min_segment, k - block), min(hi - min_segment, k + block) + 1)
+            if near.size:
+                bounds[j] = int(near[np.argmax(split_z(lo, near, hi))])
+    n_found = len(bounds)
+    while len(bounds) > max_steps:
+        edges = [0, *bounds, n]
+        bounds.pop(int(np.argmin([split_z(*edges[j : j + 3]) for j in range(len(bounds))])))
     edges = [0, *bounds, n]
     means = [float((cs[b] - cs[a]) / (b - a)) for a, b in zip(edges[:-1], edges[1:])]
     segments = [{"i0": a, "i1": b, "t0_s": float(t[a]), "t1_s": float(t[b - 1]), "level": m, "n": b - a}
@@ -139,8 +198,17 @@ def detect_steps(t, y, min_size_sigma: float = 4.0, min_segment: int = 5, max_st
             "size_sigma": float(abs(size) / sigma),
             "significance": float(abs(size) / (sigma * math.sqrt(1.0 / n1 + 1.0 / n2))),
         })
-    return {"steps": steps, "segments": segments, "sigma": float(sigma), "n": int(n),
+    # Would a smooth drift do as well?  BIC at the known noise: levels and step times against a cubic in time.
+    drift_delta_bic = None
+    if steps:
+        rss_steps = sum(float(np.sum((searched[a:b] - np.mean(searched[a:b])) ** 2)) for a, b in zip(edges[:-1], edges[1:]))
+        cubic = np.polynomial.Polynomial.fit(t, searched, 3) if np.ptp(t) > 0 and n > 8 else None
+        if cubic is not None:
+            rss_cubic = float(np.sum((searched - cubic(t)) ** 2))
+            drift_delta_bic = float((rss_cubic - rss_steps) / sigma**2 + (4 - (2 * len(steps) + 1)) * math.log(n))
+    return {"steps": steps, "segments": segments, "sigma": float(sigma), "n": int(n), "drift_delta_bic": drift_delta_bic,
             "min_size_sigma": float(min_size_sigma), "min_segment": int(min_segment),
+            "n_spikes": n_spikes, "n_found": n_found,
             "note": "sigma = 1.4826*MAD(diff y)/sqrt2 (white-noise assumption); slow drift can appear as a staircase of small steps."}
 
 

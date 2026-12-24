@@ -35,6 +35,13 @@ class OscillationGuess:
         return float(np.arctan2(-self.s, self.c))
 
 
+def nyquist(x: np.ndarray) -> float:
+    """Highest frequency these x values can tell apart from a slower one: 1 / (2 · smallest step)."""
+    steps = np.diff(np.unique(np.asarray(x, dtype=float)))
+    steps = steps[steps > 1e-3 * np.median(steps)] if len(steps) else steps  # rounding is not a real step
+    return 0.5 / float(np.min(steps)) if len(steps) else float("inf")
+
+
 def envelope(x, tau: float, n: float) -> np.ndarray:
     return np.exp(-(np.abs(np.asarray(x, dtype=float) / tau) ** n))
 

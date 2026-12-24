@@ -61,6 +61,10 @@ def lock_model_choice(spec: dict, reference: dict) -> tuple[dict, dict]:
     polarity = str(extras.get("odmr_polarity", "")).lower()
     if polarity in ("peak", "dip") and str(spec.get("odmr_polarity", "Auto")).lower() == "auto":
         locked["odmr_polarity"] = changes["odmr_polarity"] = polarity.capitalize()
+    lines = extras.get("odmr_line_count")
+    if lines and spec.get("odmr_auto_peaks", True) and not spec.get("odmr_ranges"):
+        locked["odmr_auto_peaks"] = False
+        locked["odmr_peaks"] = changes["odmr_peaks"] = int(lines)
     return locked, changes
 
 

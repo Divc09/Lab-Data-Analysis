@@ -35,6 +35,8 @@ def bootstrap(ws, path, detector, mode, proc, spec, n_boot=200):
         rabi_mode=spec.get("rabi_mode", cfg.rabi_mode),
         t1_prep_mode=spec.get("t1_prep", request.config.t1_prep_mode),
         odmr_polarity=spec.get("odmr_polarity", cfg.odmr_polarity),
+        odmr_auto_peak=bool(spec.get("odmr_auto_peaks", cfg.odmr_auto_peak)),
+        odmr_peak_count=int(spec.get("odmr_peaks", cfg.odmr_peak_count)),
     )
 
     matrix = None
@@ -55,7 +57,9 @@ def bootstrap(ws, path, detector, mode, proc, spec, n_boot=200):
         t = dataclasses.replace(tr, x_ns=xx, y=np.asarray(yy, float), y_sem=sem)
         return core.fit_dispatch(t, xx, yy, exp_type, cfg, locks, spec)[0]
 
-    res = bootstrap_fit(fit_callable, x, y, n_boot=int(n_boot), seed=0, iteration_matrix=matrix)
+    weighted = bool(base.extras.get("sem_weights_applied"))
+    res = bootstrap_fit(fit_callable, x, y, n_boot=int(n_boot), seed=0, iteration_matrix=matrix,
+                        sem=aligned_sem(tr, x) if weighted else None)
     analytic = {
         n: (float(e) if np.isfinite(e) else None) for n, e in zip(base.param_names, np.asarray(base.errors, float))
     }
@@ -64,6 +68,8 @@ def bootstrap(ws, path, detector, mode, proc, spec, n_boot=200):
         "n_success": res["n_success"],
         "n_boot": res["n_boot"],
         "method": res["method"],
+        "n_iterations": res.get("n_iterations"),
+        "weighted": weighted,
         "model": base.model_name,
         "note": "bootstrap refits use multistart<=4; std is the 1-sigma bootstrap error",
     }

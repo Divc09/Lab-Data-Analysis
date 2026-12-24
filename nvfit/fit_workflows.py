@@ -42,6 +42,7 @@ from .models import (
     t1_rise_stretched_model,
 )
 from .ramsey import estimate_ramsey_frequency
+from .seeding import nyquist as _nyquist
 from .seeding import scan_damped_oscillation
 from .rabi_utils import extract_rabi_dead_time_ns, fit_rabi_envelope
 
@@ -569,13 +570,6 @@ def _weighted_fit_quality(y: np.ndarray, y_fit: np.ndarray, weights: np.ndarray)
 
 
 RABI_MAX_NFEV = 3000  # converging starts need a few hundred
-
-
-def _nyquist(x: np.ndarray) -> float:
-    """Highest frequency these x values can tell apart from a slower one: 1 / (2 · smallest step)."""
-    steps = np.diff(np.unique(np.asarray(x, dtype=float)))
-    steps = steps[steps > 1e-3 * np.median(steps)] if len(steps) else steps  # rounding is not a real step
-    return 0.5 / float(np.min(steps)) if len(steps) else float("inf")
 
 
 def _rabi_frequency_bounds(f0: float, x: np.ndarray, usual=(0.01, 0.2)) -> tuple[float, float]:
@@ -1874,6 +1868,7 @@ def _fit_non_ramsey_impl(
         polarity = str(best.extras.get("odmr_polarity", "dip"))
         if cfg.odmr_polarity.lower() == "auto":
             best.selection_note = f"{best.selection_note}; auto-selected {polarity} polarity"
+        best.extras["odmr_line_count"] = sum(name == "x0" or name.startswith("x0_") for name in best.param_names)
         return _semantic_result(best)
 
     if exp_type == "CustomModel" and (custom_spec or cfg.custom_spec):
