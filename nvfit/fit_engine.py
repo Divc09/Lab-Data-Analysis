@@ -238,6 +238,28 @@ def robust_covariance(jac: np.ndarray, residuals: np.ndarray, dof: int, loss: st
                  "mean_psi_prime": mean_d, "k": k}
 
 
+def counting_covariance(jac, residuals, level, dof: int, loss: str, f_scale: float, smoothing: float = 1.0):
+    """Covariance of an unweighted fit to counted light, whose variance follows its ``level`` (the fitted curve).
+
+    robust_covariance takes the scatter as equal everywhere, which makes the errors of a narrow bright peak on a dark
+    background about two times too small. The size of the variance comes from the residuals, so noise beyond counting
+    is included. ``smoothing``: see ``fly_smoothing`` in io_mat."""
+    psi, dpsi = _loss_psi(np.asarray(residuals, dtype=float), loss, f_scale)
+    level = np.maximum(level, 0.02 * float(np.max(level)))
+    mean_d = float(np.mean(dpsi))
+    norms = np.linalg.norm(jac, axis=0)
+    if dof < 1 or not float(np.min(level)) > 0 or mean_d <= 0.05 or not np.all(np.isfinite(norms) & (norms > 0)):
+        return None
+    scaled = jac / norms
+    try:
+        inverse = np.linalg.inv(scaled.T @ scaled)
+    except np.linalg.LinAlgError:
+        return None
+    variance = level * float(np.sum(psi**2 / level)) / dof * smoothing
+    cov = inverse @ (scaled.T * variance) @ scaled @ inverse / mean_d**2 / np.outer(norms, norms)
+    return cov, {"method": "sandwich with photon-counting variance", "loss": loss, "f_scale": float(f_scale)}
+
+
 def sem_to_weights(sem) -> np.ndarray | None:
     """Relative inverse-variance weights (1/sem^2, median-normalised) from per-point SEM.
 
@@ -285,12 +307,16 @@ def fit_model_multistart(
     selection_note: str = "",
     jac_func: Callable[..., np.ndarray] | None = None,
     stop_after_agreeing: int | None = None,
+    counting: float | None = None,
 ) -> FitResult:
     """``jac_func(x, *params)``, when given, returns d model / d params (n_points x n_params) and replaces the
     finite-difference Jacobian; it must match ``model_func`` exactly.
 
     ``stop_after_agreeing=k`` skips the remaining starts once k of them reached the same best cost. Use it only when
-    the first starts already cover the parameter space (e.g. a grid scan), so agreement means the optimum was found."""
+    the first starts already cover the parameter space (e.g. a grid scan), so agreement means the optimum was found.
+
+    ``counting``: ``y`` is counted light; the number is the ``smoothing`` of ``counting_covariance`` (1 for none). It
+    changes the errors only, and only without ``weights``."""
     lower_arr = np.asarray(list(lower), dtype=float)
     upper_arr = np.asarray(list(upper), dtype=float)
     seeds = [np.asarray(seed, dtype=float).copy() for seed in seeds]
@@ -374,6 +400,8 @@ def fit_model_multistart(
         else:
             plain_jac = numeric_jacobian(lambda p: w_sqrt * model_func(x, *full(p)), best.x)
         cov, cov_info = robust_covariance(plain_jac, best.fun, dof, loss=loss, f_scale=float(f_scale))
+        counted = counting_covariance(plain_jac, best.fun, y_fit, dof, loss, float(f_scale), counting) if counting and not weighted else None
+        cov, cov_info = counted or (cov, cov_info)
         # A parameter held by its limit was not free to follow the data, so its direction is not a fitted one.
         inside = ~np.asarray(bound_hit_flags(p_opt, lower_arr, upper_arr), dtype=bool)[free]
         checked = residual_check(-best.fun, plain_jac[:, inside], x)  # best.fun is fit - data

@@ -114,7 +114,7 @@ def _fit_time_trace_decay(x, y, n_starts, locks=None, weights=None) -> FitResult
     return result
 
 
-def _fit_gaussian_peaks(x, y, count, n_starts, locks=None, weights=None) -> FitResult:
+def _fit_gaussian_peaks(x, y, count, n_starts, locks=None, weights=None, counting=None) -> FitResult:
     x, y = np.asarray(x, dtype=float), np.asarray(y, dtype=float)
     count = int(count)
     if not 1 <= count <= 8:
@@ -170,6 +170,7 @@ def _fit_gaussian_peaks(x, y, count, n_starts, locks=None, weights=None) -> FitR
         seeds=seeds,
         x_scale="jac",
         weights=weights,
+        counting=counting,
         selection_note=f"{count} Gaussian peak(s) on a constant background; centers and widths in scan axis units",
     )
     result.extras["peak_fwhm"] = {f"peak_{i}": float(2.354820045 * result.params[3 * i]) for i in range(1, count + 1)}
@@ -1714,7 +1715,9 @@ def _fit_non_ramsey_impl(
     if exp_type in {"TimeTrace", "TimeTraceDecay"}:
         return _fit_time_trace_decay(x, y, cfg.multistart, locks, w_sem)
     if exp_type == "GaussianPeaks":
-        return _fit_gaussian_peaks(x, y, cfg.gaussian_peak_count, cfg.multistart, locks, w_sem)
+        counted = getattr(trace, "mode", "") in ("signal", "reference")
+        counting = float((trace.metadata or {}).get("fly_smoothing") or 1.0) if counted else None
+        return _fit_gaussian_peaks(x, y, cfg.gaussian_peak_count, cfg.multistart, locks, w_sem, counting)
     requested_exp_type = exp_type
     if exp_type == "DEERFrequency":
         exp_type = "ODMR"

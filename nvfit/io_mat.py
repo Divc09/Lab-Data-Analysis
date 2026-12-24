@@ -1832,11 +1832,11 @@ def _attach_fly_smoothing(trace: ExperimentTrace, data: object, params: object) 
     point. With weights 1 - w and w the stored value has only (1 - w)^2 + w^2 of the variance of one pixel, but its
     neighbour shares a pixel with it, so a fit does not gain that precision."""
     lines = np.atleast_1d(np.asarray(getattr(data, "flyLines", []), dtype=object)).ravel()
-    if trace.scan_dim != "scan2d":
+    if trace.scan_dim not in ("scan1d", "scan2d"):
         return
     names = [str(name).strip().lower() for name in np.atleast_1d(np.asarray(getattr(params, "scanAxes", []), dtype=object)).ravel()]
     shown = [str(name).strip().lower() for name in trace.scan_axes[:2]]
-    grids = {names.index(name) + 1: grid for name, grid in zip(shown, (trace.x2d, trace.y2d)) if name in names}
+    grids = {names.index(name) + 1: grid for name, grid in zip(shown, (trace.x2d, trace.y2d) if trace.scan_dim == "scan2d" else (trace.x_ns,)) if name in names}
     kept = []
     for line in lines:
         grid = grids.get(_safe_int_attr(line, "flownScan"))
