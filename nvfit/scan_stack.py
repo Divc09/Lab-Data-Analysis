@@ -27,7 +27,7 @@ from typing import Any, Callable, Sequence
 import numpy as np
 from scipy.optimize import linear_sum_assignment
 
-from .scan_spots import detect_fluorescent_spots
+from .scan_spots import detect_fluorescent_spots, pixel_noise
 
 UNITS = "µm"
 RECORDED_START = "run start recorded in the file"
@@ -214,6 +214,7 @@ class StackSlice:
     time: float
     time_source: str
     value_unit: str = ""
+    noise: dict[str, Any] = field(default_factory=dict)  # scan_spots.pixel_noise
 
     @property
     def step(self) -> tuple[float, float]:
@@ -334,6 +335,7 @@ def build_stack(
             x=np.asarray(x, float), y=np.asarray(y, float), values=np.asarray(vals, float),
             third_axis=third, third_value=tv, third_source=tsrc, time=t, time_source=tsrc_time,
             value_unit=str((getattr(tr, "metadata", None) or {}).get("value_unit") or ""),
+            noise=pixel_noise(tr, np.asarray(vals, float)),
         ))
     if not slices:
         return ScanStack(detector, mode, source, ("", ""), ("", ""), "", [], warnings + ["No usable 2D maps."], skipped, loader)
@@ -424,7 +426,7 @@ def _spot_error(spot: Any) -> tuple[float, float, str]:
 def _detect_slice(s: StackSlice, kw: dict) -> list[dict[str, Any]]:
     """Spots of one slice as dicts keyed by axis key; fit failures are dropped."""
     try:
-        res = detect_fluorescent_spots(s.x, s.y, s.values, **kw)
+        res = detect_fluorescent_spots(s.x, s.y, s.values, **s.noise, **kw)
     except ValueError:
         return []
     out = []
@@ -626,7 +628,7 @@ def track_spots(
         offsets[p] = {a: float(meta[f"stage_readback_{a}_um"]) for a in "xy" if meta.get(f"stage_readback_{a}_um") is not None}
         files.append(StackSlice(p, Path(p).name, getattr(tr, "detector_id", detector), (str(axes[0]), str(axes[1])),
                                 (axis_key(axes[0]), axis_key(axes[1])), np.asarray(x, float), np.asarray(y, float),
-                                np.asarray(vals, float), "", None, "", t, tsrc))
+                                np.asarray(vals, float), "", None, "", t, tsrc, noise=pixel_noise(tr, np.asarray(vals, float))))
     base = {"detector": detector, "units": UNITS, "warnings": warnings, "files": [], "tracks": [], "drift": [], "drift_rate": None}
     if not files:
         warnings.append("No usable maps.")

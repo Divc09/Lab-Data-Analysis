@@ -57,7 +57,7 @@ from nvfit.profile_interval import lifetime_intervals
 from nvfit.profiles import PROFILES, classify_status, reported_on_bound, undetermined
 from nvfit.rabi_utils import rabi_envelope_bounds
 from nvfit.ramsey import fit_ramsey_physics_first
-from nvfit.scan_spots import SpotFit, detect_fluorescent_spots, match_offset
+from nvfit.scan_spots import SpotFit, detect_fluorescent_spots, match_offset, pixel_noise
 from nvfit import planning, pro_batch
 
 from .files import publish, write_file
@@ -1584,6 +1584,7 @@ def spots(ws: Workspace, path: str, detector: str, mode: str, opts: dict) -> dic
         min_pixels=int(opts.get("min_pixels", 4)),
         max_spots=int(opts.get("max_spots") or 12),
         background_window_pixels=int(opts.get("bg_window", 0) or 0),
+        **pixel_noise(tr, z),
     )
     rows = []
     for s in res.spots:

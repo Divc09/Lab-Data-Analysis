@@ -1825,6 +1825,36 @@ def _attach_photon_counts(trace: ExperimentTrace, data: object) -> None:
         trace.photon_counts = counts
 
 
+def _attach_fly_smoothing(trace: ExperimentTrace, data: object, params: object) -> None:
+    """``fly_smoothing``: how much larger the variance of a measured pixel is than that of a map point made from it.
+
+    A fly scan measures pixels wherever the stage is and stores the value interpolated between the two around each scan
+    point. With weights 1 - w and w the stored value has only (1 - w)^2 + w^2 of the variance of one pixel, but its
+    neighbour shares a pixel with it, so a fit does not gain that precision."""
+    lines = np.atleast_1d(np.asarray(getattr(data, "flyLines", []), dtype=object)).ravel()
+    if trace.scan_dim != "scan2d":
+        return
+    names = [str(name).strip().lower() for name in np.atleast_1d(np.asarray(getattr(params, "scanAxes", []), dtype=object)).ravel()]
+    shown = [str(name).strip().lower() for name in trace.scan_axes[:2]]
+    grids = {names.index(name) + 1: grid for name, grid in zip(shown, (trace.x2d, trace.y2d)) if name in names}
+    kept = []
+    for line in lines:
+        grid = grids.get(_safe_int_attr(line, "flownScan"))
+        pixels = np.asarray(getattr(line, "pixelPositions", []), dtype=float).ravel()
+        pixels = np.unique(pixels[np.isfinite(pixels)])
+        if grid is None or pixels.size < 2:
+            continue
+        points = np.unique(grid)
+        points = points[(points >= pixels[0]) & (points <= pixels[-1])]
+        after = np.clip(np.searchsorted(pixels, points), 1, pixels.size - 1)
+        if not points.size:
+            continue
+        w = (points - pixels[after - 1]) / (pixels[after] - pixels[after - 1])
+        kept.append((1 - w) ** 2 + w**2)
+    if kept:
+        trace.metadata["fly_smoothing"] = float(1.0 / np.mean(np.concatenate(kept)))
+
+
 def _attach_detector_context(
     trace: ExperimentTrace,
     detector_id: str,
@@ -1964,6 +1994,7 @@ def load_experiment_dataset(path: str | Path, mode: DataMode = "contrast", raw: 
             trace = _attach_detector_context(loaders[detector_id](), detector_id, available_detectors)
             if "Data" in raw:
                 _attach_photon_counts(trace, raw["Data"])
+                _attach_fly_smoothing(trace, raw["Data"], raw.get("params"))
                 if trace.scan_dim == "time" and trace.experiment_type != "TimeTrace":
                     trace.metadata.update(run_timing(raw["Data"], recentring_on(raw)))
             detectors[detector_id] = trace

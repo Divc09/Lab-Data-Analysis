@@ -10,11 +10,11 @@ const KNOWN = {
   stage_readback_x_um: ['Stage read-back − commanded, x', 'µm'], stage_readback_y_um: ['Stage read-back − commanded, y', 'µm'],
   stage_slip_x_um: ['Stage slip during the run, x', 'µm'], stage_slip_y_um: ['Stage slip during the run, y', 'µm'],
   completed_iterations: ['Iterations', ''], collection_duration_ns: ['Collection window', 'ns'], repolarization_ns: ['Repolarization', 'ns'],
-  sequenceTimePerDataPoint: ['Time per point', 's'], measured_run_seconds: ['Run time', 's'],
+  sequenceTimePerDataPoint: ['Time per point', 's'], flyDwell: ['Time per pixel of a fly scan', 's'], measured_run_seconds: ['Run time', 's'],
   recentring_move_x_um: ['Re-centring moved X', 'µm'], recentring_move_y_um: ['Re-centring moved Y', 'µm'], recentring_move_z_um: ['Re-centring moved Z (focus drift)', 'µm'],
 };
 // Counters of the run and display or tracking options: never a reason for a trend.
-const HIDDEN = new RegExp('^(odometer|(current|complete|target)_iterations?|checkpoint_count|acquired_raw_points|valid_iteration_points|iteration_capacity'
+const HIDDEN = new RegExp('^(odometer|fly_smoothing|(current|complete|target)_iterations?|checkpoint_count|acquired_raw_points|valid_iteration_points|iteration_capacity'
   + '|detector_count|analysis_dimension|counter_samples_per_point|time_trace_point_count|x_(min|max|offset)_ns|nPiPulses|nXY|setsXYN|scanNSteps|scanStepSize|nIterations|perSecond|boundsToUse'
   + '|nonInteractive|timeout\\w*|plot[A-Z]\\w*|save[A-Z]\\w*|use[A-Z]\\w*|reset\\w*|percentage\\w*|optimization\\w*|time(Per|Between)Op\\w*|timeTrace\\w*)$');
 const UNITS = { ns: 'ns', us: 'µs', ms: 'ms', s: 's', ghz: 'GHz', mhz: 'MHz', um: 'µm', mW: 'mW' };

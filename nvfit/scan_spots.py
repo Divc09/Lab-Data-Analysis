@@ -33,7 +33,7 @@ class SpotFit:
     fit_success: bool
     fit_message: str = ""
     source: str = "Current observable"
-    # 1-sigma, from the fit covariance scaled to the scatter around the fit; None when the fit did not determine them.
+    # 1-sigma, see _parameter_errors; None when the fit did not determine them.
     center_x_err: float | None = None
     center_y_err: float | None = None
     sigma_major_err: float | None = None
@@ -137,6 +137,47 @@ def _gaussian_plane(
     return offset + slope_x * dx + slope_y * dy + gaussian
 
 
+def pixel_noise(trace, values) -> dict[str, Any]:
+    """What is known about the noise of the map ``values`` of ``trace``, as arguments of detect_fluorescent_spots."""
+    counted = (getattr(trace, "signal2d", None), getattr(trace, "reference2d", None))
+    meta = getattr(trace, "metadata", None) or {}
+    return {"counting": any(m is not None and np.array_equal(np.asarray(m, float), values, equal_nan=True) for m in counted),
+            "smoothing": float(meta.get("fly_smoothing") or 1.0)}
+
+
+def _parameter_errors(coordinates, z, params, others, counting: bool, smoothing: float) -> np.ndarray:
+    """1-sigma of a fit in which every pixel had the same weight although the pixels on the spot are the noisier ones.
+
+    Taking the scatter as equal everywhere (the usual covariance) makes the errors of the centre and the widths two to
+    three times too small. Counted light: the variance follows the fitted level (``others``: light of the neighbours),
+    scaled to the scatter that is there, so extra noise counts too. Other maps: each pixel's own misfit (White, HC3)."""
+    model = _gaussian_plane(coordinates, *params)
+    columns = []
+    for k, value in enumerate(params):
+        step = np.zeros(len(params))
+        step[k] = 1e-3 * abs(params[k + 2]) if k in (4, 5) else 1e-5 * max(abs(value), 1e-3)  # a centre: in widths, not in stage position
+        columns.append((_gaussian_plane(coordinates, *(params + step)) - _gaussian_plane(coordinates, *(params - step))) / (2 * step[k]))
+    jacobian = np.stack(columns, axis=1)
+    size = np.linalg.norm(jacobian, axis=0)
+    dof = len(z) - len(params)
+    if dof < 1 or not np.all(np.isfinite(size) & (size > 0)):
+        return np.full(len(params), np.nan)
+    jacobian = jacobian / size
+    try:
+        inverse = np.linalg.inv(jacobian.T @ jacobian)
+    except np.linalg.LinAlgError:
+        return np.full(len(params), np.nan)
+    residual = z - model
+    if counting:
+        level = np.maximum(model + others, 0.02 * float(np.max(model + others)))
+        variance = level * float(np.sum(residual**2 / level)) / dof
+    else:
+        leverage = np.einsum("ij,jk,ik->i", jacobian, inverse, jacobian)
+        variance = (residual / np.maximum(1.0 - leverage, 0.05)) ** 2
+    covariance = inverse @ (jacobian.T * (variance * smoothing)) @ jacobian @ inverse
+    return np.sqrt(np.clip(np.diag(covariance), 0.0, None)) / size
+
+
 def _component_seed(
     x_grid: np.ndarray,
     y_grid: np.ndarray,
@@ -183,8 +224,11 @@ def _fit_component(
     noise_sigma: float,
     ignore: np.ndarray | None = None,
     start: SpotFit | None = None,
+    counting: bool = False,
+    smoothing: float = 1.0,
+    tails: np.ndarray | None = None,
 ) -> tuple[SpotFit, float]:
-    """The fitted spot and its rms misfit inside the thresholded area."""
+    """The fitted spot and its rms misfit inside the thresholded area. ``tails``: light of neighbours already taken off ``z``."""
     rows, cols = np.where(component)
     dx = float(np.median(np.abs(np.diff(x)))) if len(x) > 1 else 1.0
     dy = float(np.median(np.abs(np.diff(y)))) if len(y) > 1 else 1.0
@@ -232,7 +276,9 @@ def _fit_component(
             max_nfev=MAX_FIT_STEPS,
         )
         predicted = _gaussian_plane((fit_x, fit_y), *params)
-        errors = np.sqrt(np.clip(np.diag(covariance), 0.0, None))
+        if np.all(np.isfinite(covariance)):  # curve_fit's own errors would take every pixel as equally noisy
+            others = 0.0 if tails is None else tails[row0:row1, col0:col1][valid]
+            errors = _parameter_errors((fit_x, fit_y), fit_z, params, others, counting, smoothing)
     except Exception as exc:
         params = np.asarray(initial, dtype=float)
         predicted = _gaussian_plane((fit_x, fit_y), *params)
@@ -378,6 +424,8 @@ def detect_fluorescent_spots(
     min_pixels: int = 4,
     max_spots: int = 12,
     background_window_pixels: int = 0,
+    counting: bool = False,
+    smoothing: float = 1.0,
 ) -> SpotDetectionResult:
     """Detect and fit fluorescent spots on a rectangular physical XY grid.
 
@@ -385,6 +433,10 @@ def detect_fluorescent_spots(
     thresholded component is then fitted with a rotated elliptical Gaussian on
     a local planar background. Radii are reported in the units of ``x`` and
     ``y`` rather than in pixels.
+
+    ``counting`` (the map is counted light) and ``smoothing`` (the variance lost
+    when pixels were interpolated onto the grid, >= 1) only affect the errors;
+    see ``pixel_noise``.
     """
 
     x = np.asarray(x, dtype=float).ravel()
@@ -417,14 +469,15 @@ def detect_fluorescent_spots(
     for _score, _sign, component in candidates:
         everything |= component
     grid = np.meshgrid(x, y)
+    noise = {"counting": counting, "smoothing": max(1.0, float(smoothing))}
     spots: list[SpotFit] = []
     misfits: list[float] = []
     for _score, sign, component in candidates[:limit]:
         others = binary_dilation(everything & ~component, structure=np.ones((3, 3), dtype=bool)) & ~component
-        spot, misfit = _fit_component(len(spots) + 1, sign, x, y, z, residual, component, noise_sigma, ignore=others)
+        spot, misfit = _fit_component(len(spots) + 1, sign, x, y, z, residual, component, noise_sigma, ignore=others, **noise)
         if others.any():
             # Leaving pixels out can cost more than the neighbour does, e.g. on the flank of a very large spot.
-            whole, whole_misfit = _fit_component(spot.spot_id, sign, x, y, z, residual, component, noise_sigma)
+            whole, whole_misfit = _fit_component(spot.spot_id, sign, x, y, z, residual, component, noise_sigma, **noise)
             if whole.fit_success and whole_misfit < 0.8 * misfit:
                 spot, misfit = whole, whole_misfit
         spots.append(spot)
@@ -436,7 +489,7 @@ def detect_fluorescent_spots(
             tails = sum(shape for other, shape in enumerate(shapes) if other != index)
             if not np.any(np.abs(tails)[component] > 0.25 * noise_sigma) and not _neighbour_near(spot, spots, index):
                 continue
-            again, misfit = _fit_component(spot.spot_id, sign, x, y, z - tails, residual, component, noise_sigma, start=spot)
+            again, misfit = _fit_component(spot.spot_id, sign, x, y, z - tails, residual, component, noise_sigma, start=spot, tails=tails, **noise)
             # A neighbour that is not a clean Gaussian leaves its error behind; then the first fit was better.
             if again.fit_success and misfit <= 1.05 * misfits[index]:
                 spots[index], shapes[index] = again, _spot_shape(again, grid)
