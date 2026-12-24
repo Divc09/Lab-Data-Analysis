@@ -1857,6 +1857,7 @@ def batch_import(ws, manifest_path, row_key):
         covariance=np.asarray(saved["covariance"], float) if saved.get("covariance") is not None else None,
         free_mask=saved.get("free_mask"),
         uncertainty=saved.get("uncertainty") or {},
+        residual_check=saved.get("residual_check"),
     )
     analysis = analysis_for(ws, path, det, mode, proc, spec)
     analysis["imported_from"] = {"run_id": manifest["run_id"], "row_id": row_key, "manifest_path": manifest_path}

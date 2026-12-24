@@ -96,6 +96,21 @@ def residual_check(residuals: np.ndarray, jac: np.ndarray, x: np.ndarray) -> dic
     return out
 
 
+def residual_warning(check: dict | None) -> str:
+    """One line for tables: what ``residual_check`` found wrong, or '' (same 1 % limits as the fit panel)."""
+    if not check:
+        return ""
+    parts = []
+    if check.get("p_low") is not None and check["p_low"] < 0.01:
+        parts.append("neighbouring residuals follow each other, so the model may miss a feature or drift")
+    elif check.get("p_high") is not None and check["p_high"] < 0.01:
+        parts.append("residuals alternate more than noise does")
+    n = len(check.get("outliers") or [])
+    if n:
+        parts.append(f"{n} point{'s' if n > 1 else ''} far from the fit")
+    return "; ".join(parts)
+
+
 def bound_hit_flags(
     params: np.ndarray, lower: np.ndarray, upper: np.ndarray, atol: float = 1e-9, rtol: float = 1e-5
 ) -> list[bool]:

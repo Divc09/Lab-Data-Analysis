@@ -68,6 +68,7 @@ def fit_result_to_dict(result: FitResult | None) -> dict[str, Any] | None:
             "covariance": result.covariance,
             "free_mask": result.free_mask,
             "uncertainty": result.uncertainty,
+            "residual_check": result.residual_check,
         }
     )
 
@@ -94,6 +95,7 @@ def fit_result_from_dict(value: dict[str, Any] | None) -> FitResult | None:
         covariance=np.asarray(value["covariance"], float) if value.get("covariance") is not None else None,
         free_mask=value.get("free_mask"),
         uncertainty=dict(value.get("uncertainty") or {}),
+        residual_check=value.get("residual_check"),
     )
 
 

@@ -9,7 +9,7 @@ from pathlib import Path
 import numpy as np
 from scipy.signal import find_peaks
 
-from .diagnostics import aic, bic, durbin_watson, r_squared, rmse
+from .diagnostics import aic, bic, durbin_watson, r_squared, residual_warning, rmse
 from .analysis_tools import process_series
 from .fit_engine import FitResult, fit_model_multistart
 from .fit_workflows import FitWorkflowConfig, fit_non_ramsey
@@ -438,6 +438,9 @@ def _fit_status(result: FitResult, profile, model_note: str = "") -> tuple[str, 
         quality, reason = "FAIL", "Nonfinite fit metrics"
     fallback = model_note.startswith("fallback_after_error:")
     detail = f"Quality {quality}: {reason}"
+    residuals = residual_warning(result.residual_check)
+    if residuals:
+        detail += f"; {residuals}"
     if fallback:
         detail = f"{model_note}; {detail}"
     if not result.success:
@@ -508,6 +511,7 @@ def _build_result_row(
             "covariance": result.covariance,
             "free_mask": result.free_mask,
             "uncertainty": result.uncertainty,
+            "residual_check": result.residual_check,
             "errors": {n: float(e) for n, e in zip(result.param_names, result.errors)},
             "bound_hits": {n: bool(h) for n, h in zip(result.param_names, result.bound_hits)},
             "fit_extras": dict(result.extras) if isinstance(result.extras, dict) else {},
@@ -1372,6 +1376,8 @@ def _run_batch_locked(
                     finish(rj, sr, vr, stem, mat_file)
                     continue
 
+            if smooth_window > 1:
+                result.residual_check = None  # smoothing correlates neighbours, so the noise test means nothing
             status, reason = _fit_status(result, profile, model_note)
 
             _plot_fit(
