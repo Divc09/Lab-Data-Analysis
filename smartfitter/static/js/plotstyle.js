@@ -111,7 +111,11 @@ export function axisLayout(st, ax, autoTitle, { range, type } = {}) {
   if (a.minor) lay.minor = { ticks: st.ticks === 'none' ? '' : st.ticks, ticklen: 3, nticks: Number(a.minor) + 1, showgrid: false };
   const lo = a.min ?? range?.[0], hi = a.max ?? range?.[1];
   if (Number.isFinite(lo) && Number.isFinite(hi) && hi > lo && (!a.log || lo > 0)) { lay.range = a.log ? [Math.log10(lo), Math.log10(hi)] : [lo, hi]; lay.autorange = false; }
-  else lay.autorange = true;
+  else if (Number.isFinite(lo) !== Number.isFinite(hi) && (!a.log || (lo ?? hi) > 0)) { // one limit typed: the other follows the data
+    const v = (e) => (Number.isFinite(e) ? (a.log ? Math.log10(e) : e) : null);
+    lay.range = [v(lo), v(hi)]; lay.autorange = Number.isFinite(lo) ? 'max' : 'min';
+    lay.uirevision = `${ax} ${lo ?? ''}..${hi ?? ''}`; // a new limit replaces the range Plotly kept from the last draw
+  } else lay.autorange = true;
   return lay;
 }
 

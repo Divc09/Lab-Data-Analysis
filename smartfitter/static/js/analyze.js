@@ -346,7 +346,7 @@ function toolbar(f) {
       d?.time?.retries?.length ? h('button', { class: `chip ${f.tt.showRetries ? 'on' : ''}`, onclick: () => { f.tt.showRetries = !f.tt.showRetries; emit(); } }, `Retries ${d.time.retries.length}`) : '',
       light?.intervals.length || light?.tracking.length ? h('button', { class: `chip ${f.tt.showEvents ? 'on' : ''}`, title: 'Shades when the 488 was on (blue) and when the stage was being re-centred (amber), from the log saved with the trace',
         onclick: () => { f.tt.showEvents = !f.tt.showEvents; emit(); } }, h('span', { class: 'sw', style: `background:${light.intervals.length ? '#2A8CFF' : '#E0A400'};height:8px` }), [light.intervals.length ? '488 on' : '', light.tracking.length ? `${light.tracking.length} re-centring${light.tracking.length > 1 ? 's' : ''}` : ''].filter(Boolean).join(' · ')) : '',
-      layerChip(f, 'legend', 'Legend'));
+      layerChip(f, 'legend', 'Legend'), fit && f.tt.norm === 'none' && f.tt.layout !== 'percent' ? layerChip(f, 'results', 'Results', null, { title: 'Fitted values of the drawn decays in a box on the plot. Drag it to move it.' }) : '');
   } else {
     // Only layers this file can show: a chip that could never turn on (no fit yet, no per-point SEM, a single
     // iteration) is left out instead of sitting greyed out, which keeps the row to one line.

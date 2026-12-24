@@ -470,7 +470,8 @@ export function figureTT(f) {
   const detColors = [pal[0], pal[2], pal[3]];
   // Stacked panels already say which detector they show, so one legend entry covers the same curve in all of them.
   const stacked = layoutKind === 'stacked', each = (det) => (stacked ? '' : ` · ${detLabel(f, det)}`);
-  const seen = new Set(), once = (key) => { if (!stacked) return {}; const first = !seen.has(key); seen.add(key); return { legendgroup: key, showlegend: first }; };
+  const seen = new Set(), once = (key, own) => { if (!stacked) return {}; const wanted = st.series?.[own]?.legend !== false, first = wanted && !seen.has(key); if (first) seen.add(key); return { legendgroup: key, showlegend: first }; };
+  const fitted = [];
   dets.forEach((det, k) => {
     const d = f.data[det];
     if (!d?.proc) return;
@@ -486,12 +487,13 @@ export function figureTT(f) {
       if (!base && !annotations.length) annotations.push({ xref: 'paper', yref: 'paper', x: 0.5, y: 0.5, showarrow: false, text: 'Window A holds no signal, so there is no 100 % level. Move window A (Stats tab).', font: { color: '#5B6474', size: 14 } });
     }
     const color = detColors[k % detColors.length];
-    traces.push(scatterTrace(st, `tt:${det}`, { name: detLabel(f, det), color, mode: f.styleMode === 'pts' ? 'markers' : f.styleMode === 'both' && x.length <= 500 ? 'lines+markers' : 'lines', width: 1, size: 4 }, x, y, { yaxis: yax }));
-    if (tt.showRolling) traces.push(scatterTrace(st, `roll:${det}`, { name: `Rolling mean ${tt.rolling} s${each(det)}`, color: '#1D2330', mode: 'lines', width: 1.6 }, x, rolling(nonNull(d.proc.x), y, tt.rolling), { yaxis: yax, ...once('roll') }));
+    traces.push(scatterTrace(st, `tt:${det}`, { name: detLabel(f, det), color, mode: f.styleMode === 'pts' ? 'markers' : f.styleMode === 'both' && x.length <= 500 ? 'lines+markers' : 'lines', width: f.style?.line ?? 1, size: 4 }, x, y, { yaxis: yax }));
+    if (tt.showRolling) traces.push(scatterTrace(st, `roll:${det}`, { name: `Rolling mean ${tt.rolling} s${each(det)}`, color: '#1D2330', mode: 'lines', width: 1.6 }, x, rolling(nonNull(d.proc.x), y, tt.rolling), { yaxis: yax, ...once('roll', `roll:${det}`) }));
     const fit = f.fit[det];
     if (fit && f.layers.fit && tt.norm === 'none' && layoutKind !== 'percent') {
       traces.push(scatterTrace(st, `fit:${det}`, { name: `Decay fit${each(det)}`, color: pal[1], mode: 'lines', width: 2, dash: k && layoutKind !== 'stacked' ? 'dash' : 'solid' },
-        nonNull(fit.dense?.x || fit.x).map((v) => v * scale), nonNull(fit.dense?.y || fit.y_fit), { yaxis: yax, ...once('fit') }));
+        nonNull(fit.dense?.x || fit.x).map((v) => v * scale), nonNull(fit.dense?.y || fit.y_fit), { yaxis: yax, ...once('fit', `fit:${det}`) }));
+      fitted.push(det);
     }
     const unit = f.info.unit ? ` [${f.info.unit}]` : '';
     const title = layoutKind === 'percent' || tt.norm === 'start' ? `% of window A` : `${detLabel(f, det)}${layoutKind === 'stacked' && unit ? `<br>${unit.trim()}` : unit}`;
@@ -517,6 +519,11 @@ export function figureTT(f) {
     const measured = f.data[f.detector]?.raw?.x || [];
     const marks = lightShapes(lightOf(f), scale, measured[measured.length - 1]);
     shapes.push(...marks.shapes); annotations.push(...marks.annotations);
+  }
+  // The fitted values of every drawn decay in one box.
+  if (f.layers.results && fitted.length) {
+    const boxes = fitted.map((det) => [det, resultsAnnotation(st, f.fit[det], f.info)]).filter(([, a]) => a);
+    if (boxes.length) annotations.push({ ...boxes[0][1], text: boxes.map(([det, a]) => (dets.length > 1 ? `<b>${detLabel(f, det)}</b><br>` : '') + a.text).join('<br>') });
   }
   const deco = userDecorations(st);
   layout.shapes = [...shapes, ...deco.shapes];

@@ -50,8 +50,9 @@ function occupied(data, layout, id, dom) {
   if (!(x1 >= x0) || !(y1 >= y0)) return [];
   // Same padding Plotly's autorange gives marker traces, roughly.
   const pad = (lo, hi) => { const d = (hi - lo || Math.abs(hi) || 1) * 0.055; return [lo - d, hi + d]; };
-  const [rx0, rx1] = X.range && X.autorange === false ? X.range : pad(x0, x1);
-  const [ry0, ry1] = Y.range && Y.autorange === false ? Y.range : pad(y0, y1);
+  // A side of the range that is set holds; the other follows the data.
+  const shown = (A, lo, hi) => { const auto = pad(lo, hi); return A.range && A.autorange !== true ? auto.map((v, i) => A.range[i] ?? v) : auto; };
+  const [rx0, rx1] = shown(X, x0, x1), [ry0, ry1] = shown(Y, y0, y1);
   const points = [];
   const put = (a, b, w) => {
     const u = (a - rx0) / (rx1 - rx0), v = (b - ry0) / (ry1 - ry0);
@@ -154,12 +155,12 @@ export function autoPlace(fig, width, height) {
   if (results) place(results, best.results);
   return fig;
 }
-// The lines of the results joined into rows no wider than the plot.
+// The lines of the results joined into rows no wider than the plot; a detector's heading starts a new row.
 function sideBySideRows(results, pw) {
   const rows = [];
   for (const line of lines(results.text)) {
     const joined = rows.length ? `${rows.at(-1)}   ${line}` : line;
-    if (rows.length && annotationSize({ ...results, text: joined }).w < pw) rows[rows.length - 1] = joined;
+    if (rows.length && !line.startsWith('<b>') && annotationSize({ ...results, text: joined }).w < pw) rows[rows.length - 1] = joined;
     else rows.push(line);
   }
   return rows.join('<br>');
