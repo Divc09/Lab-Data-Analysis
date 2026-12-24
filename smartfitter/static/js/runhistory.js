@@ -33,8 +33,15 @@ export function historyFacts(d, name = (k) => k) {
       : `${name(det)}: no change of the fluorescence from the first iteration to the last beyond the scatter (±${fmt(c.error, 1)}%).`);
   }
   if (d.pauses.length) out.push(`${d.pauses.length} ${d.recentring ? 're-centring' : 'pause'}${d.pauses.length > 1 ? 's' : ''}, ${span(d.pauses.reduce((s, [a, b]) => s + b - a, 0))} in all.`);
-  const moved = Object.entries(d.moved || {}).map(([a, v]) => { const last = v[v.length - 1]; return `${a} ${last < 0 ? '−' : '+'}${fmt(Math.abs(last), 3)} µm`; });
-  if (moved.length) out.push(`The stage ended at ${moved.join(', ')} from where it started.`);
+  for (const [axis, s] of Object.entries(d.searches?.axes || {})) {
+    if (s.edge) out.push(`${axis}: the best position was the last one searched in ${s.edge} of ${s.searches} re-centrings, so the true maximum may lie further out than the search range.`);
+  }
+  if (d.searches?.rejected) out.push(`${d.searches.rejected} large move${d.searches.rejected > 1 ? 's were' : ' was'} refused because the verification scan disagreed.`);
+  const moved = Object.entries(d.moved || {}).map(([a, v]) => {
+    const last = v[v.length - 1], most = Math.max(...v.map(Math.abs));
+    return Math.abs(last) < 1e-3 ? `${a} moved by up to ${fmt(most, 3)} µm and came back` : `${a} ended ${last < 0 ? '−' : '+'}${fmt(Math.abs(last), 3)} µm from where it started`;
+  });
+  if (moved.length) out.push(`Stage: ${moved.join('; ')}.`);
   return out;
 }
 
@@ -48,7 +55,7 @@ export function historyFigure(d, name = (k) => k) {
     per.forEach((v, j) => { const own = t.filter((_, i) => d.iteration[i] === j); if (v !== null && own.length) { x.push(own[0], own[own.length - 1], null); y.push(100 * v, 100 * v, null); } });
     data.push({ type: 'scatter', mode: 'lines', x, y, name: `${name(det)} · mean of each iteration`, line: { color: DET[det], width: 3 }, hoverinfo: 'skip' });
   }
-  axes.forEach(([a, v]) => data.push({ type: 'scatter', mode: 'lines', x: t, y: v, yaxis: 'y2', name: `Stage ${a}`, line: { color: AXIS[a], width: 2, shape: 'hv' }, hovertemplate: `${a} %{y:+.3f} µm<extra></extra>` }));
+  axes.forEach(([a, v]) => data.push({ type: 'scatter', mode: 'lines', x: t, y: v, yaxis: 'y2', name: `Stage ${a}`, line: { color: AXIS[a], width: a === 'X' ? 4 : 2, dash: a === 'Z' ? 'dash' : 'solid', shape: 'hv' }, hovertemplate: `${a} %{y:+.3f} µm<extra></extra>` }));
   const axis = { showline: true, mirror: true, ticks: 'outside', gridcolor: '#ECEEF2', exponentformat: 'none', zeroline: false };
   return { data, layout: { font: { family: 'Arial', size: 13, color: '#1D2330' }, paper_bgcolor: '#fff', plot_bgcolor: '#fff', margin: { l: 80, r: 20, t: 40, b: 66 },
     legend: { orientation: 'h', x: 0, y: 1.02, yanchor: 'bottom' },
@@ -73,6 +80,22 @@ export function openRunHistory(f) {
     h('div', { class: 'note' }, `${historyFacts(d, name).join(' ')}${d.pauses.length ? ` Shaded: ${d.recentring ? 're-centring (breaks between points while optimization was on)' : 'breaks between points'}.` : ''}`)), { onClose: () => Plotly.purge(plot) });
   m.box.style.width = 'min(1000px,95vw)';
   Plotly.newPlot(plot, fig.data, fig.layout, { responsive: true, displaylogo: false });
+}
+
+// The MATLAB console output saved with the run, read when opened.
+export function logCard(f) {
+  if (f.path.startsWith('combined:')) return null;
+  const st = (f.runLog ||= { open: false });
+  if (st.open && !st.data && !st.loading && !st.error) {
+    st.loading = true;
+    call('run_log', { path: f.path }, { quiet: true }).then((r) => { st.data = r; }, (e) => { st.error = e.message; }).finally(() => { st.loading = false; emit('insp'); });
+  }
+  return h('details', { open: st.open, ontoggle: (e) => { if (e.target.open !== st.open) { st.open = e.target.open; emit('insp'); } } }, h('summary', {}, 'Run log (MATLAB console)'),
+    !st.open ? null : st.error ? h('div', { class: 'note', style: 'color:var(--bad)' }, st.error) : !st.data ? h('div', { class: 'note' }, 'Reading…')
+      : !st.data.text ? h('div', { class: 'note' }, 'No console output was saved with this file.')
+        : h('div', { style: 'display:flex;flex-direction:column;gap:6px;margin-top:6px' },
+          h('div', { class: 'row' }, h('span', { class: 'note', style: 'flex:1' }, st.data.short === st.data.text ? '' : 'Call stacks of warnings left out; Copy has them.'), h('button', { class: 'btn sm', onclick: () => copyText(st.data.text, 'Run log copied') }, 'Copy')),
+          h('pre', { class: 'runlog', tabindex: 0 }, st.data.short)));
 }
 
 export function runCard(f) {

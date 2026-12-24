@@ -6,6 +6,7 @@ import numpy as np
 
 from nvfit.io_mat import _cell_pairs
 from nvfit.run_history import recentring_on, run_history as history
+from nvfit.run_log import clean, recentring, without_call_stacks
 
 from . import core
 
@@ -25,7 +26,22 @@ def run_history(ws, path):
         found = history(data, rates, recentring_on(raw))
     except (IndexError, ValueError):  # values and diagnostics of different size: an interrupted save
         return None
-    return core.clean(found) if found else None
+    if not found:
+        return None
+    found["searches"] = recentring(_console(raw))
+    return core.clean(found)
 
 
-ENDPOINTS = {"run_history": run_history}
+def _console(raw) -> str:
+    text = getattr(raw.get("metadata"), "consoleLog", "")
+    return text if isinstance(text, str) else ""
+
+
+@core.plain_endpoint
+def run_log(ws, path):
+    """The MATLAB console output saved with the run; ``short`` leaves out the call stacks of warnings."""
+    text = clean(_console(ws.parsed(path)))
+    return {"text": text, "short": without_call_stacks(text)}
+
+
+ENDPOINTS = {"run_history": run_history, "run_log": run_log}

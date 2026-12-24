@@ -13,6 +13,7 @@ from scipy.io import loadmat
 from .matlab_objects import decode_loaded
 from .photon_noise import read_counts, take
 from .run_history import recentring_on, run_timing
+from .run_log import stop_reason
 from .pulse_sequence import describe_sequence, read_sequence
 
 
@@ -1003,6 +1004,8 @@ def _extract_snapshot_metadata(raw: dict[str, Any]) -> dict[str, object]:
             metadata["save_type"] = save_type
         if run_status:
             metadata["run_status"] = run_status
+        if run_status and run_status != "completed" and (reason := stop_reason(_safe_text_attr(meta, "consoleLog"))):
+            metadata["run_stopped"] = reason
         if scan_notes:
             metadata["scan_notes"] = scan_notes
         if base_save_path:
@@ -1835,6 +1838,8 @@ def _detector_failure(
     context: list[str] = []
     if run_status:
         context.append(f"run_status={run_status}")
+    if metadata.get("run_stopped"):
+        context.append(str(metadata["run_stopped"]))
     if error_identifier:
         context.append(error_identifier)
     if error_message:

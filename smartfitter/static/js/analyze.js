@@ -21,7 +21,7 @@ import { iterationCard, iterationFitActions, iterationProvenance, iterationCSV, 
 import { planningCard } from './planning.js';
 import { lightOf, lightSummary, ensureWindows, segmentsCard } from './ttlight.js';
 import { sequenceCard } from './sequence.js';
-import { runCard } from './runhistory.js';
+import { runCard, logCard } from './runhistory.js';
 import { measuredHere, kinds, tagName, sinceMap } from './mapmarks.js';
 
 let legendTimer = null, resizeTimer = null;
@@ -249,6 +249,7 @@ function header(f) {
   }
   if (meta.save_type === 'checkpoint' || meta.run_status === 'checkpoint') bits.push(`Checkpoint, ${meta.completed_iterations}/${meta.target_iterations} iterations`);
   else if (meta.target_iterations && !(i.type === 'TimeTrace' && meta.target_iterations === 1)) bits.push(`${meta.completed_iterations}/${meta.target_iterations} iterations`);
+  if (meta.run_status === 'aborted') bits.unshift(h('span', { style: 'color:var(--warn)', title: 'From the console output saved with the run' }, meta.run_stopped ? `Stopped early: ${meta.run_stopped}` : 'Stopped early'));
   if (i.type === 'CustomSequence' && scanNote(i)) bits.push(h('span', { title: 'Notes saved with the scan' }, scanNote(i)));
   // Where the stage stood when the run started; an axis this scan moved is left out.
   const moved = new Set((i.axes || []).map((a) => String(a).trim().toLowerCase()));
@@ -1627,6 +1628,7 @@ function infoTab(f) {
     Object.keys(i.detector_errors || {}).length ? h('div', { class: 'note', style: 'color:var(--bad)' }, Object.entries(i.detector_errors).map(([k, v]) => `${k}: ${v}`).join('\n')) : null,
     runCard(f),
     sequenceCard(f),
+    logCard(f),
     matParamsCard(f),
     h('details', { open: true }, h('summary', {}, `File metadata (${Object.keys(meta).length})`),
       h('div', { class: 'kv', style: 'margin-top:6px' }, Object.entries(meta).flatMap(([k, v]) => [h('span', { class: 'k' }, k), h('span', { class: 'v', style: 'font-size:11px' }, String(v))]))));
@@ -1663,7 +1665,7 @@ function matParamsCard(f) {
             return [h('span', { class: 'k', 'data-param': key, style: 'overflow-wrap:anywhere' }, k.slice(s.name.length + 1) || k),
               h('span', { class: 'v', 'data-param': key, style: 'font-size:11px;overflow-wrap:anywhere' }, v)];
           })))),
-        h('div', { class: 'note' }, 'Values as stored by the acquisition code (no unit conversion). MATLAB string/datetime objects can only be read in MATLAB.')) : null);
+        h('div', { class: 'note' }, 'Values as stored by the acquisition code (no unit conversion). Values that only MATLAB can read (tables and other objects) are marked as such.')) : null);
   const body = card.querySelector('.mat-params');
   if (body && st.filter) applyFilter(body);
   return card;
