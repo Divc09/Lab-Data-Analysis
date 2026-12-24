@@ -928,6 +928,26 @@ def _snapshot_series(metric_obj, expect_dim: int) -> tuple[np.ndarray, np.ndarra
     )
 
 
+def _stage_position(meta: Any) -> dict[str, float]:
+    """Commanded stage position when the run started (else when it was saved), as stage_x_um/_y_um/_z_um.
+
+    readStagePosition.m has written it since 2026-10-08; anything but a successful read is left out.
+    """
+    for name in ("stagePositionAtStart", "stagePositionAtSave"):
+        pos = getattr(meta, name, None)
+        if _safe_text_attr(pos, "status") != "read":
+            continue
+        try:
+            axes = [str(a).strip().lower() for a in np.atleast_1d(pos.axes)]
+            values = np.atleast_1d(np.asarray(pos.micrometers, float)).ravel()
+        except (AttributeError, TypeError, ValueError):
+            continue
+        found = {f"stage_{a}_um": float(v) for a, v in zip(axes, values) if a in ("x", "y", "z") and np.isfinite(v)}
+        if found:
+            return found
+    return {}
+
+
 def _extract_snapshot_metadata(raw: dict[str, Any]) -> dict[str, object]:
     metadata: dict[str, object] = {"schema": "snapshot_run"}
     progress = raw.get("progress")
@@ -953,6 +973,7 @@ def _extract_snapshot_metadata(raw: dict[str, Any]) -> dict[str, object]:
             metadata["average_contrast_png"] = avg_png
         if detector2_avg_png:
             metadata["detector2_average_contrast_png"] = detector2_avg_png
+        metadata.update(_stage_position(meta))
         error_info = getattr(meta, "errorInfo", None)
         error_identifier = _safe_text_attr(error_info, "identifier")
         error_message = _safe_text_attr(error_info, "message")

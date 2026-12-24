@@ -281,6 +281,20 @@ TYPE_TAGS = {
 }
 
 
+def type_tag(tr: ExperimentTrace) -> str:
+    """Short label of a scan; stage scans are named after the axes they moved (XY, XZ, Z, ...)."""
+    axes = sorted(str(a).strip().upper() for a in tr.scan_axes or ())
+    if tr.experiment_type in ("Scan2D", "LineScan") and axes and set(axes) <= {"X", "Y", "Z"}:
+        return "".join(axes)
+    return TYPE_TAGS.get(tr.experiment_type, tr.experiment_type[:4].upper())
+
+
+def stage_position(meta: dict) -> dict | None:
+    """Stage coordinates (µm) recorded when the run started, e.g. {"x": .., "y": .., "z": ..}; None in older files."""
+    found = {a: meta.get(f"stage_{a}_um") for a in "xyz"}
+    return {a: float(v) for a, v in found.items() if v is not None} or None
+
+
 class Workspace:
     def __init__(self) -> None:
         self._lock = threading.RLock()
@@ -407,10 +421,10 @@ class Workspace:
         with self._lock:
             rec = self._disk_cache().get(key)
         if (rec and rec.get("mtime_ns") == mtime and rec.get("size") == size and rec.get("ino") == ino
-                and isinstance(rec.get("info"), dict)):
+                and isinstance(rec.get("info"), dict) and "stage" in rec["info"]):  # older records lack the position
             self._peek[key] = (stamp, rec["info"])
             return rec["info"]
-        info: dict[str, Any] = {"path": str(p), "name": p.name, "mtime": mtime / 1e9, "size": p.stat().st_size}
+        info: dict[str, Any] = {"path": str(p), "name": p.name, "mtime": mtime / 1e9, "size": p.stat().st_size, "stage": None}
         try:
             ds = self.dataset(str(p), "contrast")
             tr = next(iter(ds.detectors.values()))
@@ -418,7 +432,8 @@ class Workspace:
             info.update(
                 {
                     "type": tr.experiment_type,
-                    "tag": TYPE_TAGS.get(tr.experiment_type, tr.experiment_type[:4].upper()),
+                    "tag": type_tag(tr),
+                    "stage": stage_position(meta),
                     "dim": tr.scan_dim,
                     "detectors": len(ds.available_detectors),
                     "points": int(tr.z2d.size if tr.scan_dim == "scan2d" and tr.z2d is not None else len(tr.x_ns)),
@@ -559,7 +574,8 @@ def describe(ds: ExperimentDataset, tr: ExperimentTrace) -> dict:
             "path": ds.source_path,
             "name": ds.file_name,
             "type": tr.experiment_type,
-            "tag": TYPE_TAGS.get(tr.experiment_type, tr.experiment_type[:4].upper()),
+            "tag": type_tag(tr),
+            "stage": stage_position(meta),
             "dim": tr.scan_dim,
             "fit_allowed": bool(tr.fit_allowed) or tr.experiment_type == "TimeTrace",
             "axes": list(tr.scan_axes),

@@ -8,8 +8,8 @@ Conventions
   and *rows* (``y2d[:, 0]``) respectively.  Axis names are preserved; positions are
   reported keyed by normalised axis key (``"x"``, ``"y"``, ``"z"``) so XY, YX, XZ, YZ
   orientations are all handled without transposing data.
-* Lengths are in the stage units stored in the file.  The MAT files do not record the
-  stage unit, so results are labelled "stage units (as recorded)".
+* Lengths are stage coordinates in µm: the scan axes are the PI stage's own coordinates, which
+  readStagePosition.m saves as ``micrometers``.
 * Position uncertainty: ``SpotFit`` carries no covariance, so the error used is the
   proxy ``FWHM_major / SNR`` (flagged ``err_source="FWHM/SNR proxy"``).  If a future
   SpotFit provides ``center_x_err``/``center_y_err`` those are used instead.
@@ -29,7 +29,7 @@ from scipy.optimize import linear_sum_assignment
 
 from .scan_spots import detect_fluorescent_spots
 
-UNITS = "stage units (as recorded; unit not stored in file)"
+UNITS = "µm"
 FWHM_PER_SIGMA = 2.0 * math.sqrt(2.0 * math.log(2.0))
 
 
@@ -47,18 +47,24 @@ def axis_key(name: str) -> str:
 
 
 def _num(token: str) -> float:
-    """'n784' -> -784, '9936_5' -> 9936.5 (underscore = decimal point)."""
+    """'n784' -> -784, '9936_5' and '9936p5' -> 9936.5 (underscore or p = decimal point)."""
     neg = token.startswith("n")
     token = token[1:] if neg else token
-    value = float(token.replace("_", "."))
+    value = float(token.replace("_", ".").replace("p", "."))
     return -value if neg else value
 
 
+def _undated(file_name: str) -> str:
+    """The file name without its time stamps: a leading MMDD_HHMM and a trailing HHMMSS."""
+    stem = re.sub(r"_(?:checkpoint|fallback)$", "", Path(file_name).stem, flags=re.IGNORECASE)
+    return re.sub(r"_(?:[01]\d|2[0-3])[0-5]\d[0-5]\d$", "", re.sub(r"^\d{4}_\d{4}(?=_|$)", "", stem))
+
+
 def parse_axis_from_filename(file_name: str, axis: str) -> float | None:
-    """Parse e.g. ``Z10006``, ``Z_10022``, ``Z9936_5``, ``Y826_9``, ``Xn2244_4`` for ``axis``."""
-    stem = Path(file_name).stem
+    """Parse e.g. ``Z10006``, ``Z_10022``, ``Z9936_5``, ``z10156p5``, ``Y826_9``, ``Xn2244_4`` for ``axis``."""
+    stem = _undated(file_name)
     pat = re.compile(
-        r"(?<![0-9])" + re.escape(axis) + r"_?(n?\d+(?:_\d+)?)(?![A-Za-z0-9])", re.IGNORECASE
+        r"(?<![0-9])" + re.escape(axis) + r"_?(n?\d+(?:[_p]\d{1,3}(?!\d))?)(?:(?![A-Za-z0-9])|(?<=[_p]\d)(?=(?-i:[A-Z][a-z])))", re.IGNORECASE
     )
     for m in pat.finditer(stem):
         try:
@@ -70,8 +76,8 @@ def parse_axis_from_filename(file_name: str, axis: str) -> float | None:
 
 def parse_trailing_series_value(file_name: str) -> float | None:
     """Fallback for names like ``..._XYSeries1_10027`` or ``...Scanat10035`` (assumed third-axis value)."""
-    stem = Path(file_name).stem
-    m = re.search(r"(?:at|_)(n?\d{3,6})(?:_(\d+))?$", stem, re.IGNORECASE)
+    stem = _undated(file_name)
+    m = re.search(r"(?:at|_)(n?\d{3,6})(?:_(\d{1,3}))?$", stem, re.IGNORECASE)
     if not m:
         return None
     token = m.group(1).lower() + (("_" + m.group(2)) if m.group(2) else "")
@@ -203,6 +209,7 @@ class StackSlice:
     third_source: str                # "metadata:<key>", "filename", "filename (trailing number, assumed)", ""
     time: float
     time_source: str
+    value_unit: str = ""
 
     @property
     def step(self) -> tuple[float, float]:
@@ -220,6 +227,7 @@ class StackSlice:
             "x_step": sx, "y_step": sy,
             "third_axis": self.third_axis, "third_value": self.third_value,
             "third_source": self.third_source, "time": self.time, "time_source": self.time_source,
+            "value_unit": self.value_unit,
         }
 
 
@@ -276,6 +284,12 @@ def _third_value(tr: Any, file_name: str, third: str, dataset_meta: dict | None 
     return None, ""
 
 
+def _overlap(a: StackSlice, b: StackSlice) -> bool:
+    """Whether two maps of one plane share any area."""
+    ranges = [{k: (np.nanmin(v), np.nanmax(v)) for k, v in zip(s.axis_keys, (s.x, s.y))} for s in (a, b)]
+    return all(k in ranges[1] and lo <= ranges[1][k][1] and hi >= ranges[1][k][0] for k, (lo, hi) in ranges[0].items())
+
+
 def build_stack(
     paths: Sequence[str | Path],
     detector: str = "detector1",
@@ -315,6 +329,7 @@ def build_stack(
             axes=(str(axes[0]), str(axes[1])), axis_keys=keys,
             x=np.asarray(x, float), y=np.asarray(y, float), values=np.asarray(vals, float),
             third_axis=third, third_value=tv, third_source=tsrc, time=t, time_source=tsrc_time,
+            value_unit=str((getattr(tr, "metadata", None) or {}).get("value_unit") or ""),
         ))
     if not slices:
         return ScanStack(detector, mode, source, ("", ""), ("", ""), "", [], warnings + ["No usable 2D maps."], skipped, loader)
@@ -331,10 +346,19 @@ def build_stack(
             skipped.append({"path": s.path, "reason": f"no {s.third_axis}-axis value in metadata or filename"})
             warnings.append(f"{s.file_name}: fixed {s.third_axis} value not found; excluded.")
             continue
+        named = parse_axis_from_filename(s.file_name, s.third_axis) if s.third_source.startswith("metadata") else None
+        # Names such as z1048040 write 10480.40 without its decimal point.
+        if named is not None and all(abs(named / 10**k - s.third_value) > 0.5 for k in range(4)):
+            warnings.append(f"{s.file_name}: the name says {s.third_axis} = {named:g}, but the stage was at {s.third_value:.6g} µm; "
+                            "the stage position is used.")
         kept.append(s)
     kept.sort(key=lambda s: s.third_value)
     if kept:
         ref = kept[0]
+        apart = [s.file_name for s in kept[1:] if not _overlap(s, ref)]
+        if apart:
+            warnings.append(f"{len(apart)} map(s) do not overlap {ref.file_name} at all, so they show other places, not other "
+                            f"heights of one place: {', '.join(apart[:3])}{', …' if len(apart) > 3 else ''}.")
         for s in kept:
             if s.axes != ref.axes:
                 warnings.append(f"{s.file_name}: axis order {s.axes} differs from {ref.axes} (kept native; positions are keyed by axis name).")
@@ -479,7 +503,7 @@ def _trajectory_for(stack: ScanStack, opts: dict | None, max_jump_fwhm: float,
     walk: dict[str, Any] = {}
     for k in (k0, k1):
         f = linear_fit([p["z"] for p in linked], [p["pos"][k] for p in linked])
-        f["units"] = f"{k} per {stack.third_axis} (both in stage units)"
+        f["units"] = f"{k} per {stack.third_axis} (both in µm)"
         walk[k] = f
     warn = []
     if len(linked) < 3:
@@ -546,7 +570,7 @@ def stack_spot_trajectory(
                          "offset": {k: q["pos"][k] - p["pos"][k] for k in (k0, k1)},
                          "err": {k: math.hypot(q["err"][k], p["err"][k]) for k in (k0, k1)}})
         fits = {k: linear_fit([r["z"] for r in rows], [r["offset"][k] for r in rows]) for k in (k0, k1)}
-        out["offset"] = {"from": dets[0], "to": dets[1], "definition": f"{dets[1]} - {dets[0]} (stage units)",
+        out["offset"] = {"from": dets[0], "to": dets[1], "definition": f"{dets[1]} - {dets[0]} (µm)",
                          "rows": rows, "fit_vs_z": fits}
     return out
 
@@ -568,7 +592,7 @@ def track_spots(
 ) -> dict[str, Any]:
     """Detect spots in each map and match them between consecutive maps (Hungarian + gate).
 
-    Maps are used at native resolution. Gate = ``gate`` (stage units) if given, else
+    Maps are used at native resolution. Gate = ``gate`` (µm) if given, else
     ``gate_fwhm`` x median FWHM of the spots in the earlier map. Drift per file is the
     cumulative sum of the median displacement of spots matched between consecutive maps
     (common-mode); ``drift_rate`` is an OLS fit of that drift vs time in minutes.
@@ -671,7 +695,7 @@ def track_spots(
     rate = {}
     for k in keys:
         f = linear_fit([d["t_min"] for d in good], [d["drift"][k] for d in good])
-        f["units"] = f"{k} stage units per minute"
+        f["units"] = f"{k} µm per minute"
         rate[k] = f
     # The first map always "has" drift 0, so one good entry means nothing was matched to it.
     if len(good) < 2:

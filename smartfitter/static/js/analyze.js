@@ -241,6 +241,10 @@ function header(f) {
   }
   if (meta.save_type === 'checkpoint' || meta.run_status === 'checkpoint') bits.push(`Checkpoint, ${meta.completed_iterations}/${meta.target_iterations} iterations`);
   else if (meta.target_iterations) bits.push(`${meta.completed_iterations}/${meta.target_iterations} iterations`);
+  // Where the stage stood when the run started; an axis this scan moved is left out.
+  const moved = new Set((i.axes || []).map((a) => String(a).trim().toLowerCase()));
+  const stage = Object.entries(i.stage || {}).filter(([a]) => !moved.has(a)).map(([a, v]) => `${a} ${v.toFixed(2)}`);
+  if (stage.length) bits.push(`Stage ${stage.join(', ')} µm`);
   if (meta.rf_frequency_ghz) bits.push(`RF ${meta.rf_frequency_ghz} GHz`);
   if (i.irregular) bits.push(h('span', { style: 'color:var(--warn)' }, `Irregular sampling`));
   if (i.reference_only) bits.push('Reference only');

@@ -7,7 +7,7 @@ import { S, emit, detLabel, recordResult } from './state.js';
 import { h, mount, select, field, num, fmt, fmtPm, toast, basename, dirname, tag, startPanel } from './util.js';
 import { copyText } from './export.js';
 
-const UNITS = 'stage units (as recorded)';
+const UNITS = 'µm';
 const DET_COLOR = { detector1: '#1F6FB5', detector2: '#E07B00' };
 const KEY_COLOR = { x: '#1F6FB5', y: '#C0392B' };
 const OBSERVABLES = [['auto', 'Auto fluorescence (raw counts)'], ['value', 'Map value (selected mode)'], ['signal', 'Signal'], ['reference', 'Reference'], ['difference', 'Reference − signal']];
@@ -44,7 +44,7 @@ function zLabel() {
   const kinds = [...new Set(sl.map((s) => zKind(s.third_source)))];
   const ax = ST.stack?.third_axis || 'z';
   const from = kinds.length === 1 ? kinds[0] : kinds.join(' + ');
-  return `${ax} (${from === 'metadata' ? 'from file metadata' : `from ${from}, not verified`}; ${UNITS})`;
+  return from === 'metadata' ? `stage ${ax} (${UNITS})` : `${ax} (${UNITS}; from ${from}, not verified)`;
 }
 
 // ------------------------------------------------------------------ actions
@@ -82,12 +82,17 @@ async function trackDrift() {
 // A stack whose files were all skipped reports blank plane keys; look past it.
 const keysOf = () => [ST.traj, ST.stack, ST.drift].map((r) => r?.plane_keys).find((k) => k?.every(Boolean)) || ['x', 'y'];
 
+// A line through one or two points says nothing about a walk: results need a spot in at least three maps
+// (or in every map of a two-map stack).
+const enough = (n) => n >= Math.min(3, ST.traj?.n_maps || ST.stack?.slices?.length || 3) && n >= 2;
+const linkedCount = (r) => r.points.filter((p) => p.linked).length;
+const followed = () => Object.values(ST.traj?.detectors || {}).some((r) => enough(linkedCount(r)));
 function walkRows() {
   const out = [];
   for (const [d, r] of Object.entries(ST.traj?.detectors || {})) {
     for (const k of keysOf()) {
       const w = r.walk?.[k];
-      if (w) out.push({ det: d, key: k, n: w.n, slope: w.slope, se: w.slope_se, r2: w.r_squared, units: `${k} per ${ST.traj.third_axis} (${UNITS})` });
+      if (w && enough(w.n)) out.push({ det: d, key: k, n: w.n, slope: w.slope, se: w.slope_se, r2: w.r_squared, units: `${k} per ${ST.traj.third_axis} (${UNITS})` });
     }
   }
   return out;
@@ -95,7 +100,14 @@ function walkRows() {
 function offsetRows() {
   const o = ST.traj?.offset;
   if (!o) return [];
-  return keysOf().map((k) => ({ key: k, ...(o.fit_vs_z?.[k] || {}) }));
+  return keysOf().map((k) => ({ key: k, ...(o.fit_vs_z?.[k] || {}) })).filter((r) => r.n > 0);
+}
+// The offset itself, not its extrapolation to z = 0 (the stage sits near z = 10 000 µm, so that number means nothing).
+function meanOffset(key) {
+  const v = (ST.traj?.offset?.rows || []).map((r) => r.offset[key]).filter(Number.isFinite), n = v.length;
+  if (!n) return '–';
+  const m = v.reduce((a, b) => a + b, 0) / n;
+  return n > 1 ? fmtPm(m, Math.sqrt(v.reduce((a, b) => a + (b - m) ** 2, 0) / (n - 1) / n)) : fmt(m, 3);
 }
 function driftRows() {
   return keysOf().map((k) => ({ key: k, ...(ST.drift?.drift_rate?.[k] || {}) })).filter((r) => r.n > 1); // one point is the zero of the scale, not a rate
@@ -225,7 +237,7 @@ function drawSlice() {
   if (!sl || !sl.values) return;
   const [ax0, ax1] = sl.axes;
   const traces = [{ type: 'heatmap', x: sl.x, y: sl.y, z: sl.values, colorscale: 'Viridis', zsmooth: false, hoverongaps: false,
-    colorbar: { thickness: 12, len: 0.9, title: { standoff: 10, text: 'map value', side: 'top' } }, hovertemplate: `${ax0} %{x:.6g}<br>${ax1} %{y:.6g}<br>%{z:.6g}<extra></extra>` }];
+    colorbar: { thickness: 12, len: 0.9, title: { standoff: 10, text: sl.value_unit || 'map value', side: 'top' } }, hovertemplate: `${ax0} %{x:.6g}<br>${ax1} %{y:.6g}<br>%{z:.6g}<extra></extra>` }];
   const pt = ST.traj?.detectors?.[ST.det]?.points?.find((p) => p.file_name === sl.file_name);
   const keys = ST.stack.plane_keys;
   if (pt?.linked) {
@@ -240,7 +252,7 @@ function drawSlice() {
     yaxis: { ...AX, showgrid: false, title: { standoff: 10, text: `${ax1} (${UNITS})` }, scaleanchor: 'x', scaleratio: 1, constrain: 'domain', autorange: false, range: [finiteExtent(sl.y)[0] - hy, finiteExtent(sl.y)[1] + hy] } });
   Plotly.react(plot('slice'), traces, layout, CFG);
   if (els.sliceInfo) {
-    els.sliceInfo.textContent = `Slice ${ST.idx + 1}/${ST.stack.slices.length} · ${sl.file_name} · ${ST.stack.third_axis} = ${fmt(sl.third_value, 6)} [${zKind(sl.third_source)}] · ${sl.shape[1]} × ${sl.shape[0]} px · step ${fmt(dx, 4)} × ${fmt(dy, 4)} ${UNITS}`;
+    els.sliceInfo.textContent = `Slice ${ST.idx + 1}/${ST.stack.slices.length} · ${sl.file_name} · ${ST.stack.third_axis} = ${fmt(sl.third_value, 7)} µm${zKind(sl.third_source) === 'metadata' ? '' : ` [${zKind(sl.third_source)}]`} · ${sl.shape[1]} × ${sl.shape[0]} px · step ${fmt(dx, 4)} × ${fmt(dy, 4)} ${UNITS}`;
     els.sliceInfo.style.color = zKind(sl.third_source) === 'metadata' ? '' : 'var(--warn)';
   }
 }
@@ -260,7 +272,7 @@ function drawTraj() {
         marker: { color: c, size: 8 }, error_y: { type: 'data', array: pts.map((p) => p.err[k]), visible: true, color: c, thickness: 1.2, width: 4 },
         text: pts.map((p) => `${p.file_name}<br>z source: ${p.z_source}<br>err: ${p.err_source}`), hovertemplate: `${k} %{y:.6g} ± %{error_y.array:.2g}<br>z %{x:.6g}<br>%{text}<extra>${name}</extra>` });
       const w = r.walk?.[k];
-      if (w && w.slope !== null && pts.length >= 2) {
+      if (w && w.slope !== null && enough(pts.length)) {
         const zs = pts.map((p) => p.z), [lo, hi] = finiteExtent(zs);
         traces.push({ type: 'scatter', mode: 'lines', x: [lo, hi], y: [w.intercept + w.slope * lo, w.intercept + w.slope * hi], xaxis: 'x', yaxis: ya, line: { color: c, dash: 'dash', width: 1.4 }, legendgroup: d, showlegend: false, hoverinfo: 'skip' });
       }
@@ -269,6 +281,24 @@ function drawTraj() {
   const layout = LAYOUT({ xaxis: { ...AX, title: { standoff: 10, text: zLabel() }, anchor: 'y2' },
     yaxis: { ...AX, domain: [0.56, 1], title: { standoff: 10, text: `${k0} centre (${UNITS})` } }, yaxis2: { ...AX, domain: [0, 0.44], anchor: 'x', title: { standoff: 10, text: `${k1} centre (${UNITS})` } } });
   Plotly.react(plot('traj'), traces, layout, CFG);
+}
+
+// Median and brightest pixels of each map: finds the sample plane even when no single spot can be followed.
+export function brightness(slices) {
+  return slices.map((s) => {
+    const v = (s.values || []).flat().filter((q) => q !== null && Number.isFinite(q)).sort((a, b) => a - b);
+    const at = (q) => v[Math.min(v.length - 1, Math.floor(q * v.length))];
+    return v.length ? { z: s.third_value, median: at(0.5), high: at(0.99), name: s.file_name } : null;
+  }).filter(Boolean);
+}
+function drawBright() {
+  const rows = brightness(ST.stack?.slices || []);
+  if (rows.length < 2) return;
+  const c = DET_COLOR[ST.stack.detector] || '#444', unit = ST.stack.slices[0].value_unit || 'map units';
+  const line = (key, name, dash, color) => ({ type: 'scatter', mode: 'lines+markers', x: rows.map((r) => r.z), y: rows.map((r) => r[key]), name, line: { color, width: 1.4, dash }, marker: { color, size: 7 },
+    text: rows.map((r) => r.name), hovertemplate: `%{y:.4g} ${unit}<br>z %{x:.6g} µm<br>%{text}<extra>${name}</extra>` });
+  Plotly.react(plot('bright'), [line('high', 'Brightest 1 % (threshold)', 'solid', c), line('median', 'Median', 'dot', '#6B7280')],
+    LAYOUT({ xaxis: { ...AX, title: { standoff: 10, text: zLabel() } }, yaxis: { ...AX, tickformat: '~s', title: { standoff: 10, text: `pixel value (${unit})` } } }), CFG);
 }
 
 function drawShape() {
@@ -283,7 +313,7 @@ function drawShape() {
     traces.push({ type: 'scatter', mode: 'lines+markers', x: pts.map((p) => p.z), y: pts.map((p) => p.amplitude), yaxis: 'y2', name, legendgroup: d, showlegend: false, line: { color: c, width: 1.3 }, marker: { color: c, size: 7 } });
   }
   const layout = LAYOUT({ xaxis: { ...AX, title: { standoff: 10, text: zLabel() }, anchor: 'y2' },
-    yaxis: { ...AX, domain: [0.56, 1], title: { standoff: 10, text: `FWHM (major, ${UNITS})` } }, yaxis2: { ...AX, domain: [0, 0.44], anchor: 'x', title: { standoff: 10, text: 'amplitude (map units)' } } });
+    yaxis: { ...AX, domain: [0.56, 1], title: { standoff: 10, text: `FWHM (major, ${UNITS})` } }, yaxis2: { ...AX, domain: [0, 0.44], anchor: 'x', title: { standoff: 10, text: `amplitude (${ST.stack?.slices?.[0]?.value_unit || 'map units'})` }, tickformat: '~s' } });
   Plotly.react(plot('shape'), traces, layout, CFG);
 }
 
@@ -380,21 +410,21 @@ export function renderStack(root) {
       h('button', { class: 'btn primary block', disabled: busy || sel.length < 2, onclick: () => run('Tracking', trackZ) }, 'Track spot through z'),
       h('button', { class: 'btn block', disabled: busy || sel.length < 2, onclick: () => run('Drift', trackDrift) }, 'Drift across maps'),
       busy ? h('div', { class: 'row busy' }, h('span', { class: 'spinner' }), ST.busy) : null),
-    h('div', { class: 'note' }, `Maps stay at native resolution. Positions, FWHM and offsets are in ${UNITS}; the file does not store the unit.`));
+    h('div', { class: 'note' }, `Maps stay at native resolution. Positions, FWHM and offsets are stage coordinates in ${UNITS}.`));
 
   const nSl = ST.stack?.slices?.length || 0;
   ST.idx = Math.min(ST.idx, Math.max(0, nSl - 1));
-  els.sliceInfo = h('div', { class: 'note', style: 'min-height:16px' });
+  els.sliceInfo = h('div', { class: 'note', style: 'min-height:16px;flex:none' });
   const slider = h('input', { type: 'range', min: 0, max: Math.max(0, nSl - 1), step: 1, value: ST.idx, disabled: nSl < 2, style: 'flex:1', 'aria-label': 'z slice',
     oninput: (e) => { ST.idx = Number(e.target.value); drawSlice(); } });
 
-  const showTraj = !!ST.traj, showOff = !!ST.traj?.offset, showDrift = !!ST.drift;
+  const lost = !!ST.traj && !followed(), showTraj = !!ST.traj && !lost, showOff = showTraj && offsetRows().length > 0, showDrift = !!ST.drift, showBright = nSl > 1;
   const noZ = !nSl && !!ST.stack?.skipped?.length && ST.stack.skipped.every((s) => /no z|z-axis|z value/i.test(s.reason));
   const nXY = cands.filter(isXY).length;
   const start = () => startPanel('Follow a spot through a set of 2D maps',
     'Stack XY maps taken at different heights to see how a spot moves and spreads with z, or take repeat maps of one region and measure its drift over time.',
     ['Tick the maps on the left. Two or more are needed for tracking; one is enough to look at.',
-      'Build stack lets you step through the slices. They are ordered by z, read from the file metadata when it is there and otherwise from the file name, which is flagged.',
+      'Build stack lets you step through the slices. They are ordered by z, the stage position saved in each file. Files from before October 8, 2026 have none; their z comes from the file name and is flagged.',
       'Track spot through z gives position, FWHM and amplitude against z, plus the offset between detectors. Drift across maps gives displacement against time.'],
     ...(sel.length ? [h('button', { class: 'btn primary', disabled: busy, onclick: () => run('Building stack', buildStack) }, `Build stack from ${sel.length} map${sel.length === 1 ? '' : 's'}`)]
       : nXY ? [h('button', { class: 'btn primary', onclick: () => { ST.sel = cands.filter(isXY); emit(); } }, `Select the ${nXY} XY map${nXY === 1 ? '' : 's'} in this folder`)]
@@ -410,10 +440,13 @@ export function renderStack(root) {
         h('p', {}, 'To stack maps taken at different heights, put the height in the file name, for example XY_Z10130.mat.'),
         showDrift ? null : h('div', { class: 'row' }, h('button', { class: 'btn primary', disabled: busy || sel.length < 2, onclick: () => run('Drift', trackDrift) }, 'Drift across maps')))
       : showTraj || showDrift ? null : start(),
-    showTraj || showDrift ? h('div', { style: 'display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,460px),1fr));gap:14px' },
+    lost ? h('div', { class: 'card pad', style: 'flex:none' }, h('div', { style: 'font-weight:600' }, 'No spot could be followed through these maps'),
+      h('div', { class: 'note', style: 'margin-top:4px' }, `${Object.entries(ST.traj.detectors).map(([d, r]) => `${detLabel({ labels: {} }, d)}: a spot linked in ${linkedCount(r)} of ${r.points.length} maps`).join('; ')}. A trajectory needs at least three. If you can see the spot, lower Threshold (σ) or raise Max jump, then track again.`)) : null,
+    showTraj || showDrift || showBright ? h('div', { style: 'display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,460px),1fr));gap:14px' },
       showTraj ? card('Spot centre vs z', 'bars: position uncertainty; dashed: linear fit', plot('traj'), 420) : null,
-      showTraj ? card('FWHM and amplitude vs z', 'major-axis FWHM; amplitude in map units', plot('shape'), 420) : null,
+      showTraj ? card('FWHM and amplitude vs z', 'major-axis FWHM', plot('shape'), 420) : null,
       showOff ? card('Detector offset vs z', ST.traj.offset.definition, plot('offset'), 340) : null,
+      showBright ? card('Brightness vs z', 'brightest 1 % and median of each map', plot('bright'), 300) : null,
       showDrift ? card('Drift across maps', 'common-mode displacement vs time; dashed: fitted rate', plot('drift'), 340) : null) : null);
 
   const walk = walkRows(), off = offsetRows(), dr = driftRows(), sl = sliceRows(), warn = warnings();
@@ -424,22 +457,22 @@ export function renderStack(root) {
     h('div', { class: 'row' }, h('span', { class: 'lbl' }, 'Results'), h('span', { class: 'sp' }),
       h('button', { class: 'btn sm', disabled: !any, onclick: () => copyText(csvText('\t'), 'Stack results copied') }, 'Copy'),
       h('button', { class: 'btn sm', disabled: !any, onclick: () => saveCsv().catch(() => {}) }, 'Save CSV')),
-    zNon ? h('div', { class: 'card pad note', style: 'color:var(--warn)' }, 'Some z values come from file names, not file metadata. They are labelled, unverified stage values.') : null,
+    zNon ? h('div', { class: 'card pad note', style: 'color:var(--warn)' }, 'Some files do not record the stage position, so their z comes from the file name. Those values are marked and not verified.') : null,
     walk.length ? h('div', { class: 'card pad' }, h('div', { style: 'font-weight:600' }, 'Walk slope vs z'),
       tbl(['Det', 'Axis', 'Slope ± SE', 'n'], walk.map((r) => h('tr', { title: r.units }, h('td', { class: 'txt' }, r.det.replace('detector', 'D')), h('td', { class: 'txt' }, r.key), h('td', {}, fmtPm(r.slope, r.se)), h('td', {}, r.n)))),
-      h('div', { class: 'note' }, `Slope = ${keysOf().join('/')} stage units per ${ST.traj.third_axis} unit. SE from scatter about the OLS line.`)) : null,
+      h('div', { class: 'note' }, `Slope: µm moved in ${keysOf().join(' or ')} per µm of ${ST.traj.third_axis}. SE from the scatter about the fitted line.`)) : null,
     off.length ? h('div', { class: 'card pad' }, h('div', { style: 'font-weight:600' }, 'Detector offset slope vs z'),
-      tbl(['Axis', 'Slope ± SE', 'Offset at z=0', 'n'], off.map((r) => h('tr', {}, h('td', { class: 'txt' }, r.key), h('td', {}, fmtPm(r.slope, r.slope_se)), h('td', {}, fmt(r.intercept, 4)), h('td', {}, r.n)))),
+      tbl(['Axis', 'Slope ± SE', 'Mean offset (µm)', 'n'], off.map((r) => h('tr', {}, h('td', { class: 'txt' }, r.key), h('td', {}, fmtPm(r.slope, r.slope_se)), h('td', {}, meanOffset(r.key)), h('td', {}, r.n)))),
       h('div', { class: 'note' }, `${ST.traj.offset.definition}`)) : null,
     dr.length ? h('div', { class: 'card pad' }, h('div', { style: 'font-weight:600' }, 'Drift rate'),
-      tbl(['Axis', 'Rate ± SE (units/min)', 'n'], dr.map((r) => h('tr', { title: r.units }, h('td', { class: 'txt' }, r.key), h('td', {}, fmtPm(r.slope, r.slope_se)), h('td', {}, r.n)))),
+      tbl(['Axis', 'Rate ± SE (µm/min)', 'n'], dr.map((r) => h('tr', { title: r.units }, h('td', { class: 'txt' }, r.key), h('td', {}, fmtPm(r.slope, r.slope_se)), h('td', {}, r.n)))),
       h('div', { class: 'note' }, `${UNITS} per minute. ${ST.drift.time_note || ''}`)) : null,
-    sl.length ? h('div', { class: 'card pad' }, h('div', { style: 'font-weight:600' }, 'Slices and z provenance'),
-      tbl(['File', 'z', 'z source', 'Linked'], sl.filter((r) => !ST.traj || r.det === ST.det).map((r) => {
+    sl.length ? h('div', { class: 'card pad' }, h('div', { style: 'font-weight:600' }, 'Slices'),
+      tbl(['File', 'z (µm)', ...(zNon ? ['z source'] : []), ...(ST.traj ? ['Linked'] : [])], sl.filter((r) => !ST.traj || r.det === ST.det).map((r) => {
         const kind = zKind(r.z_source);
         return h('tr', { class: 'click', onclick: () => { const i = (ST.stack?.slices || []).findIndex((s) => s.file_name === r.file_name); if (i >= 0) { ST.idx = i; emit(); } } },
-          h('td', { class: 'txt ellip', style: 'max-width:110px', title: r.file_name }, r.file_name.replace(/\.mat$/i, '')), h('td', {}, fmt(r.z, 6)),
-          h('td', { class: 'txt', style: kind === 'metadata' ? '' : 'color:var(--warn)', title: r.z_source }, kind), h('td', {}, r.linked === null ? '–' : r.linked ? 'yes' : 'no'));
+          h('td', { class: 'txt ellip', style: 'max-width:110px', title: r.file_name }, r.file_name.replace(/\.mat$/i, '')), h('td', {}, fmt(r.z, 7)),
+          zNon ? h('td', { class: 'txt', style: kind === 'metadata' ? '' : 'color:var(--warn)', title: r.z_source }, kind === 'metadata' ? 'stage' : kind) : null, ST.traj ? h('td', {}, r.linked ? 'yes' : 'no') : null);
       }))) : null,
     ST.stack?.skipped?.length ? h('div', { class: 'card pad' }, h('div', { style: 'font-weight:600' }, `Skipped (${ST.stack.skipped.length})`),
       [...new Set(ST.stack.skipped.map((s) => s.reason))].map((reason) => h('div', { style: 'margin-top:4px' }, h('div', { class: 'muted', style: 'font-size:12px' }, reason.charAt(0).toUpperCase() + reason.slice(1)),
@@ -449,5 +482,5 @@ export function renderStack(root) {
     any || warn.length ? null : h('div', { class: 'note' }, 'Slopes, offsets and drift rates appear here after Track spot through z or Drift across maps.')));
 
   mount(root, left, main, right);
-  drawSlice(); drawTraj(); drawShape(); drawOffset(); drawDrift();
+  drawSlice(); if (!lost) { drawTraj(); drawShape(); drawOffset(); } drawBright(); drawDrift();
 }
