@@ -1,7 +1,7 @@
 // Measurement planning beside a fit: convergence with iterations, next scan points, ODMR magnetic sensitivity.
 import { call } from './api.js';
 import { S, emit } from './state.js';
-import { h, mount, field, select, modal, toast, fmt, clone, check, input, num } from './util.js';
+import { h, mount, field, select, modal, toast, fmt, fmtPm, clone, check, input, num } from './util.js';
 import { displayValue, parameterUnit } from './unitdisplay.js';
 import { baseStyle, baseLayout, axisLayout, plotConfig } from './plotstyle.js';
 import { copyText } from './export.js';
@@ -178,6 +178,34 @@ function sensitivitySection(f, fit) {
       s.shot_noise ? h('div', { class: 'note' }, s.shot_noise.note) : h('div', { class: 'note' }, `Shot-noise limit: ${s.rate_source}.`)));
 }
 
+// AC field: photon shot-noise limit of an echo or decoupling decay at its best evolution time.
+function echoSensitivitySection(f, fit) {
+  const s = fit.echo_sensitivity;
+  if (!s) return null;
+  const title = h('div', { class: 'lbl' }, 'Magnetic sensitivity (AC field)');
+  if (s.error) return h('div', {}, title, h('div', { class: 'note' }, s.error));
+  const t = (ns) => displayValue(ns, null, 'ns').withUnit;
+  const field = Number.isFinite(s.field_hz) ? (s.field_hz >= 1e6 ? `${fmt(s.field_hz / 1e6, 3)} MHz` : `${fmt(s.field_hz / 1e3, 3)} kHz`) : '';
+  const [scale, unit] = s.eta_t_per_rthz >= 1e-6 ? [1e6, 'µT'] : [1e9, 'nT'];
+  const eta = `${fmtPm(s.eta_t_per_rthz * scale, s.eta_error * scale)} ${unit}/√Hz`;
+  const lines = [
+    `AC sensitivity · ${f.info.name} · ${f.detector}`,
+    `Shot-noise limit ${eta} at a total evolution time of ${t(s.total_evolution_ns)}${field ? `, field near ${field}` : ''}`,
+    `Echo contrast ${fmt(100 * s.contrast, 3)} %, ${fmt(s.photons_per_readout, 3)} photons per readout, ${fmt(s.rate_per_s, 4)} counts/s, ${t(s.shot_ns)} per shot`,
+    f.path].join('\n');
+  return h('div', { style: 'display:flex;flex-direction:column;gap:6px' }, title,
+    h('div', { class: 'kv' },
+      h('span', { class: 'k' }, 'η (shot-noise limit)'), h('span', { class: 'v', style: 'font-weight:600' }, eta),
+      h('span', { class: 'k' }, 'Best total evolution'), h('span', { class: 'v' }, t(s.total_evolution_ns)),
+      ...(field ? [h('span', { class: 'k' }, 'Field it senses best'), h('span', { class: 'v' }, field)] : []),
+      h('span', { class: 'k' }, 'Echo contrast there'), h('span', { class: 'v' }, `${fmt(100 * s.contrast, 3)} %`),
+      h('span', { class: 'k' }, 'Photons per readout'), h('span', { class: 'v', title: s.rate_source }, fmt(s.photons_per_readout, 3)),
+      h('span', { class: 'k' }, 'Time per shot'), h('span', { class: 'v' }, t(s.shot_ns))),
+    s.at_edge ? h('div', { class: 'note', style: 'color:var(--warn)' }, 'The best time is at the edge of the scan, so a longer or shorter one may do better.') : null,
+    h('div', { class: 'row' }, h('button', { class: 'btn sm', onclick: () => copyText(lines, 'Sensitivity copied') }, 'Copy')),
+    h('details', {}, h('summary', {}, 'Method'), h('div', { class: 'note' }, `${s.note} Count rate: ${s.rate_source}.`)));
+}
+
 // Its own card in the Fit tab, directly under the Result card (open until the user collapses it).
 export function planningCard(f, fit) {
   if (!fit || f.info.dim === 'scan2d') return null;
@@ -185,10 +213,10 @@ export function planningCard(f, fit) {
   const spec = specFor(f);
   const parts = fit.success === false
     ? [h('div', { class: 'note' }, 'The optimizer did not converge for this fit. Planning needs a converged fit: adjust the model or range and run the fit again.')]
-    : [convergenceSection(f, spec), pointsSection(f, fit, spec), sensitivitySection(f, fit)].filter(Boolean);
+    : [convergenceSection(f, spec), pointsSection(f, fit, spec), sensitivitySection(f, fit), echoSensitivitySection(f, fit)].filter(Boolean);
   return h('details', { class: 'card pad', open: v.open !== false, ontoggle: (e) => { v.open = e.target.open; } },
     h('summary', { style: 'font-weight:600' }, 'Plan the measurement',
-      h('span', { class: 'dim', style: 'font-weight:400' }, ` · when is it done · where to measure next${fit.odmr_sensitivity ? ' · sensitivity' : ''}`)),
+      h('span', { class: 'dim', style: 'font-weight:400' }, ` · when is it done · where to measure next${fit.odmr_sensitivity || fit.echo_sensitivity ? ' · sensitivity' : ''}`)),
     h('div', { style: 'display:flex;flex-direction:column;gap:12px;margin-top:8px' }, parts));
 }
 

@@ -992,10 +992,20 @@ def _extract_snapshot_metadata(raw: dict[str, Any]) -> dict[str, object]:
             ("dataOnBuffer", "data_on_buffer_ns"),
             ("extraBuffer", "extra_buffer_ns"),
             ("RFRampTime", "rf_ramp_time_ns"),
+            ("collectionDuration", "collection_duration_ns"),
+            ("collectionBufferDuration", "collection_buffer_ns"),
+            ("repolarizationDuration", "repolarization_ns"),
+            ("intermissionBufferDuration", "intermission_buffer_ns"),
         ):
             value = _safe_float_attr(params, attr_name)
             if value is not None:
                 metadata[key] = value
+        try:
+            iq = np.asarray(getattr(params, "IQBuffers", []), dtype=float).ravel()
+        except (TypeError, ValueError):
+            iq = np.array([])
+        if iq.size and np.isfinite(iq).all():
+            metadata["iq_buffers_ns"] = float(iq.sum())  # before and after a microwave pulse, added together
         for attr_name in (
             "rabiDeadTimeNs",
             "deadTimeNs",
@@ -1014,6 +1024,13 @@ def _extract_snapshot_metadata(raw: dict[str, Any]) -> dict[str, object]:
     data_detector_mode = _safe_text_attr(data, "detectorMode")
     if data_detector_mode:
         metadata["detector_mode"] = data_detector_mode.lower()
+    try:
+        samples = np.asarray(getattr(data, "nPoints", []), dtype=float).ravel()
+    except (TypeError, ValueError):
+        samples = np.array([])
+    samples = samples[np.isfinite(samples) & (samples > 0)]  # older files zero-pad this array
+    if samples.size:
+        metadata["counter_samples_per_point"] = float(np.median(samples))  # reference and signal gates together
 
     return metadata
 

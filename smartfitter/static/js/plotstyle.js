@@ -71,7 +71,8 @@ const AXIS_NAMES = {
 // With a resolved unit (core.describe info.x_unit / axis_units) the label is "<name> [<unit>]"; without one the map above applies.
 // The acquisition names the swept time "duration"/"Pulse duration" for every pulsed sequence; only Rabi sweeps a pulse
 // length. Name it by experiment (the loaded label stays in the file and exports).
-const DURATION_NAMES = { T1: 'Wait time τ', SpinEcho: 'Evolution time τ', DynamicDecoupling: 'Evolution time τ', DEERDecay: 'Evolution time τ', Ramsey: 'Free precession τ' };
+// An echo file's axis is the delay of ONE arm (π/2 – τ – π – τ – π/2), so the total evolution is 2τ.
+const DURATION_NAMES = { T1: 'Wait time τ', SpinEcho: 'Evolution time per arm τ', DynamicDecoupling: 'Evolution time τ', DEERDecay: 'Evolution time per arm τ', Ramsey: 'Free precession τ' };
 export const friendlyAxis = (label, unit, type) => {
   const key = (label || '').trim().toLowerCase();
   if (DURATION_NAMES[type] && /^(pulse )?duration( \(ns\))?$/.test(key)) label = DURATION_NAMES[type] + (unit ? '' : ' [ns]');
@@ -207,6 +208,13 @@ export function resultLines(fit, info) {
   for (const l of lines) {
     const alias = aliases[l.key], p = alias && fit.params.find((p) => p.name === alias[0]);
     if (p && l.err == null) l.err = p.error == null ? null : p.error * alias[1];
+  }
+  if (fam === 'SpinEcho') {
+    const arm = lines.find((l) => l.key === 'T2_ns');
+    if (arm) {
+      arm.note = 'per arm τ';
+      lines.push({ key: 'T2_total_ns', label: 'T2 (total 2τ)', value: 2 * arm.value, err: arm.err == null ? null : 2 * arm.err, unit: arm.unit, note: '2 × the per-arm T2', defaultOff: true });
+    }
   }
   if (fam === 'ODMR') for (const p of fit.params.filter((p) => /^(x0|w)_\d+$/.test(p.name))) {
     const width = p.name.startsWith('w_');

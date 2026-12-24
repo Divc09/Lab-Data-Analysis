@@ -293,3 +293,86 @@ def odmr_sensitivity(result, x, residuals, x_unit: str, mode: str, reference_rat
                              "note": "Photon shot-noise limit for CW ODMR on a Lorentzian line (Dreau et al. 2011), "
                                      "with R the mean detected reference rate. Ignores laser/MW noise and overhead."}
     return out
+
+
+# ---------------------------------------------------------------------------
+# E. AC magnetic sensitivity of an echo or decoupling decay
+# ---------------------------------------------------------------------------
+
+ECHO_TIMINGS = ("collection_duration_ns", "collection_buffer_ns", "repolarization_ns", "intermission_buffer_ns",
+                "iq_buffers_ns", "pi_pulse_ns", "rf_ramp_time_ns")
+COUNTER_SAMPLE_RATE_HZ = 2e6  # DAQ rate of the lab's counters; converts the saved samples per point to gate time
+
+
+def echo_sensitivity(result, x_ns, metadata: dict, mode: str, experiment: str, reference_rate: float | None = None,
+                     x_label: str = "") -> dict | None:
+    """Photon shot-noise limit for an AC field, from the fitted decay and the file's own pulse timings.
+
+    eta = (pi/2) / (2 pi gamma_e T V sqrt(N)) * sqrt(T_shot)   (Barry et al., RMP 92, 015004, 2020, Eq. 27), with
+    T the total free evolution, V = c/(2 - c) the fringe visibility for a decaying echo contrast
+    c = (reference - signal)/reference without its constant offset, N = R (1 - c/2) t_gate the mean photons per
+    readout, and T_shot the length of one half of the sequence including readout, repolarisation and dead time.
+
+    A saved Hahn-echo axis is one pulse gap, not the pulse-centre spacing: the IQ buffers, 3/4 pi and the RF ramp
+    are added back, and T is twice that delay (SpinEcho_template). A decoupling axis must already be total evolution.
+    """
+    dd = experiment == "DynamicDecoupling"
+    if experiment not in ("SpinEcho", "DynamicDecoupling") or "T2" not in result.param_names:
+        return None
+    if mode != "contrast":
+        return {"error": "AC sensitivity needs the Contrast observable."}
+    missing = [k for k in ECHO_TIMINGS if metadata.get(k) is None and not (dd and k == "iq_buffers_ns")]
+    if missing:
+        return {"error": "AC sensitivity needs pulse timings this file did not save (" + ", ".join(
+            k.removesuffix("_ns").replace("_", " ") for k in missing) + ")."}
+    if not reference_rate or not reference_rate > 0:
+        return {"error": "AC sensitivity needs a count rate in counts/s, which this file does not give."}
+    if dd and "total evolution" not in x_label.lower():
+        return {"error": "AC sensitivity needs the total evolution time on the x axis."}
+    fitted = dict(zip(result.param_names, np.asarray(result.params, float)))
+    gate, buffer, repol, wait, iq, pi, ramp = (float(metadata.get(k) or 0.0) for k in ECHO_TIMINGS)
+    xs = np.asarray(x_ns, float)
+    xs = xs[np.isfinite(xs)]
+    x = np.linspace(xs.min(), xs.max(), 4001)
+    contrast = np.abs(evaluate_result(result, x) - fitted.get("y0", 0.0))
+    dead = buffer + gate + repol + wait
+    if dd:
+        total, shot = x, x + 2 * (pi + ramp) + dead
+        offset = 0.0
+    else:
+        offset = iq + 0.75 * pi + ramp
+        total, shot = 2 * (x + offset), 2 * x + 2 * pi + 3 * ramp + 3 * iq + dead
+    ok = (contrast > 0) & (contrast < 1) & (total > 0)
+    if not ok.any():
+        return {"error": "The fitted decay is not a contrast between 0 and 1, so no sensitivity follows."}
+    x, contrast, total, shot = x[ok], contrast[ok], total[ok] * 1e-9, shot[ok] * 1e-9
+    visibility = contrast / (2 - contrast)
+    photons = reference_rate * (1 - contrast / 2) * gate * 1e-9
+    eta = (math.pi / 2) / (2 * math.pi * GAMMA_E_HZ_PER_T * total * visibility * np.sqrt(photons)) * np.sqrt(shot)
+    best = int(np.argmin(eta))
+    # Error of the contrast at that point, with the parameters' correlations (A, T2, n and y0 trade off strongly).
+    # An unresolved decay still has a "best" time, but it means nothing.
+    contrast_error = math.inf
+    if result.covariance is not None:
+        jac, free = free_jacobian(result, x[best:best + 1])
+        row = np.array([0.0 if result.param_names[i] == "y0" else g for i, g in zip(free, jac[0])])
+        variance = float(row @ np.asarray(result.covariance, float)[np.ix_(free, free)] @ row)
+        contrast_error = math.sqrt(variance) if variance >= 0 else math.inf
+    if not contrast_error < contrast[best] / 3:
+        return {"error": "The decay is not resolved well enough for a sensitivity: its size is under 3 times the error."}
+    pulses = metadata.get("dd_pulse_count") if dd else 1  # the field flips sign at every refocusing pulse
+    return {
+        "eta_t_per_rthz": float(eta[best]), "x_ns": float(x[best]),
+        "eta_error": float(eta[best] * contrast_error / contrast[best] * 2 / (2 - contrast[best])),
+        "field_hz": None if not pulses else float((pulses / 2 if dd else 1) / total[best]),
+        "total_evolution_ns": float(total[best] * 1e9),
+        "contrast": float(contrast[best]), "contrast_error": contrast_error,
+        "photons_per_readout": float(photons[best]), "rate_per_s": float(reference_rate),
+        "shot_ns": float(shot[best] * 1e9), "gate_ns": gate, "arm_offset_ns": offset,
+        "at_edge": bool(best in (0, len(x) - 1)),
+        "note": "Photon shot-noise limit for an AC field in phase with the echo (Barry et al., RMP 92, 015004, 2020, "
+                "Eq. 27), at the evolution time where the fitted decay makes it smallest. Uses the detected count rate, "
+                "the fitted echo contrast without its constant offset, and the pulse timings saved in the file. It is a "
+                "limit, not a measured sensitivity: laser and microwave noise are not included. The shot time assumes no "
+                "extra compensating delay. The ± is the fit's error on the contrast only.",
+    }

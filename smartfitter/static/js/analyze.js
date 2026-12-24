@@ -1023,7 +1023,7 @@ function fitTab(f) {
         h('div', { class: 'note' }, 'Auto fits the measured data directly (rise or decay model by trace direction). Use “Plot as decay” above the plot to show a direct fit as 1 − data (no rescaling).'),
         field('Shape', seg([['Regular exponential', 'Exponential'], ['Stretched exponential', 'Stretched']], s.t1_family, (v) => set({ t1_family: v }))));
     } else if (fam === 'SpinEcho') {
-      out.append(h('div', { class: 'note' }, 'Stretched exponential y0 + A·exp(−(t/T2)ⁿ). Lock n in Seeds & bounds to force n = 1, 2 or 3.'));
+      out.append(h('div', { class: 'note' }, 'Stretched exponential y0 + A·exp(−(τ/T2)ⁿ). τ is the delay of one arm, so T2 over the total evolution 2τ is twice the value shown. Lock n in Seeds & bounds to force n = 1, 2 or 3.'));
     } else if (fam === 'LineScan' || fam === 'Scan2D') {
       out.append(h('div', { class: 'note' }, fam === 'LineScan' ? 'Auto fits one Gaussian peak on a constant background (as Batch does). Choose Gaussian peaks to fit several.' : '2D maps are not fitted here; use Spots to fit Gaussian spots.'));
     }
@@ -1101,7 +1101,7 @@ function resultCard(f, fit) {
     // "(1.23 ± 0.12) × 10^6" is one number: give both halves the shared power of ten.
     const sci10 = /^\((.*) ± (.*)\) × 10\^(-?\d+)$/.exec(d.text), parts = sci10 ? [`${sci10[1]}e${sci10[3]}`, `${sci10[2]}e${sci10[3]}`] : d.text.split(' ± ');
     const unit = d.unit === 'dimensionless contrast' ? '' : prettyUnit(d.unit);
-    return h('div', { class: 'metric', title: unit !== prettyUnit(d.unit) ? `${l.label}: ${d.unit}` : '' }, h('div', { class: 'lbl' }, l.label),
+    return h('div', { class: 'metric', title: unit !== prettyUnit(d.unit) ? `${l.label}: ${d.unit}` : '' }, h('div', { class: 'lbl' }, l.label, l.note && !l.defaultOff ? h('span', { class: 'dim' }, ` ${l.note}`) : null),
       h('div', { class: 'val' }, parts[0], unit ? h('small', {}, ' ' + unit) : null),
       d.error && parts[1] ? h('div', { class: 'sub' }, `± ${parts[1]} ${unit}`) : (l.key === 'pi_time_ns' && fit.metrics.programmed_pi_time_ns ? h('div', { class: 'sub' }, `programmed ${fmt(fit.metrics.programmed_pi_time_ns, 4)} ns`) : l.key === 'pi_over_2_time_ns' && fit.metrics.programmed_pi_over_2_time_ns ? h('div', { class: 'sub' }, `programmed ${fmt(fit.metrics.programmed_pi_over_2_time_ns, 4)} ns`) : null));
   });
@@ -1153,12 +1153,12 @@ function residualNote(f, fit) {
 function slidesTable(f, fit) {
   const rows = [['Quantity', 'Value', 'Unit'], ['Fit target', fitTargetLabel(fit), '']];
   if (fit.provenance?.uncertainty_note) rows.push(['Uncertainty warning', fit.provenance.uncertainty_note, '']);
-  resultLines(fit, f.info).forEach((l) => { const d = displayValue(l.value, l.err, l.unit, filePresentation(f, f)); rows.push([l.label, d.text, d.unit]); });
+  resultLines(fit, f.info).forEach((l) => { const d = displayValue(l.value, l.err, l.unit, filePresentation(f, f)); rows.push([l.note && !l.defaultOff ? `${l.label} (${l.note})` : l.label, d.text, d.unit]); });
   return rows.map((r) => r.join('\t')).join('\n');
 }
 function notebookText(f, fit) {
   const lines = [`${f.info.name}${f.info.detectors.length > 1 ? ` (${detLabel(f, f.detector)})` : ''}`, `${fit.model}, ${MODE_LABEL[f.mode]}, R² = ${fmt(fit.r2, 4)} (${fit.status})`, fitTargetLabel(fit), fit.provenance?.uncertainty_note || ''];
-  resultLines(fit, f.info).filter((l) => l.key !== 'r2').forEach((l) => lines.push(`  ${l.label} = ${displayValue(l.value, l.err, l.unit, filePresentation(f, f)).withUnit}`));
+  resultLines(fit, f.info).filter((l) => l.key !== 'r2').forEach((l) => lines.push(`  ${l.note && !l.defaultOff ? `${l.label} (${l.note})` : l.label} = ${displayValue(l.value, l.err, l.unit, filePresentation(f, f)).withUnit}`));
   if (f.fitSpec.range_min !== null || f.fitSpec.range_max !== null) lines.push(`  fit range ${f.fitSpec.range_min ?? 'start'} to ${f.fitSpec.range_max ?? 'end'} ${f.info.type === 'TimeTrace' ? 's' : f.info.x_unit || 'axis units'} (native)`);
   lines.push(`  ${f.path}`);
   return lines.join('\n');

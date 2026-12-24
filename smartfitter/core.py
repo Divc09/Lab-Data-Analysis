@@ -1183,6 +1183,32 @@ def _odmr_sensitivity(tr, result, x, residuals) -> dict | None:
     return out
 
 
+def _echo_sensitivity(tr, result, x, exp_type) -> dict | None:
+    """AC-field shot-noise limit of a Hahn-echo or decoupling fit, from the count rate and timings in the file."""
+    if exp_type not in ("SpinEcho", "DynamicDecoupling") or tr.experiment_type.startswith("DEER"):
+        return None
+    meta = tr.metadata or {}
+    if (meta.get("fit_provenance") or {}).get("fit_transformed"):
+        return {"error": "AC sensitivity needs the measured contrast, not processed data."}
+    rate = source = None
+    if tr.reference is not None:
+        ref = np.asarray(tr.reference, float)
+        rate = float(np.nanmean(ref)) if np.isfinite(ref).any() else None
+        source = "mean reference counts/s of the file"
+        if not meta.get("per_second"):
+            samples = meta.get("counter_samples_per_point")
+            gate_s = samples / 2 / planning.COUNTER_SAMPLE_RATE_HZ if samples and meta.get("per_second") is False else None
+            rate = rate / gate_s if rate and gate_s else None
+            source = "mean reference counts divided by the open gate time (saved samples at 2 MHz)"
+    try:
+        out = planning.echo_sensitivity(result, x, meta, tr.mode, exp_type, rate, tr.x_label or "")
+    except Exception as exc:
+        return {"error": str(exc)}
+    if out and "error" not in out:
+        out["rate_source"] = source
+    return out
+
+
 def _fit_payload(tr, x, y, exp_type, result, candidates=None, elapsed=0.0, analysis=None):
     mode = tr.mode
     profile_name = tr.experiment_type if tr.experiment_type in PROFILES else FIT_FAMILY.get(tr.experiment_type, "Rabi")
@@ -1255,6 +1281,8 @@ def _fit_payload(tr, x, y, exp_type, result, candidates=None, elapsed=0.0, analy
                 desc = (
                     f"{name} in normalized 1 - data space." if normalized else f"{name} in the measured {mode} space."
                 )
+        elif name == "T2" and exp_type in ("SpinEcho", "DEERDecay"):
+            desc = "Echo coherence time on the file's axis: the delay τ of ONE arm. Over the total evolution 2τ it is twice this."
         params.append(
             {
                 "name": name,
@@ -1304,6 +1332,7 @@ def _fit_payload(tr, x, y, exp_type, result, candidates=None, elapsed=0.0, analy
             "peak_review": _odmr_peak_review(result, x, residuals),
             "rabi_calibration": _rabi_calibration(tr, result, metrics, x, status, analysis) if result.model_name.startswith("Rabi") else None,
             "odmr_sensitivity": _odmr_sensitivity(tr, result, x, residuals),
+            "echo_sensitivity": _echo_sensitivity(tr, result, x, exp_type),
             "uncertainty": uncertainty,
             "extras": {k: v for k, v in extras.items() if not isinstance(v, (np.ndarray,)) or np.size(v) < 64},
             "elapsed_s": elapsed,
