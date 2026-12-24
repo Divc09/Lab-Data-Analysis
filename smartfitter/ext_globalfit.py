@@ -18,7 +18,7 @@ def _arr(v):
 def global_fit_endpoint(ws, items, model, shared, spec=None):
     """items = [{path, detector, mode, proc}]; x/y are proc.fit_x / proc.fit_y (x unit = file x unit, ns for time axes)."""
     spec = spec or {}
-    datasets, labels, analyses = [], [], []
+    datasets, labels, analyses, shots, few = [], [], [], [], False
     first_units = None
     calculation_unit = None
     for it in items:
@@ -47,6 +47,10 @@ def global_fit_endpoint(ws, items, model, shared, spec=None):
         if sem is not None and sem.shape != x.shape:
             sem = None
         datasets.append((x, y, sem) if sem is not None else (x, y))
+        few |= sem is None or len((payload.get("iterations") or {}).get("selected") or []) < core.FEW_ITERATIONS
+        # Contrast scatters by its shot noise; raw counts also drift, so their shot noise would weigh them wrongly.
+        shot = _arr(proc.get("shot")) if payload.get("mode", it.get("mode", "contrast")) == "contrast" else None
+        shots.append(shot * abs(yscale) if shot is not None and shot.shape == x.shape else None)
         analyses.append(payload["analysis"])
         labels.append(
             {
@@ -55,6 +59,9 @@ def global_fit_endpoint(ws, items, model, shared, spec=None):
                 "label": (payload.get("info") or {}).get("file_name") or str(it["path"]),
             }
         )
+    by_shot = few and all(s is not None for s in shots)
+    if by_shot:
+        datasets = [(d[0], d[1], s) for d, s in zip(datasets, shots)]
     bounds = spec.get("bounds")
     if isinstance(bounds, dict):
         bounds = {k: tuple(v) for k, v in bounds.items()}
@@ -72,6 +79,8 @@ def global_fit_endpoint(ws, items, model, shared, spec=None):
         d["curve"] = {"x": xd, "y": model_curve(model, d["params"], xd)}
         d["x"], d["y"], d["y_fit"] = x, d["y"], d["y_fit"]
         d.update(lab)
+    if by_shot:
+        res["weighting"] = "shot"
     res["available_params"] = MODEL_PARAMS[model]
     res["calculation_units"] = {"x": calculation_unit, "y": first_units["y_unit"]}
     res["analyses"] = analyses

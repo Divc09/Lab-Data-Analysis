@@ -397,10 +397,10 @@ function globalCard() {
         h('table', { class: 'tbl' }, h('tr', {}, h('th', {}, 'File'), res.shared_names.map((n) => h('th', {}, n))),
           res.independent.datasets.map((d, i) => h('tr', {}, h('td', { class: 'txt ellip', style: 'max-width:110px', title: res.datasets[i].path }, basename(res.datasets[i].path).replace(/\.mat$/i, '').slice(0, 16)),
             res.shared_names.map((n) => h('td', {}, gfText(res, n, d.params[n], d.errors[n]))))))) : null,
-      h('div', { class: 'mono', style: 'font-size:12px' }, `ΔAIC ${fmt(res.delta_aic, 4)} · ΔBIC ${fmt(res.delta_bic, 4)}${res.sharing_p == null ? '' : ` · p ${pText(res.sharing_p)}`}${res.weighting === 'sem' ? ` · χ²ᵣ ${fmt(res.reduced_chi2, 4)}` : ''}`),
+      h('div', { class: 'mono', style: 'font-size:12px' }, `ΔAIC ${fmt(res.delta_aic, 4)} · ΔBIC ${fmt(res.delta_bic, 4)}${res.sharing_p == null ? '' : ` · p ${pText(res.sharing_p)}`}${['sem', 'shot'].includes(res.weighting) ? ` · χ²ᵣ ${fmt(res.reduced_chi2, 4)}` : ''}`),
       h('div', { class: 'note', title: 'Δ = shared − separate fits; negative favours sharing. p is the extra-sum-of-squares F test: how often files that truly share these values would disagree at least this much.' },
         `${res.verdict}${res.sharing_p != null && res.sharing_p < 0.05 ? ' The files disagree more than their noise explains, so one common value is misleading.' : ''}`),
-      h('div', { class: 'note' }, { sem: 'Weighted by the SEM of each point.', scatter: `Files weighted by their own scatter (${(res.scatter || []).map((v) => fmt(v, 2)).join(', ')}), because their noise differs.`, equal: 'All points weighted equally.' }[res.weighting]),
+      h('div', { class: 'note' }, { sem: 'Weighted by the SEM of each point.', shot: 'Weighted by the shot noise of each point, from the saved photon counts (some files have too few iterations for a good SEM).', scatter: `Files weighted by their own scatter (${(res.scatter || []).map((v) => fmt(v, 2)).join(', ')}), because their noise differs.`, equal: 'All points weighted equally.' }[res.weighting]),
       res.at_bound?.length ? h('div', { class: 'note', style: 'color:var(--warn)' }, `At its fit limit: ${res.at_bound.join(', ')}. That value and its error are not reliable.`) : null,
       res.success ? null : h('div', { class: 'note' }, 'Optimizer did not report convergence.'),
       h('button', { class: 'btn sm', onclick: () => copyText(globalTable(res), 'Global fit results copied') }, 'Copy results')) : null);

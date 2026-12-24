@@ -107,10 +107,11 @@ async function run(f, key, fn) {
 // Rabi keeps its own switch (sem_weights, default on); every other model uses sem_weights_all (default off).
 export function weightsField(f, set, fam) {
   const key = fam === 'Rabi' ? 'sem_weights' : 'sem_weights_all';
-  const p = f.data[f.detector]?.proc, now = !f.fitSpec[key] ? 'none' : f.fitSpec.weights_from === 'shot' ? 'shot' : 'sem';
+  const p = f.data[f.detector]?.proc, count = f.data[f.detector]?.iterations?.selected?.length, now = !f.fitSpec[key] ? 'none' : f.fitSpec.weights_from === 'shot' ? 'shot' : 'sem';
   return [field('Weights', seg([['none', 'None (equal)'], ...(p?.sem || now === 'sem' || !p?.shot ? [['sem', 'Iteration SEM']] : []), ...(p?.shot || now === 'shot' ? [['shot', 'Shot noise']] : [])], now,
     (v) => set({ [key]: v !== 'none', weights_from: v === 'shot' ? 'shot' : undefined })),
     { title: 'Shot noise: weighted by the photons counted at every point, which also works with one iteration. None: every point counts equally and errors come from the residual scatter. Iteration SEM: weighted least squares with the per-point SEM of the iteration mean; errors come from the SEM and reduced χ² is reported. Needs per-iteration data in the file. The two can give different values; say which one a number came from.' }),
+    now === 'sem' && p?.shot && count < 5 && f.mode === 'contrast' ? h('div', { class: 'note' }, `The SEM of only ${count} iterations is itself uncertain; Shot noise gives steadier weights.`) : null,
     f.fitSpec.fit_smoothed ? h('div', { class: 'note' }, 'Ignored while fitting smoothed data (SEM weighting is disabled for smoothed fits).') : null];
 }
 // kv rows for the result card: which weighting the fit actually used.
