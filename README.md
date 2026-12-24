@@ -69,6 +69,8 @@ Workspaces:
 
 Watch a folder from the Library to see new files and checkpoint updates as they are saved. Keyboard shortcuts match the original app (Ctrl+O, Ctrl+Shift+O, Ctrl+K, Ctrl+F, Ctrl+Shift+F, Ctrl+S, Ctrl+Shift+S, Ctrl+Alt+O, Ctrl+Z, Ctrl+Y, Ctrl+Shift+C, Ctrl+Home, Alt+1–7, Alt+Down / Alt+Up, Esc).
 
+The Day page lists what a folder holds in the order it was measured, by experiment type or by particle. In a folder with `Rehone_*` runs, **Drift between re-hones** plots how far each particle had moved (x, y, z in µm, commanded stage coordinates) and how much it typically moves in 15 min, an hour or longer.
+
 Library:
 
 - Drag the edges of the library and inspector panels to resize them. Double-click a handle to reset its width.

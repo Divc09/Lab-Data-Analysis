@@ -10,6 +10,7 @@ import { addCurrentPlot } from './figure.js';
 import { copyText } from './export.js';
 import { followPlaces } from './places.js';
 import { span } from './runhistory.js';
+import { driftOf, openDrift } from './drift.js';
 
 const D = { fitting: '', adding: false, onlyFitted: false, by: 'type', day: null, folder: null }; // day: a dayKey, 'all', or null for the newest
 const dayFiles = () => shownDay(folderFiles());
@@ -186,6 +187,7 @@ export function renderDay(root) {
   });
   if (places) groups.sort((a, b) => !a.place - !b.place); // the maps between the runs last
 
+  const day = currentDay(daysOf(all)), drift = driftOf((lst?.groups || []).filter((g) => day === 'all' || dayKey(g.start) === day));
   const left = h('aside', { class: 'library', style: 'padding:12px;gap:10px' },
     h('span', { class: 'lbl' }, 'Day'),
     lst ? h('div', { class: 'card pad', style: 'min-width:0' }, h('div', { style: 'font-weight:600;overflow-wrap:anywhere' }, lst.name), h('div', { class: 'note ellip path-tail', title: lst.path }, h('bdi', {}, lst.path)),
@@ -195,6 +197,7 @@ export function renderDay(root) {
     h('button', { class: 'btn primary block', disabled: !nFit || !!D.fitting, onclick: () => fitAll(files) }, D.fitting ? `Fitting ${D.fitting}` : `Fit all fittable files (${nFit})`),
     h('div', { class: 'note' }, 'Each file is opened in the background and fitted with its current Fit settings (Auto model for its experiment type). 2D maps and plot-only scans are skipped.'),
     h('button', { class: 'btn block', disabled: !fitted.length || D.adding, onclick: () => addAllPlots(fitted) }, D.adding ? 'Adding…' : `Add all fitted plots to Figure composer (${fitted.length})`),
+    drift ? h('button', { class: 'btn block', title: 'How far each particle moved between the re-hones that found it again', onclick: () => openDrift(drift) }, `Drift between re-hones (${drift.runs})…`) : null,
     h('label', { class: 'ck' }, h('input', { type: 'checkbox', checked: D.onlyFitted, onchange: (e) => { D.onlyFitted = e.target.checked; emit(); } }), 'Show fitted files only'),
     h('div', { class: 'note' }, unnamed ? `Times are the acquisition start, recorded in the file or from its name. ${unnamed} file${unnamed === 1 ? ' has' : 's have'} neither, so ${unnamed === 1 ? 'its' : 'their'} save time is used (marked ≈).` : 'Times are the acquisition start, recorded in the file or from its name.'));
 
