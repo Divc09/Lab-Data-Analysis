@@ -87,6 +87,22 @@ class Api:
         return core.save_settings(patch)
 
     @core.plain_endpoint
+    def zoom(self, factor: float) -> bool:
+        """Size of the whole interface in the app window (1 = normal). False where the window cannot do it."""
+        factor = min(3.0, max(0.5, float(factor)))
+        view = getattr(getattr(getattr(self.window, "native", None), "browser", None), "webview", None)
+        if sys.platform != "win32" or view is None:
+            return False
+        from System import Action  # pythonnet, loaded by pywebview on Windows
+
+        def apply():  # the control may only be touched on the window's own thread
+            view.ZoomFactor = factor
+
+        view.Invoke(Action(apply))
+        core.save_settings({"zoom": factor})
+        return True
+
+    @core.plain_endpoint
     def remember(self, kind: str, path: str) -> dict:
         core.remember(kind, path)
         return core.load_settings()

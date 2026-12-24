@@ -1,9 +1,9 @@
 // Leave-one-out diagnostics and explicit, recorded iteration exclusions.
 import { modelName } from './modelinfo.js';
 import { call } from './api.js';
-import { S, commit, emit, loadData } from './state.js';
-import { h, mount, field, select, modal, toast, fmt, clone, check } from './util.js';
-import { displayValue, displayUnit, parameterUnit } from './unitdisplay.js';
+import { S, commit, emit, loadData, detLabel } from './state.js';
+import { h, mount, field, select, modal, dialogHead, toast, fmt, clone, check } from './util.js';
+import { displayValue, displayUnit, parameterUnit, prettyUnit } from './unitdisplay.js';
 import { formatIterationRange, parseIterationRange } from './iterations.js';
 import { baseStyle, baseLayout, axisLayout, plotConfig } from './plotstyle.js';
 
@@ -51,7 +51,7 @@ export function sensitivityFigure(f, result, parameter, { errorBars = true, revi
     marker: { size: 9, color: '#2a78d6' }, error_y: { type: 'data',
       array: rows.map((r) => Number.isFinite(r.parameter_fit?.error) ? r.parameter_fit.error * shown.scale : null), visible: errorBars }, showlegend: false }],
     layout: baseLayout(st, { xaxis: { ...axisLayout(st, 'x', 'Omitted iteration(s)'), type: 'category' },
-      yaxis: axisLayout(st, 'y', `${parameter} [${shown.unit || 'unitless'}]`),
+      yaxis: axisLayout(st, 'y', `${parameter} [${prettyUnit(shown.unit) || 'unitless'}]`),
       shapes: Number.isFinite(base?.value) ? [{ type: 'line', xref: 'paper', x0: 0, x1: 1, y0: base.value * shown.scale,
         y1: base.value * shown.scale, line: { dash: 'dash', color: '#d56722' } }] : [],
       uirevision: `${parameter}:${errorBars}:${revision}`, margin: { l: 65, r: 20, b: 45, t: 35 }, showlegend: false }) };
@@ -155,7 +155,7 @@ export function openSensitivity(f) {
     const base = result.baseline.params.find((p) => p.name === view.parameter);
     const unit = parameterUnit(base || {}, f.info);
     const show = (p) => displayValue(p?.value, p?.error, unit, { precision: 3 }).withUnit;
-    const percent = (v) => Number.isFinite(v) ? `${v >= 0 ? '+' : ''}${fmt(v, 4)}%` : 'n/a';
+    const percent = (v) => Number.isFinite(v) ? `${v >= 0 ? '+' : ''}${fmt(v, 3)}%` : 'n/a';
     const range = h('input', { class: 'field', value: formatIterationRange(view.omitted), placeholder: '2,5-7', 'aria-label': 'Iterations to exclude' });
     const parse = () => {
       try {
@@ -168,8 +168,7 @@ export function openSensitivity(f) {
     const threshold = h('input', { class: 'field', type: 'number', min: 0, step: 1, value: view.threshold, 'aria-label': 'Sensitivity threshold percent',
       disabled: busy || stale, oninput: () => { const v = Number(threshold.value); view.threshold = Number.isFinite(v) && v >= 0 ? v : 10; } });
     mount(body,
-      h('div', { class: 'row sensitivity-heading' }, h('strong', { class: 'ellip', title: f.path }, `Iteration sensitivity · ${f.info.name} · ${result.detector}`),
-        h('span', { class: 'sp' }), h('button', { class: 'btn', onclick: () => m.close() }, 'Close sensitivity')),
+      dialogHead('Iteration sensitivity', () => m.close(), { sub: `${f.info.name} · ${detLabel(f, result.detector)}` }),
       h('div', { class: 'note' }, `Baseline: ${formatIterationRange(result.selected)} · ${modelName(result.baseline.model)} · ${result.mode}. Main plot now uses ${formatIterationRange(f.data[f.detector]?.iterations?.selected || []) || 'none'}.${stale ? ' STALE settings: rerun before changing selection here.' : ''}`),
       h('div', { class: 'row wrap' }, field('Parameter', select(names, view.parameter, (p) => { view.parameter = p; draw(); })),
         field('Auto-exclude |change| ≥ (%)', threshold), h('button', { class: 'btn', disabled: busy || stale,
@@ -185,7 +184,7 @@ export function openSensitivity(f) {
             disabled: busy || stale, 'aria-label': `Exclude iteration ${r.omitted[0] + 1}`, onchange: (e) => updateSelection(e.target.checked
               ? [...view.omitted, r.omitted[0]] : view.omitted.filter((n) => n !== r.omitted[0])) }) : 'Group'),
           h('td', { class: 'sensitivity-source', title: r.sources.map((s) => `${s.path} #${s.iteration}`).join('\n') },
-            i < result.rows.length ? `${formatIterationRange(r.omitted)} · acquisition #${r.sources[0]?.iteration}` : `Group ${formatIterationRange(r.omitted)} (${r.sources.length} traces)`),
+            i < result.rows.length ? `${formatIterationRange(r.omitted)}${r.sources[0]?.iteration === r.omitted[0] + 1 ? '' : ` · acquisition #${r.sources[0]?.iteration}`}` : `Group ${formatIterationRange(r.omitted)} (${r.sources.length} traces)`),
           h('td', {}, show(r.parameter_fit)), h('td', {}, Number.isFinite(r.delta) ? displayValue(r.delta, null, unit, { precision: 3 }).withUnit : 'n/a'),
           h('td', {}, percent(r.percent)), h('td', {}, fmt(r.fit?.r2, 4)), h('td', {}, `${r.status || ''}${!r.comparable ? ' · incomparable' : Number.isFinite(r.percent) && Math.abs(r.percent) >= view.threshold ? ' · flagged' : ''}`)))))),
       h('div', { class: 'row wrap' }, field('Excluded iterations', range), h('button', { class: 'btn', disabled: busy || stale, onclick: parse }, 'Exclude listed & refit'),

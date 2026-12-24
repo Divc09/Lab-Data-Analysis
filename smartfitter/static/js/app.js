@@ -2,7 +2,7 @@
 import { call, onBusy, busyState } from './api.js';
 import { S, emit, subscribe, active, comparable, openFile, reloadFile, followFinalFile, undo, redo, canUndo, canRedo, sessionDoc, applySession, detLabel, addOverlay, removeOverlay, addCompareItem, compareFile, isDirty, markClean, commit, commitFigure, byAcquisition, acquisitionTime, useCustomCompare } from './state.js';
 import { filePresentation, makePrimary } from './seriescontrol.js';
-import { h, mount, icon, toast, modal, contextMenu, fmt, fmtTime, fmtDate, basename, dirname, tag, typeName, debounce, statusLine, reportError, isCheckpoint, runFamily, mapSize, fileLabel } from './util.js';
+import { h, mount, icon, toast, modal, dialogHead, confirmBox, contextMenu, fmt, fmtTime, fmtDate, basename, dirname, tag, typeName, debounce, statusLine, reportError, isCheckpoint, runFamily, mapSize, fileLabel } from './util.js';
 import { renderAnalyze, renderInspector, runFit, runFitScoped, saveResults, copyFigure, resetView, ALT_TABS, tabLabel, kindOf, currentFigure } from './analyze.js';
 import { renderCompare, hasCompareTrend, hasCompareOverlay, saveCompareTrend, copyCompareOverlay } from './compare.js';
 import { renderFigure, exportFigure } from './figure.js';
@@ -29,6 +29,7 @@ async function boot() {
   S.home = info.home;
   document.documentElement.dataset.theme = S.settings.theme === 'light' ? 'light' : 'dark';
   startTooltips();
+  if (S.desktop && S.settings.zoom && S.settings.zoom !== 1) call('zoom', { factor: S.settings.zoom }, { quiet: true }).catch(() => {});
   Object.assign(S.library, { sort: 'date', type: 'all', ...S.settings.library_nav });
   S.library.folder = S.settings.recent_folders?.[0] || null;
   buildShell();
@@ -101,7 +102,7 @@ function renderInspectorOnly() {
 
 // Shared list for the Start-screen card and the "?" overlay.
 const SHORTCUTS = [['Open files', 'Ctrl O'], ['Add files', 'Ctrl Shift O'], ['Search files / commands', 'Ctrl K'], ['Command palette', 'Ctrl Shift P'], ['Run fit · robust fit', 'Ctrl F · Ctrl Shift F'], ['Save/export workspace · save session', 'Ctrl S · Ctrl Shift S'],
-  ['Open session', 'Ctrl Alt O'], ['Undo · redo', 'Ctrl Z · Ctrl Y'], ['Copy workspace figure/table', 'Ctrl Shift C'], ['Reset plot view', 'Ctrl Home'], ['Inspector tabs', 'Alt 1–7'], ['Next · previous library file', 'Alt Down · Alt Up'], ['Clear selection / search', 'Esc'], ['This shortcut list', '?']];
+  ['Open session', 'Ctrl Alt O'], ['Undo · redo', 'Ctrl Z · Ctrl Y'], ['Copy workspace figure/table', 'Ctrl Shift C'], ['Reset plot view', 'Ctrl Home'], ['Interface larger · smaller · normal', 'Ctrl + · Ctrl − · Ctrl 0'], ['Inspector tabs', 'Alt 1–7'], ['Next · previous library file', 'Alt Down · Alt Up'], ['Clear selection / search', 'Esc'], ['This shortcut list', '?']];
 // Mouse and modifier gestures with no visible button; listed so they can be discovered.
 const MOUSE_TIPS = [['Compare a file on the plot', 'Drag it from the Library onto the plot'], ['Select several Library files', 'Ctrl/Shift-click'],
   ['File menu (Compare set, baseline, show in folder)', 'Right-click a Library file'], ['Library: open · parent folder', 'Enter · Backspace'], ['Plot menu (edit, copy, cuts, exclude pins)', 'Right-click the plot'],
@@ -159,6 +160,14 @@ function renderTop() {
     h('button', { class: 'btn primary workspace-save', title: `${save.title} (Ctrl+S)`, disabled: !save.enabled, onclick: () => performWorkspaceAction('save') }, icon('save', 14), save.label));
 }
 
+// Size of the interface. The app window has no zoom of its own, so it is set there; a browser keeps its own Ctrl + and −.
+const ZOOMS = [0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2];
+export async function zoomBy(step) {
+  if (!S.desktop) { toast('In a browser, use its own zoom (Ctrl + and Ctrl −).'); return; }
+  const now = S.settings.zoom || 1, i = ZOOMS.reduce((best, z, k) => (Math.abs(z - now) < Math.abs(ZOOMS[best] - now) ? k : best), 0);
+  const factor = step ? ZOOMS[Math.min(ZOOMS.length - 1, Math.max(0, i + step))] : 1;
+  if (await call('zoom', { factor }, { quiet: true })) { S.settings.zoom = factor; toast(`Interface size ${Math.round(factor * 100)} %`, 'ok'); }
+}
 const isLight = () => document.documentElement.dataset.theme === 'light';
 export function toggleTheme() {
   const theme = isLight() ? 'dark' : 'light';
@@ -373,20 +382,16 @@ function fileMenu(e, p) {
 }
 
 // Unsaved-work guard: run `go` directly when nothing would be lost, otherwise confirm first.
-function confirmDiscard(question, go) {
+function confirmDiscard(question, go, detail = '') {
   if (!isDirty()) return go();
-  const m = modal(h('div', { style: 'padding:18px 20px;display:flex;flex-direction:column;gap:14px;max-width:420px' },
-    h('div', {}, `${question} You have unsaved changes since the last session save; they will be lost unless you save a session (Ctrl+Shift+S).`),
-    h('div', { class: 'row', style: 'justify-content:flex-end;gap:8px' },
-      h('button', { class: 'btn', onclick: () => m.close() }, 'Cancel'),
-      h('button', { class: 'btn', onclick: async () => { m.close(); if (await saveSessionAs()) go(); } }, 'Save session…'),
-      h('button', { class: 'btn primary', onclick: () => { m.close(); go(); } }, 'Discard and continue'))));
+  confirmBox(question, `${detail ? `${detail} ` : ''}There are changes since the last session save. Save a session (Ctrl+Shift+S) to keep them.`,
+    [['Discard and continue', go, 'danger'], ['Save session…', async () => { if (await saveSessionAs()) go(); }, 'primary']]);
 }
 
 function closeFile(p) {
   const f = S.files[p];
   const unsaved = f && (Object.keys(f.fit).length || Object.keys(f.iterationFits || {}).length || f.pins?.length);
-  if (unsaved && isDirty()) return confirmDiscard(`Close ${f.info.name}? Its fits and analysis settings will be discarded.`, () => closeFileNow(p));
+  if (unsaved && isDirty()) return confirmDiscard(`Close ${f.info.name}?`, () => closeFileNow(p), 'Its fits and analysis settings will be discarded.');
   closeFileNow(p);
 }
 function closeFileNow(p) {
@@ -407,12 +412,10 @@ function closeAllFiles() {
     S.files = {}; S.overlays = []; S.compare.set = []; S.compare.results = {}; S.compare.items = {}; S.compare.global = null; S.library.extra = []; S.primary = null;
     markClean(); emit(); toast(`Closed ${n} file${n === 1 ? '' : 's'}.`);
   };
-  if (!fitted) return confirmDiscard(`Close all ${n} open file${n === 1 ? '' : 's'}?`, go);
-  const m = modal(h('div', { style: 'padding:18px 20px;display:flex;flex-direction:column;gap:14px;max-width:420px' },
-    h('div', {}, `Close all ${n} open file${n === 1 ? '' : 's'}? ${fitted} ${fitted === 1 ? 'has' : 'have'} fit results that will be discarded unless you saved them (Ctrl+S) or saved a session (Ctrl+Shift+S).`),
-    h('div', { class: 'row', style: 'justify-content:flex-end;gap:8px' },
-      h('button', { class: 'btn', onclick: () => m.close() }, 'Cancel'),
-      h('button', { class: 'btn primary', onclick: () => { m.close(); go(); } }, 'Close all'))));
+  const which = n === 1 ? 'Close the open file?' : `Close all ${n} open files?`;
+  if (!fitted) return confirmDiscard(which, go);
+  confirmBox(which, `${n === 1 ? 'It has' : fitted === n ? 'All of them have' : `${fitted} of them ${fitted === 1 ? 'has' : 'have'}`} fit results. They are lost unless you saved them (Ctrl+S) or saved a session (Ctrl+Shift+S). The data files stay as they are.`,
+    [[n === 1 ? 'Close it' : 'Close all', go, 'danger']]);
 }
 
 // Subfolder list: drag its bottom edge to resize (CSS resize: vertical); the height is remembered.
@@ -657,7 +660,7 @@ function renderLibList() {
     let lastDay = '';
     const all = listing.files.length, nOpen = Object.keys(S.files).length;
     out.push(h('div', { class: 'group-lbl lib-count' }, h('span', {}, files.length === all ? `${all} file${all === 1 ? '' : 's'}` : `${files.length} of ${all} files`), h('span', { class: 'sp' }),
-      nOpen ? h('button', { class: 'link-btn', title: 'Close every open file (nothing on disk is deleted)', onclick: closeAllFiles }, `Close all ${nOpen} open`) : null));
+      nOpen ? h('button', { class: 'link-btn', title: 'Close every open file (nothing on disk is deleted)', onclick: closeAllFiles }, nOpen === 1 ? 'Close 1 open' : `Close all ${nOpen} open`) : null));
     // Checkpoints are listed under their final run (same name without __checkpointN), since they hold the
     // final file's first iterations; a checkpoint with no final file yet keeps its own place.
     const finals = new Map(files.filter((f) => !isCheckpoint(f.name)).map((f) => [runFamily(f.name), f]));
@@ -742,10 +745,8 @@ async function openRehone(g) {
   requestPeeks(loaded.map((f) => f.path));
   const r = g.result;
   const plots = loaded.map((f) => h('div', { class: 'rh-plot' }));
-  const m = modal(h('div', { style: 'padding:14px 16px;display:flex;flex-direction:column;gap:10px' },
-    h('div', { class: 'row', style: 'gap:8px' }, tag('RH'), h('b', {}, `Rehone${rehoneLabel(g) ? ` · ${rehoneLabel(g)}` : ''}`),
-      h('span', { class: 'dim', style: 'font-size:12px' }, `${fmtDate(g.end)} ${fmtTime(g.start)}–${fmtTime(g.end)}`), h('span', { class: 'sp' }),
-      h('button', { class: 'ibtn', title: 'Close (Esc)', onclick: () => m.close() }, '✕')),
+  const m = modal(h('div', { class: 'dlg' },
+    dialogHead(`Rehone${rehoneLabel(g) ? ` · ${rehoneLabel(g)}` : ''}`, () => m.close(), { sub: `${fmtDate(g.end)} ${fmtTime(g.start)}–${fmtTime(g.end)}` }),
     r ? h('div', { class: 'note', style: 'font-size:12px' }, [r.why ? `Result: ${r.why}` : '', xyz(r.final) ? `final position (${r.final.map((x) => x.toFixed(3)).join(', ')}) µm` : '', xyz(r.moved) ? `moved ${um(r.moved)} from the start` : ''].filter(Boolean).join(' · '))
       : h('div', { class: 'note', style: 'font-size:12px' }, 'No readable RH_*_log.mat in this run folder.'),
     h('div', { class: 'rh-plots' }, loaded.map((f, i) => h('div', { style: 'min-width:0;display:flex;flex-direction:column;gap:4px' },
@@ -859,6 +860,7 @@ function commands() {
     ['Add current plot to Figure', '', () => import('./figure.js').then((m) => m.addCurrentPlot())],
     ['Close all open files', '', closeAllFiles],
     ['Switch between dark and light theme', '', toggleTheme],
+    ['Larger interface', 'Ctrl +', () => zoomBy(1)], ['Smaller interface', 'Ctrl −', () => zoomBy(-1)], ['Normal interface size', 'Ctrl 0', () => zoomBy(0)],
     ['Toggle library', '', () => { S.libCollapsed = !S.libCollapsed; emit(); }],
     ['Watch current folder', '', () => { S.library.watching = !S.library.watching; emit(); }],
     ['Show file in folder', '', () => f && call('reveal', { path: f.path })],
@@ -925,8 +927,7 @@ function openShortcuts() {
   if (document.querySelector('.modal.shortcuts')) return;
   const half = Math.ceil(SHORTCUTS.length / 2);
   const cols = [SHORTCUTS.slice(0, half), SHORTCUTS.slice(half)];
-  modal(h('div', { style: 'padding:18px 20px;display:flex;flex-direction:column;gap:14px' },
-    h('div', { class: 'row', style: 'justify-content:space-between' }, h('h2', {}, 'Keyboard shortcuts'), h('span', { class: 'dim', style: 'font-size:11px' }, 'Esc to close')),
+  const m = modal(h('div', { class: 'dlg' }, dialogHead('Keyboard shortcuts', () => m.close()),
     h('div', { style: 'display:grid;grid-template-columns:1fr 1fr;gap:10px 28px' },
       cols.map((col) => h('div', { class: 'kv' }, col.flatMap(([a, b]) => [h('span', { class: 'k' }, a), keyCaps(b)])))),
     h('h2', {}, 'Mouse and modifier tricks'),
@@ -953,6 +954,7 @@ document.addEventListener('keydown', (e) => {
   const f = active();
   const ctrl = e.ctrlKey || e.metaKey;
   if (ctrl && k === 'k') { e.preventDefault(); if (S.view === 'analyze' && !S.libCollapsed) document.getElementById('lib-filter')?.focus(); else openPalette(); return; }
+  if (S.desktop && ctrl && !e.altKey && ['+', '=', '-', '_', '0'].includes(k)) { e.preventDefault(); zoomBy(k === '0' ? 0 : k === '-' || k === '_' ? -1 : 1); return; }
   if (ctrl && e.shiftKey && k === 'p') { e.preventDefault(); openPalette(); return; }
   if (ctrl && e.altKey && k === 'o') { e.preventDefault(); openSessionDialog(); return; }
   if (ctrl && e.shiftKey && k === 'o') { e.preventDefault(); openFilesDialog(true); return; }

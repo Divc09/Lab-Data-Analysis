@@ -1,9 +1,9 @@
 import { maxAbs } from './numeric.js';
 // Iteration controls, independent fits and source-preserving run pooling.
 import { call } from './api.js';
-import { S, emit, commit, loadData, openFile, active, syncOverlay, acquisitionTime } from './state.js';
-import { h, mount, check, input, field, select, modal, toast, fmt, fmtDate, fmtTime, clone, basename, dirname, typeName } from './util.js';
-import { displayValue, parameterUnit, displayUnit, unitOptions, unitScale } from './unitdisplay.js';
+import { S, emit, commit, loadData, openFile, active, detLabel, syncOverlay, acquisitionTime } from './state.js';
+import { h, mount, check, input, field, select, modal, dialogHead, toast, fmt, fmtDate, fmtTime, clone, basename, dirname, typeName } from './util.js';
+import { displayValue, parameterUnit, displayUnit, unitOptions, unitScale, prettyUnit } from './unitdisplay.js';
 import { filePresentation } from './seriescontrol.js';
 import { baseStyle, baseLayout, axisLayout, plotConfig } from './plotstyle.js';
 import { sensitivityActions } from './sensitivity.js';
@@ -146,7 +146,7 @@ export function iterationFigure(f) {
     line: { color: '#2a78d6', width: 2 }, marker: { color: '#2a78d6', size: 9, symbol: rows.map((r) => r.status === 'PASS' ? 'circle' : r.status === 'WARN' ? 'diamond' : 'x'), line: { color: '#FFFFFF', width: 2 } },
     customdata: rows.map((r) => `${basename(r.source?.path || '')} · acquisition ${r.source?.iteration} · ${r.status} · R² ${fmt(r.fit.r2, 4)} · ${fitTargetLabel(r.fit)}`),
     hovertemplate: `Iteration %{x}<br>${parameter} = %{y:.6g} ${shownUnit}<br>%{customdata}<extra></extra>`, showlegend: false }],
-    layout: baseLayout(st, { xaxis: { ...axisLayout(st, 'x', 'Iteration (available-trace list number)'), dtick: 1 }, yaxis: axisLayout(st, 'y', `${parameter || 'Parameter'}${shownUnit ? ` [${shownUnit}]` : ''}`),
+    layout: baseLayout(st, { xaxis: { ...axisLayout(st, 'x', 'Iteration (available-trace list number)'), dtick: 1 }, yaxis: axisLayout(st, 'y', `${parameter || 'Parameter'}${shownUnit ? ` [${prettyUnit(shownUnit)}]` : ''}`),
       showlegend: false, hovermode: 'closest', margin: { l: 80, r: 24, b: 65, t: 55 } }) };
 }
 export function openIterationResults(f) {
@@ -159,19 +159,21 @@ export function openIterationResults(f) {
     const p = result.rows.find((r) => r.fit?.params.some((p) => p.name === f.iterationView.parameter))?.fit.params.find((p) => p.name === f.iterationView.parameter);
     mount(controls, field('Parameter', select(names, f.iterationView.parameter, (parameter) => { f.iterationView.parameter = parameter; f.iterationView.unit = 'auto'; draw(); })),
       field('Trend unit', select(unitOptions(parameterUnit(p || {}, f.info)), f.iterationView.unit || 'auto', (unit) => { f.iterationView.unit = unit; draw(); })));
-    const fig = iterationFigure(f); Plotly.react(chart, fig.data, fig.layout, { ...plotConfig(), displayModeBar: true });
+    const fig = iterationFigure(f); Plotly.react(chart, fig.data, fig.layout, plotConfig({ edits: {} }));
   };
+  // One source file is named once above the table; a combined run names it on every row.
+  const oneSource = new Set(result.rows.map((r) => r.source?.path)).size < 2;
   const m = modal(h('div', { class: 'iteration-results' },
-    h('div', { class: 'row' }, h('strong', {}, `Individual fits · ${f.info.name} · ${result.detector}`), h('span', { class: 'sp' }), h('button', { class: 'btn', onclick: () => m.close() }, 'Close iteration results')),
+    dialogHead('Individual fits', () => m.close(), { sub: `${f.info.name} · ${detLabel(f, result.detector)}` }),
     h('div', { class: 'note' }, `${result.rows.length} selected fits · ${fitTargetLabel(result.rows.find((r) => r.fit)?.fit)}${f.iterationFitsStale ? ' · STALE settings' : ''}. ${result.note}`),
     result.fit_spec.fit_smoothed ? h('div', { class: 'note' }, 'SMOOTHED fits: correlated samples underestimate ordinary fit uncertainties. No corrected error is supplied.') : null,
     controls, chart,
     h('div', { class: 'row wrap' }, h('button', { class: 'btn', onclick: () => downloadIterationCSV(f) }, 'Export iteration CSV'),
       check('Overlay individual fit curves', f.layers.iterFits, (v) => { commit('iteration fit overlays'); f.layers.iterFits = v; emit(); })),
     h('div', { class: 'iteration-table-wrap' }, h('table', { class: 'tbl', 'aria-label': 'Per-iteration results' },
-      h('thead', {}, h('tr', {}, ['Iteration / source', ...names, 'R²', 'Quality'].map((v) => h('th', {}, v)))),
-      h('tbody', {}, result.rows.map((r) => h('tr', { title: r.reason }, h('td', { class: 'txt' }, `${r.iteration} · ${basename(r.source?.path || '')} #${r.source?.iteration}`),
-        names.map((name) => { const p = r.fit?.params.find((p) => p.name === name); return h('td', {}, p ? displayValue(p.value, p.error, parameterUnit(p, f.info), filePresentation(f, f)).withUnit : '—'); }),
+      h('thead', {}, h('tr', {}, [oneSource ? 'Iteration' : 'Iteration / source', ...names, 'R²', 'Quality'].map((v) => h('th', {}, v)))),
+      h('tbody', {}, result.rows.map((r) => h('tr', { title: r.reason }, h('td', { class: 'txt' }, oneSource ? `${r.iteration}` : `${r.iteration} · ${basename(r.source?.path || '')} #${r.source?.iteration}`),
+        names.map((name) => { const p = r.fit?.params.find((p) => p.name === name); return h('td', {}, p ? displayValue(p.value, p.error, parameterUnit(p, f.info), filePresentation(f, f)).withUnit.replace(/ dimensionless.*$/, '') : '—'); }),
         h('td', {}, fmt(r.fit?.r2, 4)), h('td', {}, `${r.status}${r.fit ? '' : ` · ${r.reason}`}`))))))),
     { className: 'iteration-results-modal', onClose: () => { Plotly.purge(chart); emit('insp'); } });
   requestAnimationFrame(draw);
@@ -245,7 +247,7 @@ export async function openCombineDialog(f = active()) {
     finally { busy = false; create.disabled = false; draw(); }
   } }, 'Create combined dataset');
   const m = modal(h('div', { class: 'combine-dialog' },
-    h('div', { class: 'row' }, h('strong', {}, `Combine ${typeName(f.info.type)} iterations`), h('span', { class: 'sp' }), h('button', { class: 'btn', onclick: () => m.close() }, 'Cancel')),
+    dialogHead(`Combine ${typeName(f.info.type)} iterations`, () => m.close()),
     h('div', { class: 'note' }, 'Pooled mean ± SEM across selected iterations, not a mean of run means. Source processing is not copied; the combined dataset starts unbinned. Detector layout, observable and native units must match.'),
     field('Name', name), field('X grid', grid), search, list,
     h('div', { class: 'note' }, 'A checkpoint repeats the first iterations of its final file: runs sharing identical iterations are refused rather than counted twice, so pick the final file (or deselect the shared iterations). SEM assumes independent iterations. Acquisition files are never modified.'),

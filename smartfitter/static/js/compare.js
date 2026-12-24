@@ -5,7 +5,7 @@ import { S, emit, sampleSelection, openFile, detLabel, compareFile, addCompareIt
 import { comparisonFiles, seriesDetector, filePresentation, fitAllSeries } from './seriescontrol.js';
 import { openOverlayPicker } from './overlaypicker.js';
 import { modelName, modelEquation } from './modelinfo.js';
-import { h, mount, seg, select, input, field, fmt, toast, modal, basename, tag, num, trendStats, fmtTime, fmtDate, fmtStamp, clone, throughZero, shortNames, typeName, fitToCard, runKey, fileLabel } from './util.js';
+import { h, mount, seg, select, input, field, fmt, toast, modal, dialogHead, basename, tag, num, trendStats, fmtTime, fmtDate, fmtStamp, clone, throughZero, shortNames, typeName, fitToCard, runKey, fileLabel } from './util.js';
 import { PALETTES, cycleColor, baseStyle, friendlyAxis, MODE_LABEL } from './plotstyle.js';
 import { copyText, renderImage, copyImage } from './export.js';
 import { varyingSettings, settingValue, settingName, settingTitle, rfFields, isRfField } from './trendsettings.js';
@@ -746,7 +746,7 @@ async function addFromLibrary() {
     const info = lib.peeks[p] || compareFile(p)?.info || {};
     return h('label', { class: 'frow' }, h('input', { type: 'checkbox', checked: C().set.some(id=>itemPath(id)===p), onchange: (e) => (e.target.checked ? chosen.add(p) : chosen.delete(p)) }), tag(info.tag), h('span', { class: 'ellip' }, basename(p)));
   }));
-  const m = modal(h('div', { style: 'display:flex;flex-direction:column' }, h('div', { style: 'padding:12px 14px;font-weight:600' }, 'Add files to the Compare set'), list,
+  const m = modal(h('div', { style: 'display:flex;flex-direction:column' }, h('div', { style: 'padding:16px 20px 6px' }, dialogHead('Add files to the Compare set', () => m.close())), list,
     h('div', { class: 'row', style: 'padding:10px 14px;border-top:1px solid var(--line)' }, h('span', { class: 'note' }, '1D files from the Library and open files.'), h('span', { class: 'sp' }),
       h('button', { class: 'btn primary', onclick: async () => { m.close(); for (const p of chosen) { const f=await openFile(p,{primary:false}); addCompareItem(f); } emit(); } }, 'Add'))));
 }

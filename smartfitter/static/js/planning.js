@@ -1,9 +1,9 @@
 // Measurement planning beside a fit: convergence with iterations, next scan points, ODMR magnetic sensitivity.
 import { modelName } from './modelinfo.js';
 import { call } from './api.js';
-import { S, emit } from './state.js';
-import { h, mount, field, select, modal, toast, fmt, fmtPm, clone, check, input, num } from './util.js';
-import { displayValue, parameterUnit } from './unitdisplay.js';
+import { S, emit, detLabel } from './state.js';
+import { h, mount, field, select, modal, dialogHead, toast, fmt, fmtPm, clone, check, input, num } from './util.js';
+import { displayValue, displayUnit, parameterUnit, prettyUnit } from './unitdisplay.js';
 import { baseStyle, baseLayout, axisLayout, plotConfig } from './plotstyle.js';
 import { copyText } from './export.js';
 import { prepareFitSpec } from './analyze.js';
@@ -247,10 +247,11 @@ export function valueFigure(f, r, parameter) {
   const rows = r.rows.filter((x) => x.comparable);
   const pick = (row) => row.params.find((q) => q.name === parameter);
   const st = baseStyle({ title: `${parameter} vs iterations averaged`, x: {}, y: {} });
-  const unit = parameterUnit({ unit: pick(rows[rows.length - 1])?.unit }, f.info);
-  return { data: [{ type: 'scatter', mode: 'markers', x: rows.map((x) => x.iterations), y: rows.map((x) => pick(x)?.value ?? null),
-    error_y: { type: 'data', array: rows.map((x) => pick(x)?.error ?? null) }, marker: { size: 8, color: '#2a78d6' }, showlegend: false }],
-  layout: baseLayout(st, { xaxis: { ...axisLayout(st, 'x', 'Iterations averaged'), type: 'log' }, yaxis: axisLayout(st, 'y', `${parameter} [${unit || 'native'}]`),
+  const last = pick(rows[rows.length - 1]), { unit, scale } = displayUnit(last?.value, parameterUnit({ unit: last?.unit }, f.info));
+  const shown = (v) => (Number.isFinite(v) ? v * scale : null);
+  return { data: [{ type: 'scatter', mode: 'markers', x: rows.map((x) => x.iterations), y: rows.map((x) => shown(pick(x)?.value)),
+    error_y: { type: 'data', array: rows.map((x) => shown(pick(x)?.error)) }, marker: { size: 8, color: '#2a78d6' }, showlegend: false }],
+  layout: baseLayout(st, { xaxis: { ...axisLayout(st, 'x', 'Iterations averaged'), type: 'log' }, yaxis: axisLayout(st, 'y', `${parameter} [${prettyUnit(unit) || 'native'}]`),
     margin: { l: 65, r: 20, b: 45, t: 35 }, showlegend: false }) };
 }
 
@@ -261,8 +262,7 @@ export function openConvergencePlot(f) {
   let parameter = names.includes(p.view.plotParam) ? p.view.plotParam : names.find((n) => /^(T1|T2|T2_star|tau|f|x0)$/.test(n)) || names[0];
   const a = h('div', { class: 'iteration-chart' }), b = h('div', { class: 'iteration-chart' }), body = h('div', { class: 'iteration-results' });
   const draw = () => {
-    mount(body, h('div', { class: 'row' }, h('strong', {}, `Convergence · ${f.info.name} · ${r.detector}`), h('span', { class: 'sp' }),
-      field('Parameter', select(names, parameter, (x) => { parameter = p.view.plotParam = x; draw(); })), h('button', { class: 'btn', onclick: () => m.close() }, 'Close')),
+    mount(body, dialogHead('Convergence', () => m.close(), { sub: `${f.info.name} · ${detLabel(f, r.detector)}`, actions: select(names, parameter, (x) => { parameter = p.view.plotParam = x; draw(); }, { 'aria-label': 'Parameter', style: 'width:auto' }) }),
     h('div', { class: 'note' }, r.note), a, b);
     const fa = convergenceFigure(f, r, parameter, p.view), fb = valueFigure(f, r, parameter);
     Plotly.react(a, fa.data, fa.layout, plotConfig({ edits: {} }));

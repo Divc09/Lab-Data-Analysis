@@ -229,11 +229,11 @@ export function editorPanel(f) {
     h('div', { class: 'row', style: 'padding:12px 12px 0' }, h('span', { style: 'font-weight:600' }, 'Plot editor'), h('span', { class: 'sp' }),
       h('button', { class: 'btn sm', title: 'Undo (Ctrl+Z)', onclick: () => import('./state.js').then((m) => m.undo()) }, icon('undo', 13)),
       h('button', { class: 'btn sm primary', onclick: () => { S.editor.open = false; emit(); } }, 'Done')),
-    h('div', { class: 'row wrap', style: 'padding:8px 12px 0;gap:4px' }, h('span', { class: 'lbl' }, 'Add'),
+    h('div', { class: 'ed-add', role: 'group', 'aria-label': 'Add to the plot' }, h('span', { class: 'lbl' }, 'Add to the plot'),
       ['Text', 'Arrow', 'V line', 'H line', 'Region', 'Y region', ...(kindOf(f) === '2d' ? [] : ['Fit value']), ...(kindOf(f) === '1d' ? ['Inset'] : [])].map((k) => h('button', { class: 'btn sm', onclick: (e) => addDecoration(f, k, e) }, k))),
     h('div', { class: 'etabs', role: 'tablist' }, tabs.map(([k, l]) => h('button', { class: tab === k ? 'on' : '', onclick: () => { S.editor.tab = k; emit('insp'); } }, l))),
     body,
-    h('div', { class: 'row wrap', style: 'padding:10px 12px;border-top:1px solid var(--line)' },
+    h('div', { class: 'ed-foot' }, h('span', { class: 'lbl' }, 'This look'),
       h('button', { class: 'btn sm', title: 'Saves the look (fonts, palette, legend/results layout, axis formatting), whether the results box and legend are shown, and whether the results box stays while comparing. Not titles, limits, annotations or compared files.',
         onclick: async () => { S.settings = await call('settings_set', { patch: { plot_style: portableStyle(f.style), plot_layers: Object.fromEntries(DEFAULT_LAYER_KEYS.map((k) => [k, !!f.layers[k]])) } }); toast('Saved as your default for new files.', 'ok'); } }, 'Use as default for new files'),
       h('button', { class: 'btn sm', title: 'Replace this plot\'s look with your saved default; titles, limits, annotations and compared-file settings stay (undo with Ctrl+Z)', onclick: () => {
@@ -308,24 +308,24 @@ const seriesKind = (key) => SERIES_KIND[key.split(':')[0]] || '';
 function seriesTab(f) {
   const st = baseStyle(f.style);
   const list = seriesList(f);
-  const cols = 'grid-template-columns:26px minmax(0,1fr) 40px 48px auto';
+  const tick = (label, what, on, set) => h('label', { class: 'ck', title: what }, h('input', { type: 'checkbox', checked: on, 'aria-label': what, onchange: (e) => set(e.target.checked) }), label);
+  const move = (s, by) => {
+    const order = list.map((t) => t.key), i = order.indexOf(s.key), j = i + by;
+    if (j < 0 || j >= order.length) return;
+    commit('trace order'); [order[i], order[j]] = [order[j], order[i]]; f.style.seriesOrder = order; emit();
+  };
   return h('div', { style: 'display:flex;flex-direction:column;gap:10px' },
-    h('div', {},
-      h('div', { class: 'srow srow-head', style: cols }, h('span', {}, ''), h('span', {}, 'Label'), h('span', {}, 'Plot'), h('span', {}, 'Legend'), h('span', {}, 'Order')),
-      list.map((s) => {
-      const o = f.style.series?.[s.key] || {};
-      return h('div', { class: 'srow', style: cols },
-        h('button', { class: 'swatch', style: `background:${o.color || s.color};width:22px;height:18px`, title: 'Colour, line, marker and width for this series', 'aria-label': `Style ${s.name}`, onclick: (e) => openSeriesEditor(f, s.key, e.clientX - 330, e.clientY) }),
-        h('div', { style: 'min-width:0' }, h('div', { style: 'font-size:11px;color:var(--text2);margin-bottom:2px' }, seriesKind(s.key)),
-          input(o.name ?? s.name, (v) => updSeries(f, s.key, { name: v }), { style: 'height:26px;width:100%', title: o.name ?? s.name, 'aria-label': `Label for ${s.name}` })),
-        h('input', { type: 'checkbox', checked: o.visible !== false, title: 'Draw on the plot', 'aria-label': `Show ${s.name} on plot`, onchange: (e) => updSeries(f, s.key, { visible: e.target.checked }) }),
-        h('input', { type: 'checkbox', checked: o.legend !== false, title: 'List in the legend', 'aria-label': `Show ${s.name} in legend`, onchange: (e) => updSeries(f, s.key, { legend: e.target.checked }) }),
-        h('div', { class: 'row', style: 'gap:2px' }, [-1, 1].map((direction) => h('button', { class: 'btn sm', title: direction < 0 ? 'Move up' : 'Move down', onclick: () => {
-          const order = list.map((t) => t.key), i = order.indexOf(s.key), j = i + direction;
-          if (j < 0 || j >= order.length) return;
-          commit('trace order'); [order[i], order[j]] = [order[j], order[i]]; f.style.seriesOrder = order; emit();
-        } }, direction < 0 ? '↑' : '↓'))));
-    }),
+    h('div', { class: 'series-cards' },
+      list.map((s, i) => {
+        const o = f.style.series?.[s.key] || {};
+        return h('div', { class: 'series-card' }, h('div', { class: 'row' },
+          h('button', { class: 'swatch', style: `background:${o.color || s.color}`, title: 'Colour, line, marker and width', 'aria-label': `Style ${s.name}`, onclick: (e) => openSeriesEditor(f, s.key, e.clientX - 330, e.clientY) }),
+          h('span', { class: 'ellip', style: 'font-weight:600;flex:1' }, seriesKind(s.key) || 'Series'),
+          tick('Plot', `Show ${s.name} on plot`, o.visible !== false, (v) => updSeries(f, s.key, { visible: v })),
+          tick('Legend', `Show ${s.name} in legend`, o.legend !== false, (v) => updSeries(f, s.key, { legend: v })),
+          h('div', { class: 'row', style: 'gap:0' }, [-1, 1].map((by) => h('button', { class: 'ibtn sm', disabled: by < 0 ? !i : i === list.length - 1, title: by < 0 ? 'Move up' : 'Move down', onclick: () => move(s, by) }, by < 0 ? '↑' : '↓')))),
+        input(o.name ?? s.name, (v) => updSeries(f, s.key, { name: v }), { title: o.name ?? s.name, 'aria-label': `Label for ${s.name}` }));
+      }),
       h('div', { class: 'note' }, 'Click a colour swatch for line, marker and width options.')),
     field('Colour palette', select(PALETTE_OPTIONS, st.palette, (v) => { commit('palette'); f.style.palette = v; emit(); })),
     kindOf(f) === '1d' ? uncertaintyFields(f) : null,

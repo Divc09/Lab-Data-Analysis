@@ -1,6 +1,6 @@
 // A plot in a window of its own, with its data and picture to copy. With `choices`, a menu picks what build(index) draws;
 // it may give its own note. `controls(redraw)` returns further controls, in a row with the menu.
-import { h, modal } from './util.js';
+import { h, modal, dialogHead } from './util.js';
 import { copyImage, copyText, renderImage } from './export.js';
 
 export function chartModal({ title, fig, note, table, height = 5, choices = null, choiceLabel = '', build = null, controls = null }) {
@@ -11,10 +11,10 @@ export function chartModal({ title, fig, note, table, height = 5, choices = null
   const plot = h('div', { style: `height:min(${height * 104}px,62vh);background:#fff;border-radius:6px` });
   const redraw = () => { draw(); Plotly.react(plot, fig.data, fig.layout); const next = noted(); noteEl.replaceWith(next); noteEl = next; };
   const menu = choices ? h('select', { class: 'field', style: 'min-width:0;max-width:420px', 'aria-label': choiceLabel, onchange: (e) => { shown = +e.target.value; redraw(); } }, choices.map((c, i) => h('option', { value: i }, c))) : null;
-  const m = modal(h('div', { style: 'padding:14px;display:flex;flex-direction:column;gap:10px' },
-    h('div', { class: 'row' }, h('span', { style: 'font-weight:600' }, title), h('span', { class: 'sp' }), controls ? null : menu,
+  const m = modal(h('div', { class: 'dlg' },
+    dialogHead(title, () => m.close(), { actions: [controls ? null : menu,
       h('button', { class: 'btn sm', onclick: () => copyText(table.map((r) => r.join('\t')).join('\n'), 'Data copied') }, 'Copy data'),
-      h('button', { class: 'btn sm', onclick: () => renderImage(fig, { width_in: 8.5, height_in: height, dpi: 300 }).then(copyImage) }, 'Copy plot')),
+      h('button', { class: 'btn sm', onclick: () => renderImage(fig, { width_in: 8.5, height_in: height, dpi: 300 }).then(copyImage) }, 'Copy plot')] }),
     controls ? h('div', { class: 'row', style: 'flex-wrap:wrap' }, menu, controls(redraw)) : null,
     plot, noteEl = noted()), { onClose: () => Plotly.purge(plot) });
   m.box.style.width = 'min(1000px,95vw)';

@@ -2,7 +2,7 @@
 // Widths grow with the logarithm of the duration, because one sequence mixes 10 ns buffers with ms waits.
 import { call } from './api.js';
 import { emit } from './state.js';
-import { h, fmt, modal, stem, download } from './util.js';
+import { h, fmt, modal, dialogHead, stem, download } from './util.js';
 
 const ORDER = ['AOM', 'Data', 'RF', 'I', 'Q', 'RF2'];
 const COLORS = { AOM: '#2E9E4F', Data: '#6B7280', RF: '#1F5FBF', I: '#7A4FD6', Q: '#B0489E', RF2: '#C2571A' };
@@ -67,8 +67,8 @@ const picture = (s, options) => h('div', { style: 'overflow-x:auto;background:#f
 
 function openLarge(f, s) {
   const save = () => download(`${stem(f.info.name)}_sequence.svg`, sequenceSVG(s.pulses, { row: 26, fill: 1040 }), 'image/svg+xml');
-  const m = modal(h('div', { style: 'padding:14px;display:flex;flex-direction:column;gap:10px;max-height:86vh;overflow-y:auto' },
-    h('div', { class: 'row' }, h('span', { style: 'font-weight:600' }, `Pulse sequence · ${f.info.name.replace(/\.mat$/i, '')}`), h('span', { class: 'sp' }), h('button', { class: 'btn sm', onclick: save }, 'Save as SVG')),
+  const m = modal(h('div', { class: 'dlg' },
+    dialogHead('Pulse sequence', () => m.close(), { sub: f.info.name.replace(/\.mat$/i, ''), actions: h('button', { class: 'btn sm', onclick: save }, 'Save as SVG') }),
     h('div', { class: 'note' }, `${facts(s)}. Widths are not to scale; numbers above the RF pulses are ns. Swept pulses show the last point measured.`),
     picture(s, { row: 26, fill: 1040 }),
     h('div', { style: 'flex:none' }, h('table', { class: 'tbl' }, h('tr', {}, ['#', 'Pulse', 'Channels on', 'Duration'].map((t, i) => h('th', i === 1 || i === 2 ? { style: 'text-align:left' } : {}, t))),

@@ -229,7 +229,7 @@ export function renderDay(root) {
       seg([['type', 'By type'], ['place', 'By particle']], D.by, (v) => { D.by = v; emit(); }),
       h('span', { class: 'note', style: 'flex:1 0 100%' }, 'Green: fitted. Grey bar: until the last save. Click a row to open it.')),
     files.length ? h('section', { class: 'plotcard', style: `flex:none;height:${Math.max(150, 46 + (groups.length > 12 ? 20 : 34) * groups.length)}px;min-height:150px` }, stripEl) : null,
-    groups.length ? groups.map((g) => {
+    groups.length ? h('div', { class: `day-groups ${places ? 'places' : ''}` }, groups.map((g) => {
       const rows = g.rows.filter((s) => !D.onlyFitted || s.value !== null);
       if (!rows.length) return null;
       const [bg, fg] = TAG_COLORS[g.tag] || ['#2A2F3A', '#C9D1DD'];
@@ -243,7 +243,7 @@ export function renderDay(root) {
             h('div', { class: 'sub' }, [...(s.lines.length ? s.lines.map(lineText) : [s.nothing || (s.light || s.change ? '' : s.status), levelText(s)]), s.light?.replace(/ \([^()]*\)$/, ''), s.stopped && `stopped early: ${s.stopped}`].filter(Boolean).join(' · '))),
           s.r2 !== null ? h('span', { class: 'mono dim' }, `R² ${fmt(s.r2, 3)}`) : null,
           s.value !== null ? h('span', { class: `pill ${s.status}` }, s.status) : null)));
-    }) : h('div', { class: 'card pad', style: 'display:flex;flex-direction:column;gap:10px;align-items:flex-start' },
+    })) : h('div', { class: 'card pad', style: 'display:flex;flex-direction:column;gap:10px;align-items:flex-start' },
       h('div', { class: 'note' }, lst ? `${lst.name} holds no .mat files itself.${lst.folders?.length ? ' Open one of its folders:' : ' Choose another folder in the Library.'}` : 'Open a data folder; this page lists what it contains, in the order it was measured.'),
       lst?.folders?.length ? h('div', { class: 'row wrap', style: 'gap:6px' }, lst.folders.slice(0, 40).map((d) => h('button', { class: 'btn sm', title: d.path, onclick: async () => (await import('./app.js')).openFolder(d.path) }, d.name))) : null));
 

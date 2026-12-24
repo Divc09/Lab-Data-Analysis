@@ -224,15 +224,45 @@ function renderErrorTray() {
 
 export function modal(content, { onClose, className = '' } = {}) {
   const back = h('div', { class: 'modal-back' });
-  const box = h('div', { class: `modal ${className}` });
+  const before = document.activeElement;
+  const box = h('div', { class: `modal ${className}`, role: 'dialog', 'aria-modal': 'true', tabindex: '-1' });
   box.append(content);
   back.append(box);
-  const close = () => { back.remove(); document.removeEventListener('keydown', esc, true); onClose && onClose(); };
-  const esc = (e) => { if (e.key === 'Escape') { e.stopPropagation(); close(); } };
+  const close = () => {
+    if (!back.isConnected) return;
+    back.remove(); document.removeEventListener('keydown', esc, true); onClose && onClose();
+    if (before?.isConnected) before.focus?.({ preventScroll: true });
+  };
+  // Keys belong to the window on top: Esc closes only that one, and Tab stays inside it.
+  const esc = (e) => {
+    if ([...document.querySelectorAll('.modal-back')].pop() !== back) return;
+    if (e.key === 'Escape') { e.stopPropagation(); close(); }
+    if (e.key !== 'Tab') return;
+    const all = [...box.querySelectorAll('button,input,select,textarea,summary,a[href]')].filter((x) => !x.disabled && x.offsetParent);
+    const end = e.shiftKey ? all[0] : all[all.length - 1];
+    if (all.length && (document.activeElement === end || !box.contains(document.activeElement))) { e.preventDefault(); (e.shiftKey ? all[all.length - 1] : all[0]).focus(); }
+  };
   back.addEventListener('mousedown', (e) => { if (e.target === back) close(); });
   document.addEventListener('keydown', esc, true);
   document.body.append(back);
+  const title = box.querySelector('h2');
+  if (title) box.setAttribute('aria-label', title.textContent);
+  box.focus({ preventScroll: true });
   return { close, box };
+}
+
+// Every window over the page starts the same way: what it is, its own actions, and a cross.
+export const dialogHead = (title, close, { sub = '', actions = null } = {}) => h('div', { class: 'dlg-head' },
+  h('div', { class: 'dlg-title' }, h('h2', { class: 'ellip', title }, title), sub ? h('div', { class: 'ellip dim', title: sub }, sub) : null), actions,
+  h('button', { class: 'ibtn', title: 'Close (Esc)', 'aria-label': 'Close', onclick: () => close() }, icon('close', 14)));
+
+// A question before something is lost. `buttons` are [label, run, kind]; Cancel comes first and holds the focus.
+export function confirmBox(title, text, buttons) {
+  const cancel = h('button', { class: 'btn', onclick: () => m.close() }, 'Cancel');
+  const m = modal(h('div', { class: 'dlg' }, h('h2', {}, title), h('div', { class: 'dlg-text' }, text),
+    h('div', { class: 'dlg-foot' }, cancel, buttons.map(([label, run, kind = '']) => h('button', { class: `btn ${kind}`, onclick: () => { m.close(); run(); } }, label)))), { className: 'confirm' });
+  cancel.focus();
+  return m;
 }
 
 export function contextMenu(x, y, items) {
@@ -240,6 +270,14 @@ export function contextMenu(x, y, items) {
   const menu = h('div', { class: 'ctx', style: { left: `${x}px`, top: `${y}px` } },
     items.filter(Boolean).map((it) => h('button', { disabled: !!it.disabled, onclick: () => { menu.remove(); it.run(); } }, h('span', {}, it.label), it.kbd ? h('span', { class: 'kbd' }, it.kbd) : null)));
   document.body.append(menu);
+  // Up and Down walk the menu, Enter runs the item, Esc closes it.
+  menu.addEventListener('keydown', (e) => {
+    const all = [...menu.querySelectorAll('button:not(:disabled)')], i = all.indexOf(document.activeElement);
+    const to = { ArrowDown: i + 1, ArrowUp: i < 0 ? all.length - 1 : i - 1, Home: 0, End: all.length - 1 }[e.key];
+    if (e.key === 'Escape') menu.remove(); else if (to === undefined || !all.length) return; else all[(to + all.length) % all.length].focus();
+    e.preventDefault(); e.stopPropagation();
+  });
+  menu.tabIndex = -1; menu.focus({ preventScroll: true });
   const r = menu.getBoundingClientRect();
   if (r.right > innerWidth) menu.style.left = `${innerWidth - r.width - 8}px`;
   if (r.bottom > innerHeight) menu.style.top = `${innerHeight - r.height - 8}px`;

@@ -1,7 +1,7 @@
 // Quick 1D comparison picker shared by Analyze and the navigator.
 import { call } from './api.js';
 import { S, emit, comparable, addOverlay, removeOverlay, commit, acquisitionTime, byAcquisition } from './state.js';
-import { h, mount, modal, basename, dirname, toast, fmtDate, typeName } from './util.js';
+import { h, mount, modal, dialogHead, basename, dirname, toast, fmtDate, typeName } from './util.js';
 
 export async function browseOverlays(f) {
   const paths = await call('dialog', { kind: 'open_files', title: 'Compare against data files', directory: S.library.folder || dirname(f.path) });
@@ -57,7 +57,7 @@ export async function openOverlayPicker(f) {
     count.textContent = `${rows.length} matching · ${S.overlays.filter((p) => p !== f.path).length} compared`;
   };
   const m = modal(h('div', { class: 'compare-picker' },
-    h('div', { class: 'row' }, h('strong', {}, 'Compare with…'), h('span', { class: 'sp' }), h('button', { class: 'btn', onclick: () => m.close() }, 'Done')),
+    dialogHead('Compare with…', () => m.close(), { actions: h('button', { class: 'btn primary', onclick: () => m.close() }, 'Done') }),
     h('div', { class: 'note' }, `Overlays on the current Analyze plot. Default: ${typeName(f.info.type)} files. Selecting a file does not replace the primary file.`),
     search,
     h('div', { class: 'row wrap' }, h('label', { class: 'ck' }, h('input', { type: 'checkbox', onchange: (e) => { allTypes = e.target.checked; draw(); } }), 'Show all experiment types'), h('span', { class: 'sp' }), count),
