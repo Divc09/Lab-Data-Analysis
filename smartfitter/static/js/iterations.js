@@ -2,7 +2,7 @@ import { maxAbs } from './numeric.js';
 // Iteration controls, independent fits and source-preserving run pooling.
 import { call } from './api.js';
 import { S, emit, commit, loadData, openFile, active, syncOverlay, acquisitionTime } from './state.js';
-import { h, mount, check, input, field, select, modal, toast, fmt, clone, basename, dirname } from './util.js';
+import { h, mount, check, input, field, select, modal, toast, fmt, clone, basename, dirname, typeName } from './util.js';
 import { displayValue, parameterUnit, displayUnit, unitOptions, unitScale } from './unitdisplay.js';
 import { filePresentation } from './seriescontrol.js';
 import { baseStyle, baseLayout, axisLayout, plotConfig } from './plotstyle.js';
@@ -187,7 +187,7 @@ export async function openCombineDialog(f = active()) {
   const candidates = new Map(), chosen = new Map();
   let busy = false;
   const list = h('div', { class: 'combine-list' }), message = h('div', { class: 'note', role: 'status' });
-  const name = h('input', { class: 'field', value: f.combinedRecipe?.name || `Combined ${f.info.type} iterations`, 'aria-label': 'Combined dataset name' });
+  const name = h('input', { class: 'field', value: f.combinedRecipe?.name || `Combined ${typeName(f.info.type)} iterations`, 'aria-label': 'Combined dataset name' });
   const grid = select([['identical', 'Identical x grids (required by default)'], ['intersect', 'Exact intersection (drop unmatched x; no interpolation)']], f.combinedRecipe?.grid || 'identical', () => {}, { 'aria-label': 'X grid compatibility' });
   const search = h('input', { class: 'field', placeholder: 'Search run files', 'aria-label': 'Search runs to combine' });
   const choose = async (path, enabled, iterations) => {
@@ -245,7 +245,7 @@ export async function openCombineDialog(f = active()) {
     finally { busy = false; create.disabled = false; draw(); }
   } }, 'Create combined dataset');
   const m = modal(h('div', { class: 'combine-dialog' },
-    h('div', { class: 'row' }, h('strong', {}, `Combine ${f.info.type} iterations`), h('span', { class: 'sp' }), h('button', { class: 'btn', onclick: () => m.close() }, 'Cancel')),
+    h('div', { class: 'row' }, h('strong', {}, `Combine ${typeName(f.info.type)} iterations`), h('span', { class: 'sp' }), h('button', { class: 'btn', onclick: () => m.close() }, 'Cancel')),
     h('div', { class: 'note' }, 'Pooled mean ± SEM across selected iterations, not a mean of run means. Source processing is not copied; the combined dataset starts unbinned. Detector layout, observable and native units must match.'),
     field('Name', name), field('X grid', grid), search, list,
     h('div', { class: 'note' }, 'A checkpoint repeats the first iterations of its final file: runs sharing identical iterations are refused rather than counted twice, so pick the final file (or deselect the shared iterations). SEM assumes independent iterations. Acquisition files are never modified.'),

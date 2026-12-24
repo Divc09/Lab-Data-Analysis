@@ -278,8 +278,10 @@ export const TAG_COLORS = {
   RABI: ['#3A2A18', '#FFC78A'], ODMR: ['#182A3C', '#8EC5FF'], RAMSEY: ['#26213A', '#C4B5FF'], ECHO: ['#1F2E22', '#9FE0AC'],
   DD: ['#1F2E22', '#9FE0AC'], T1: ['#2F2A1A', '#E8D38A'], DEER: ['#2A1E2E', '#E3A6F0'], Z: ['#1E3330', '#8FE3CF'],
   X: ['#1E3330', '#8FE3CF'], Y: ['#1E3330', '#8FE3CF'], XZ: ['#2A2240', '#C9B6FF'], YZ: ['#2A2240', '#C9B6FF'],
-  XY: ['#2A2240', '#C9B6FF'], TT: ['#33261E', '#F2B48C'], RH: ['#1E2A3A', '#9CC8F0'], '?': ['#3A1B1B', '#FF8A80'],
+  XY: ['#2A2240', '#C9B6FF'], TT: ['#33261E', '#F2B48C'], RH: ['#1E2A3A', '#9CC8F0'], SEQ: ['#2B2F38', '#C9D1DD'], '?': ['#3A1B1B', '#FF8A80'],
 };
+// Type names as shown; the others read well as they are.
+export const typeName = (t) => ({ CustomSequence: 'Custom sequence' }[t] || t);
 export function tag(t) {
   const [bg, fg] = TAG_COLORS[t] || ['#2A2F3A', '#C9D1DD'];
   return h('span', { class: 'tag', style: { background: bg, color: fg } }, t || '…');

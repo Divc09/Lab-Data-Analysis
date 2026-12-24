@@ -21,6 +21,7 @@ ProfileName = Literal[
     "DEERDuration",
     "DEERDecay",
     "DEERPosition",
+    "CustomSequence",
 ]
 
 
@@ -123,6 +124,17 @@ PROFILES: dict[ProfileName, FitProfile] = {
         r2_min=0.60,
         max_bound_hits=4,
         notes="Fit one or more Gaussian fluorescence peaks; widths use the scan axis units.",
+    ),
+    "CustomSequence": FitProfile(
+        name="CustomSequence",
+        mode="contrast",
+        bin_size=1,
+        smooth_window=1,
+        roi_head_fraction=None,
+        candidate_models=("CustomModel",),
+        r2_min=0.60,
+        max_bound_hits=2,
+        notes="Pulse checks, trains and timing scans: plotted, not fitted, unless a model is chosen.",
     ),
     "Scan2D": FitProfile(
         name="Scan2D",

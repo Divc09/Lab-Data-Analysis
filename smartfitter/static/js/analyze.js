@@ -5,7 +5,7 @@ import { canonical, sourcePath } from './analysisidentity.js';
 import { S, emit, active, commit, markDirty, loadData, detLabel, defaultFitSpec, syncOverlays, syncOverlay, removeOverlay, subscribe, recordResult, resultFreshness, currentResult, envelopeFor, followFinalFile, traceSelection, sampleSelection, openFile } from './state.js';
 import { openOverlayPicker, browseOverlays } from './overlaypicker.js';
 import { isNormalizedT1, isDirectT1, t1Normalization, displaySpace, displayProvenance } from './fitdisplay.js';
-import { h, mount, icon, seg, select, input, check, field, fmt, fmtPm, fmtCounts, num, toast, clone, tag, basename, dirname, stem, contextMenu } from './util.js';
+import { h, mount, icon, seg, select, input, check, field, fmt, fmtPm, fmtCounts, num, toast, clone, tag, typeName, basename, dirname, stem, contextMenu } from './util.js';
 import { figure1D, figureTT, xTitle, yTitle, fftAvailability } from './plot1d.js';
 import { figureMaps, linecuts, CMAP_GRADIENT, visibleSpots, peakCell, displayMap, mapPanels, nearest, fitColorbars, lineLength, mapRelayoutView, rememberMapRanges, mapValueLabel } from './plot2d.js';
 // Readout suffix for map values: contrast of the selected observable is dimensionless; raw sources keep their unit.
@@ -20,6 +20,7 @@ import { xDisplay, displayValue, displayUnit, unitOptions, parameterUnit, unitSc
 import { iterationCard, iterationFitActions, iterationProvenance, iterationCSV, openCombineDialog, fitTargetLabel } from './iterations.js';
 import { planningCard } from './planning.js';
 import { lightOf, lightSummary, ensureWindows, segmentsCard } from './ttlight.js';
+import { sequenceCard } from './sequence.js';
 import { measuredHere, kinds, tagName, sinceMap } from './mapmarks.js';
 
 let legendTimer = null, resizeTimer = null;
@@ -94,7 +95,7 @@ export async function applyProcToCompared(f, keys, label) {
 }
 
 export async function runFit(f, { robust = false, recordUndo = true, quiet = false } = {}) {
-  if (!f.info.fit_allowed && kindOf(f) === '1d' && f.fitSpec.model !== 'GaussianPeaks' && f.fitSpec.model !== 'CustomModel') {
+  if (!f.info.fit_allowed && !f.fitSpec.experiment && kindOf(f) === '1d' && f.fitSpec.model !== 'GaussianPeaks' && f.fitSpec.model !== 'CustomModel') {
     toast('This scan type is plot-only. Choose Gaussian peaks or a custom model in the Fit tab to fit it.');
     return;
   }
@@ -247,6 +248,7 @@ function header(f) {
   }
   if (meta.save_type === 'checkpoint' || meta.run_status === 'checkpoint') bits.push(`Checkpoint, ${meta.completed_iterations}/${meta.target_iterations} iterations`);
   else if (meta.target_iterations && !(i.type === 'TimeTrace' && meta.target_iterations === 1)) bits.push(`${meta.completed_iterations}/${meta.target_iterations} iterations`);
+  if (i.type === 'CustomSequence' && scanNote(i)) bits.push(h('span', { title: 'Notes saved with the scan' }, scanNote(i)));
   // Where the stage stood when the run started; an axis this scan moved is left out.
   const moved = new Set((i.axes || []).map((a) => String(a).trim().toLowerCase()));
   const stage = Object.entries(i.stage || {}).filter(([a]) => !moved.has(a)).map(([a, v]) => `${a} ${v.toFixed(2)}`);
@@ -258,7 +260,7 @@ function header(f) {
   if (i.detectors.length > 1) bits.push(`${i.detectors.length} detectors`);
   const ctlr = h('div', { class: 'row wrap' });
   if (i.dim !== 'scan2d') {
-    ctlr.append(select([['', `Auto · ${i.type}`], ...['Ramsey', 'Rabi', 'SpinEcho', 'DynamicDecoupling', 'T1', 'ODMR', 'DEERFrequency', 'DEERDuration', 'DEERDecay', 'DEERPosition', 'LineScan', 'TimeTrace'].map((t) => [t, t])],
+    ctlr.append(select([['', `Auto · ${typeName(i.type)}`], ...['Ramsey', 'Rabi', 'SpinEcho', 'DynamicDecoupling', 'T1', 'ODMR', 'DEERFrequency', 'DEERDuration', 'DEERDecay', 'DEERPosition', 'LineScan', 'TimeTrace'].map((t) => [t, t])],
       f.fitSpec.experiment, (v) => { commit('experiment'); f.fitSpec.experiment = v; emit(); }, { style: 'width:138px', title: 'Experiment type (override the detected type; changes the fit model family)', 'aria-label': 'Experiment type' }));
   }
   if (i.detectors.length > 1) {
@@ -1028,16 +1030,29 @@ export function openFitSettingsDialog(o) {
   off = subscribe(draw); draw(); document.body.append(shade); document.addEventListener('keydown', esc, true);
 }
 
+// The one number of a check scan (π pulse, pulse train): its mean over the points, with the scatter between iterations.
+function levelCard(f) {
+  const v = f.data[f.detector]?.level;
+  if (!v) return '';
+  const d = displayValue(v.mean, v.sem, f.mode === 'contrast' ? '' : f.info.unit || '', filePresentation(f, f));
+  return h('div', { class: 'card pad' }, h('div', { class: 'lbl' }, `Mean ${MODE_LABEL[f.mode].toLowerCase()}${f.info.detectors.length > 1 ? ` · ${detLabel(f, f.detector)}` : ''}`),
+    h('div', { class: 'metric' }, h('div', { class: 'val' }, d.withUnit || d.text)),
+    h('div', { class: 'note' }, `Over ${v.points} point${v.points > 1 ? 's' : ''}${v.iterations ? `; ± is the standard error from ${v.iterations} iterations` : ''}.`));
+}
+
+const scanNote = (i) => i.metadata?.scan_notes || i.metadata?.notes || '';
+
 function fitTab(f) {
   const s = f.fitSpec;
   const fam = family(f);
   const fit = f.fit[f.detector];
   const set = (patch, label = 'fit settings') => { commit(label); Object.assign(s, patch); f.fitStale = !!Object.keys(f.fit).length; f.iterationFitsStale = true; emit('insp'); };
   const out = h('div', { style: 'display:flex;flex-direction:column;gap:12px' });
-  const generic = [['Auto', `Auto · ${fam}`], ['GaussianPeaks', 'Gaussian peaks'], ['CustomModel', 'Custom expression']];
+  const generic = [['Auto', fam === 'CustomSequence' ? 'None · plot only' : `Auto · ${fam}`], ['GaussianPeaks', 'Gaussian peaks'], ['CustomModel', 'Custom expression']];
   if (kindOf(f) === 'tt') generic.splice(0, 1, ['Auto', 'TimeTraceDecay · background + A·exp(−t/τ)']);
   out.append(field('Model', select(generic, s.model, (v) => set({ model: v }))));
   if (fam === 'ODMR' && kindOf(f) === '1d') out.append(displayControls(f));
+  if (fam === 'CustomSequence') out.append(levelCard(f), h('div', { class: 'note' }, `The saved sequence swept ${f.info.metadata?.swept_pulse ? `“${f.info.metadata.swept_pulse}”` : 'no RF pulse'}, so no standard model applies. Pick an experiment above the plot, or a model here, to fit it anyway. The Info tab draws the sequence.`));
   if (s.model === 'Auto') {
     if (fam === 'Rabi') {
       out.append(field('Rabi model', select(MODELS_BY_FAMILY.Rabi, s.rabi_mode, (v) => set({ rabi_mode: v }))), h('div', { class: 'note' }, MODEL_HELP[s.rabi_mode] || ''));
@@ -1563,7 +1578,7 @@ function reportFigure(f, fig, fit) {
 function infoTab(f) {
   const i = f.info;
   const meta = i.metadata || {};
-  const rows = [['Type', i.type], ['Scan', i.dim], ['Axes', (i.axes || []).join(', ')], ['Detectors', i.detectors.map((d) => detLabel(f, d)).join(', ')], ['Units', i.unit || '–']];
+  const rows = [['Type', typeName(i.type)], ...(scanNote(i) ? [['Notes', scanNote(i)]] : []), ['Scan', i.dim], ['Axes', (i.axes || []).join(', ')], ['Detectors', i.detectors.map((d) => detLabel(f, d)).join(', ')], ['Units', i.unit || '–']];
   f.sample = f.sample || {};
   const sm = (key, label, props = {}) => field(label, input(f.sample[key] ?? '', (v) => { commit('sample'); f.sample[key] = v; emit('insp'); }, props));
   const notes = h('textarea', { class: 'field', rows: 3 }, f.sample.notes || '');
@@ -1580,6 +1595,7 @@ function infoTab(f) {
     i.detectors.length > 1 ? h('div', { class: 'f' }, h('span', { class: 'lbl' }, 'Detector labels (this session, saved in exports)'),
       i.detectors.map((d) => input(detLabel(f, d), (v) => { f.labels[d] = v; emit(); }))) : null,
     Object.keys(i.detector_errors || {}).length ? h('div', { class: 'note', style: 'color:var(--bad)' }, Object.entries(i.detector_errors).map(([k, v]) => `${k}: ${v}`).join('\n')) : null,
+    sequenceCard(f),
     matParamsCard(f),
     h('details', { open: true }, h('summary', {}, `File metadata (${Object.keys(meta).length})`),
       h('div', { class: 'kv', style: 'margin-top:6px' }, Object.entries(meta).flatMap(([k, v]) => [h('span', { class: 'k' }, k), h('span', { class: 'v', style: 'font-size:11px' }, String(v))]))));

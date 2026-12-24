@@ -16,7 +16,7 @@ from .light_log import light_log, lit_samples
 from .fit_engine import FitResult, fit_model_multistart
 from .fit_workflows import FitWorkflowConfig, fit_non_ramsey
 from .headline import COLUMNS as HEADLINE_COLUMNS, headline
-from .io_mat import DETECTOR_LABELS, ExperimentTrace, is_stage_scan, load_experiment_dataset
+from .io_mat import DETECTOR_LABELS, ExperimentTrace, load_experiment_dataset
 from .models import (
     MODEL_REGISTRY,
     build_custom_expression_model,
@@ -1102,14 +1102,6 @@ def _run_batch_locked(
             auto_line_gaussian = False
             if model_override:
                 exp_type = model_override
-            elif (
-                exp_type == "LineScan"
-                and "t1" in mat_file.name.lower()
-                and trace.scan_dim == "scan1d"
-                and not is_stage_scan(tuple(trace.scan_axes))
-            ):
-                # Legacy fallback for unnamed sequence scans only; a stage scan named e.g. "...AfterT1..." stays a scan.
-                exp_type = "T1"
             elif exp_type == "LineScan" and trace.scan_dim == "scan1d" and custom_spec is None:
                 # Auto for a 1D line scan fits one Gaussian peak on a background, as in Analyze and Compare.
                 exp_type = "GaussianPeaks"

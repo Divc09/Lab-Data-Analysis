@@ -4,7 +4,7 @@ import { call } from './api.js';
 import { S, emit, openFile, detLabel, compareFile, addCompareItem, refreshCompareItems, resultFreshness, recordResult, envelopeFor, reloadCompareItem, active, commit, removeOverlay, addOverlay, currentResult, acquisitionTime } from './state.js';
 import { comparisonFiles, seriesDetector, filePresentation, fitAllSeries } from './seriescontrol.js';
 import { openOverlayPicker } from './overlaypicker.js';
-import { h, mount, seg, select, input, field, fmt, toast, modal, basename, tag, num, trendStats, fmtTime, fmtDate, clone, shortNames } from './util.js';
+import { h, mount, seg, select, input, field, fmt, toast, modal, basename, tag, num, trendStats, fmtTime, fmtDate, clone, shortNames, typeName } from './util.js';
 import { PALETTES, baseStyle, friendlyAxis, MODE_LABEL } from './plotstyle.js';
 import { copyText, renderImage, copyImage } from './export.js';
 import { varyingSettings, settingValue, settingName, settingTitle } from './trendsettings.js';
@@ -127,10 +127,12 @@ function alignShift(p) {
   return Number.isFinite(v) ? -v : null;
 }
 
+// The mean over the scan needs no fit: it is what a pulse check (one or a few points per file) measures.
+const LEVEL = 'mean_level';
 function trendValues(path) {
-  const r = freshResult(path);
-  if (!r) return {};
-  const out = {};
+  const r = freshResult(path), out = {}, f = compareFile(path), level = f?.info.type === 'TimeTrace' ? null : f?.data[f.detector]?.level;
+  if (Number.isFinite(level?.mean)) out[LEVEL] = { v: level.mean, e: level.sem ?? null };
+  if (!r) return out;
   for (const p of r.params) { out[p.name] = { v: p.value, e: p.error }; if (p.name.startsWith('sigma_')) out[`FWHM${p.name.slice(5)}`] = { v: p.value * 2.354820045, e: p.error ? p.error * 2.354820045 : null }; }
   for (const [k, v] of Object.entries(r.metrics || {})) if (typeof v === 'number' && !k.endsWith('_err')) out[k] = { v, e: r.metrics[`${k}_err`] ?? null };
   out.r2 = { v: r.r2, e: null };
@@ -261,8 +263,9 @@ export function renderCompare(root) {
   const fitToCard = (el) => { new ResizeObserver(() => { if (el.data && el.clientWidth > 40 && el.clientHeight > 40) Plotly.Plots.resize(el).then(() => Plotly.redraw(el)); }).observe(el); return el; };
   overlayEl = overlayEl || fitToCard(h('div', { class: 'plot' }));
   trendEl = trendEl || fitToCard(h('div', { class: 'plot' }));
-  const fitted = set.filter((p) => freshResult(p));
-  const keys = [...new Set(fitted.flatMap((p) => Object.keys(trendValues(p))))];
+  const fitted = set.filter((p) => Object.keys(trendValues(p)).length);
+  const found = new Set(fitted.flatMap((p) => Object.keys(trendValues(p))));
+  const keys = [...found].sort((a, b) => (a === LEVEL) - (b === LEVEL)); // fitted values first
   // prefer fitted parameters (they carry errors) over derived metrics such as T1_ns
   if (!c.param || !keys.includes(c.param)) c.param = keys.find((k) => /^(T1|T2|T2_star|tau|x0|center_1|tau_s)$/.test(k)) || keys.find((k) => /center_1|pi_time_ns$|T2_ns|T1_ns|T2_star_ns|center_freq|tau_s/.test(k)) || keys[0] || '';
   const follow = following(), mainFile = active(), canAdd = follow ? is1D(mainFile) : true;
@@ -277,7 +280,7 @@ export function renderCompare(root) {
     h('div', { class: 'row' }, h('span', { class: 'lbl' }, follow ? `${set.length} file${set.length === 1 ? '' : 's'} from Analyze` : `Custom set · ${set.length} analyses`), h('span', { class: 'sp' }),
       canAdd ? h('button', { class: 'btn sm', title: follow ? 'Add files to the Analyze comparison' : 'Add files to this custom set', onclick: () => (follow ? openOverlayPicker(mainFile) : addFromLibrary()) }, 'Add files…') : null,
       follow && set.length > 1 ? h('button', { class: 'btn sm', title: 'Remove all compared files; keep only the main file (Ctrl+Z restores)', onclick: () => { commit('clear comparison'); S.overlays = []; emit(); } }, 'Main only') : null),
-    waiting.length ? h('button', { class: `btn block ${set.length < 2 ? 'primary' : ''}`, title: waiting.map(basename).join('\n'), onclick: addWaiting }, waiting.length === 1 ? `Add the other open ${mainFile.info.type} file` : `Add ${waiting.length} other open ${mainFile.info.type} files`) : null,
+    waiting.length ? h('button', { class: `btn block ${set.length < 2 ? 'primary' : ''}`, title: waiting.map(basename).join('\n'), onclick: addWaiting }, waiting.length === 1 ? `Add the other open ${typeName(mainFile.info.type)} file` : `Add ${waiting.length} other open ${typeName(mainFile.info.type)} files`) : null,
     h('div', { class: 'note' }, follow
       ? 'Same files, order, colours, detector, processing and fits as the Analyze plot. Add or remove files here or in Analyze; the unchecked box only hides a file on this page.'
       : 'Each row has its own detector and processing, independent of Analyze. Historical fits are excluded from curves and trends until refitted.'),
@@ -290,7 +293,7 @@ export function renderCompare(root) {
         h('input', { type: 'checkbox', checked: !c.hidden.includes(p), onchange: (e) => { c.hidden = e.target.checked ? c.hidden.filter((q) => q !== p) : [...c.hidden, p]; emit(); } }),
         h('span', { style: `width:12px;height:12px;border-radius:3px;flex:none;background:${c.hidden.includes(p) ? '#3A4250' : colorOf(p, i)}` }),
         h('div', { style: 'min-width:0;flex:1' }, h('div', { class: 'fname ellip', title: itemPath(p) }, itemLabel(p)),
-          h('div', { class: 'sub ellip' }, r ? `${valueName(c.param)}: ${tv ? displayValue(tv.v, tv.e, trendNativeUnit([p], c.param)).withUnit : '–'} · R² ${fmt(r.r2, 3)}${r.status !== 'PASS' ? ' · ' + r.status : ''}${shTxt}` : `${c.results[p] ? 'Out of date: refit' : 'Not fitted'}${shTxt}`))),
+          h('div', { class: 'sub ellip' }, r ? `${valueName(c.param)}: ${tv ? displayValue(tv.v, tv.e, trendNativeUnit([p], c.param)).withUnit : '–'} · R² ${fmt(r.r2, 3)}${r.status !== 'PASS' ? ' · ' + r.status : ''}${shTxt}` : `${c.results[p] ? 'Out of date: refit' : 'Not fitted'}${tv ? ` · ${valueName(c.param)} ${displayValue(tv.v, tv.e, trendNativeUnit([p], c.param)).withUnit}` : ''}${shTxt}`))),
         follow ? h('div', { class: 'compare-analysis-actions' },
           f.path === mainFile?.path ? h('span', { class: 'pill', title: 'Main file on the Analyze plot' }, 'Main')
             : h('button', { class: 'ibtn', title: 'Remove from the comparison (also from the Analyze plot)', onclick: (e) => { e.preventDefault(); commit('remove comparison'); removeOverlay(f.path); } }, '×'))
@@ -325,7 +328,7 @@ export function renderCompare(root) {
     h('section', { class: 'plotcard', style: `flex:1.2 0 auto;min-height:${c.layout === 'grid' ? Math.max(300, 90 + 165 * Math.ceil(visibleSet().length / (Math.ceil(Math.sqrt(visibleSet().length)) || 1))) : 300}px;${shown(showOverlay)}` }, overlayEl),
     alignNoteEl, // also carries trend-unit warnings, so it stays visible in every view
     h('div', { class: 'row wrap', style: shown(showTrend) }, h('h2', { style: 'margin:0;font-size:15px;font-weight:600;margin-right:auto' }, showOverlay ? 'Trend across files' : ''),
-      labelled('Plot', select(keys.length ? valueOptions(keys) : [['', 'Fit files first']], c.param, (v) => { c.param = v; c.sel = null; emit(); }, { style: 'width:170px', 'aria-label': 'Fitted value to plot' })),
+      labelled('Plot', select(keys.length ? valueOptions(keys) : [['', 'Fit files first']], c.param, (v) => { c.param = v; c.sel = null; emit(); }, { style: 'width:170px', 'aria-label': 'Value to plot' })),
       labelled('Against', select([['time', 'Run start'], ['meta', 'Saved setting'], ['order', 'File order'], ['name', 'Number in file name']], c.against, (v) => { c.against = v; emit(); }, { style: 'width:150px', 'aria-label': 'Trend x axis' })),
       c.against === 'name' ? input(c.namePrefix || '', (v) => { c.namePrefix = v; emit(); }, { placeholder: 'prefix, e.g. Z', style: 'width:110px' }) : null,
       c.against === 'meta' ? select(settings.length ? settings.map((k) => [k, settingTitle(k)]) : [['', set.length > 1 ? 'None differ between these files' : 'Add more files']], c.metaKey, (v) => { c.metaKey = v; c.metaPicked = true; emit(); }, { style: 'width:170px', title: 'Numbers saved in the files that differ between them', 'aria-label': 'Saved setting' }) : null,
@@ -340,7 +343,7 @@ export function renderCompare(root) {
   const tdu = displayUnit(maxAbs(rawPts.map((q) => q.v)), trendNativeUnit(fitted, c.param));
   c.trendUnit = prettyUnit(tdu.unit);
   const pts = rawPts.map((q) => ({ ...q, v: q.v * tdu.scale, e: Number.isFinite(q.e) ? q.e * tdu.scale : q.e }));
-  const sel = countedPoints(pts, c.sel, statusOf);
+  const sel = countedPoints(pts, c.sel, trendStatus);
   const stats = sel.length >= 2 ? trendStats(sel.map((q) => q.x), sel.map((q) => q.v), sel.map((q) => q.e), c.trendWeighted !== false) : null;
   const reg = stats && stats.slope !== null ? stats : null;
   const multiDay = c.against === 'time' && new Set(pts.map((q) => new Date(q.x).toDateString())).size > 1;
@@ -359,8 +362,8 @@ export function renderCompare(root) {
     globalCard(),
     h('div', { class: 'card pad' }, h('div', { class: 'row' }, h('span', { style: 'font-weight:600' }, 'Trend table'), h('span', { class: 'sp' }), h('button', { class: 'btn sm', disabled: !pts.length, onclick: () => copyText(trendTable(pts), 'Trend table copied') }, 'Copy'), h('button', { class: 'btn sm', disabled: !pts.length, onclick: () => saveCsv(pts) }, 'Save CSV')),
       pts.length ? h('table', { class: 'tbl', style: 'margin-top:6px' }, h('tr', {}, h('th', {}, 'File'), h('th', {}, trendLabel()), h('th', {}, '±')),
-        pts.map((q) => h('tr', { class: `click ${c.sel?.includes(q.p) ? 'sel' : ''}`, onclick: () => toggleSel(q.p, pts) }, h('td', { class: 'txt ellip', style: 'max-width:140px', title: q.p }, c.against === 'time' ? `${multiDay ? `${fmtDate(q.x / 1000)} ` : ''}${fmtTime(q.x / 1000)}` : itemLabel(q.p)), ...(() => { const [v, e] = displayValue(q.v, q.e, '').text.split(' ± '); return [h('td', {}, v), h('td', {}, e ?? '–')]; })())))
-        : h('div', { class: 'note' }, 'Run Fit all to fill the table.')),
+        pts.map((q) => h('tr', { class: `click ${c.sel?.includes(q.p) ? 'sel' : ''}`, onclick: () => toggleSel(q.p, pts) }, h('td', { class: 'txt ellip', style: 'max-width:96px', title: q.p }, c.against === 'time' ? `${multiDay ? `${fmtDate(q.x / 1000)} ` : ''}${fmtTime(q.x / 1000)}` : itemLabel(q.p)), ...(() => { const [v, e] = displayValue(q.v, q.e, '').text.split(' ± '); return [h('td', {}, v), h('td', {}, e ?? '–')]; })())))
+        : h('div', { class: 'note' }, 'Add files or fit them to fill the table.')),
     stats ? trendCard(stats, sel, c.sel ? 0 : pts.length - sel.length) : null));
   mount(root, left, main, right);
   drawOverlay(set);
@@ -437,7 +440,7 @@ async function runGlobal() {
 
 function toggleSel(p, pts) {
   const c = C();
-  const cur = new Set(countedPoints(pts, c.sel, statusOf).map((q) => q.p));
+  const cur = new Set(countedPoints(pts, c.sel, trendStatus).map((q) => q.p));
   cur.has(p) ? cur.delete(p) : cur.add(p);
   c.sel = [...cur];
   emit();
@@ -445,6 +448,7 @@ function toggleSel(p, pts) {
 
 // Native unit of a trend key: a fit parameter's unit, or a metric's suffix (T1_ns -> ns, center_freq_GHz -> GHz).
 function trendNativeUnit(paths, key) {
+  if (key === LEVEL) { const f = paths.map(compareFile).find(Boolean); return f && f.mode !== 'contrast' ? f.info.unit || '' : ''; }
   for (const p of paths) {
     const q = freshResult(p)?.params?.find((x) => x.name === key);
     if (q && compareFile(p)) return parameterUnit(q, compareFile(p).info);
@@ -453,6 +457,7 @@ function trendNativeUnit(paths, key) {
 }
 // The name the results box uses for a fitted value ("π" for pi_time_ns); names it does not know lose their unit suffix.
 function valueName(key) {
+  if (key === LEVEL) return `Mean ${compareFile(C().set[0])?.mode || 'contrast'}`;
   for (const p of C().set) {
     const r = freshResult(p), line = r && compareFile(p) && resultLines(r, compareFile(p).info).find((l) => l.key === key || l.key === `p:${key}`);
     if (line) return line.label;
@@ -465,6 +470,7 @@ function valueOptions(keys) {
   return keys.map((k, i) => [k, names.filter((n) => n === names[i]).length > 1 && names[i] !== k ? `${names[i]} (${k})` : names[i]]);
 }
 const statusOf = (p) => (following() ? freshResult(p) : C().results[p])?.status;
+const trendStatus = (p) => (C().param === LEVEL ? undefined : statusOf(p)); // a failed fit says nothing about the mean
 // Points that count in the mean and the line: the ones picked by hand, else every fit that did not fail.
 export function countedPoints(pts, picked, status) {
   if (picked) return pts.filter((q) => picked.includes(q.p));

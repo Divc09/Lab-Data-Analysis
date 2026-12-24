@@ -2,7 +2,7 @@
 // acquisition start (recorded in the file, else from its name, else the save time), with batch fitting and a summary.
 import { call } from './api.js';
 import { S, emit, openFile, acquisitionTime, commitFigure } from './state.js';
-import { h, mount, fmt, fmtPm, fmtDate, fmtTime, toast, basename, tag, TAG_COLORS } from './util.js';
+import { h, mount, fmt, fmtPm, fmtDate, fmtTime, toast, basename, tag, TAG_COLORS, typeName } from './util.js';
 import { displayValue } from './unitdisplay.js';
 import { resultLines, openRange } from './plotstyle.js';
 import { runFit, kindOf } from './analyze.js';
@@ -45,7 +45,7 @@ function dayFiles() {
 function summaryOf(row) {
   const f = S.files[row.path];
   const info = row.info || {};
-  const out = { time: row.start.t, saved: row.mtime, from: row.start.from, path: row.path, name: basename(row.path), type: info.type || '…', tag: info.tag, qty: '', value: null, err: null, unit: '', r2: null, status: '', lines: [] };
+  const out = { time: row.start.t, saved: row.mtime, from: row.start.from, path: row.path, name: basename(row.path), type: typeName(info.type) || 'Not read yet', tag: info.tag, qty: '', value: null, err: null, unit: '', r2: null, status: '', lines: [] };
   if (info.error) { out.status = 'unreadable'; return out; }
   if (info.dim === 'scan2d') { out.status = '2D map (not fitted here)'; return out; }
   const fit = f?.fit?.[f.detector];

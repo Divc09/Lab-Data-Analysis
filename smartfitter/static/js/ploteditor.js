@@ -1,7 +1,7 @@
 // Plot editor: in-place series popover, full editor drawer, and syncing of on-plot edits.
 import { call } from './api.js';
 import { S, emit, commit, currentResult, DEFAULT_LAYER_KEYS } from './state.js';
-import { h, mount, icon, seg, select, input, check, field, fmt, num, toast, clone } from './util.js';
+import { h, mount, icon, seg, select, input, check, field, fmt, num, toast, clone, typeName } from './util.js';
 import { PALETTE_OPTIONS, paletteColors, PRESETS, baseStyle, seriesStyle, resultLines } from './plotstyle.js';
 import { currentFigure, plotDiv, kindOf } from './analyze.js';
 import { seriesOptions, filePresentation, updateFilePresentation, comparisonFiles, seriesDetector, defaultLegendKeys, updateAllPresentations } from './seriescontrol.js';
@@ -238,7 +238,7 @@ export function editorPanel(f) {
         f.style = { ...clone(S.settings.plot_style || {}), ...keep, ...axes };
         for (const [k, v] of Object.entries(S.settings.plot_layers || {})) if (kindOf(f) !== 'tt') f.layers[k] = v;
         emit(); } }, 'Reset to my default'),
-      h('button', { class: 'btn sm', title: `Apply this look to every other open ${f.info.type} file`, onclick: () => applyToType(f) }, `Apply to open ${f.info.type} files`)));
+      h('button', { class: 'btn sm', title: `Apply this look to every other open ${typeName(f.info.type)} file`, onclick: () => applyToType(f) }, `Apply to open ${typeName(f.info.type)} files`)));
 }
 
 // Same semantics as the style tools: only the portable look travels (no titles, limits, annotations, series names or
@@ -246,7 +246,7 @@ export function editorPanel(f) {
 function applyToType(f) {
   const targets = Object.values(S.files).filter((o) => o !== f && o.info.type === f.info.type);
   applyStyle(targets, f.style, 'apply style to same type');
-  toast(`Applied this look to ${targets.length} other ${f.info.type} file(s).`, 'ok');
+  toast(`Applied this look to ${targets.length} other ${typeName(f.info.type)} file(s).`, 'ok');
 }
 
 function addDecoration(f, kind, ev) {

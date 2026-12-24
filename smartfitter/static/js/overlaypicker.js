@@ -1,7 +1,7 @@
 // Quick 1D comparison picker shared by Analyze and the navigator.
 import { call } from './api.js';
 import { S, emit, addOverlay, removeOverlay, commit, acquisitionTime, byAcquisition } from './state.js';
-import { h, mount, modal, basename, dirname, toast, fmtDate } from './util.js';
+import { h, mount, modal, basename, dirname, toast, fmtDate, typeName } from './util.js';
 
 export async function browseOverlays(f) {
   const paths = await call('dialog', { kind: 'open_files', title: 'Compare against data files', directory: S.library.folder || dirname(f.path) });
@@ -51,14 +51,14 @@ export async function openOverlayPicker(f) {
           catch (err) { toast(`Cannot compare: ${err.message}`, 'err'); }
           finally { busy = false; draw(); }
         } }),
-      h('div', { style: 'min-width:0;flex:1' }, h('div', { class: 'ellip' }, basename(p)), h('div', { class: 'note ellip' }, [when(p, info), info.type || 'Unknown', dirname(p)].filter(Boolean).join(' · '))),
+      h('div', { style: 'min-width:0;flex:1' }, h('div', { class: 'ellip' }, basename(p)), h('div', { class: 'note ellip' }, [when(p, info), typeName(info.type) || 'Unknown', dirname(p)].filter(Boolean).join(' · '))),
       S.files[p] ? h('span', { class: 'note' }, 'Open') : null)) : h('div', { class: 'note', style: 'padding:12px' }, 'No matching 1D files. Show all experiment types or Browse…'));
     list.scrollTop = top;
     count.textContent = `${rows.length} matching · ${S.overlays.filter((p) => p !== f.path).length} compared`;
   };
   const m = modal(h('div', { class: 'compare-picker' },
     h('div', { class: 'row' }, h('strong', {}, 'Compare with…'), h('span', { class: 'sp' }), h('button', { class: 'btn', onclick: () => m.close() }, 'Done')),
-    h('div', { class: 'note' }, `Overlays on the current Analyze plot. Default: ${f.info.type} files. Selecting a file does not replace the primary file.`),
+    h('div', { class: 'note' }, `Overlays on the current Analyze plot. Default: ${typeName(f.info.type)} files. Selecting a file does not replace the primary file.`),
     search,
     h('div', { class: 'row wrap' }, h('label', { class: 'ck' }, h('input', { type: 'checkbox', onchange: (e) => { allTypes = e.target.checked; draw(); } }), 'Show all experiment types'), h('span', { class: 'sp' }), count),
     list,

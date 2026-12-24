@@ -3,7 +3,7 @@
 
 // Name and unit of the settings worth offering first, in this order. Units are those of the acquisition code.
 const KNOWN = {
-  dd_pulse_count: ['Number of π pulses', ''], pi_pulse_ns: ['π pulse', 'ns'], tau_ns: ['τ', 'ns'],
+  dd_pulse_count: ['Number of π pulses', ''], played_rf_pulse_ns: ['RF pulse played', 'ns'], played_rf_pulse_count: ['RF pulses played', ''], pi_pulse_ns: ['π pulse', 'ns'], tau_ns: ['τ', 'ns'],
   RFAmplitude: ['RF amplitude', 'dBm'], rf_frequency_ghz: ['RF frequency', 'GHz'],
   RF2Amplitude: ['RF2 amplitude', 'dBm'], rf2_frequency_ghz: ['RF2 frequency', 'GHz'], rf2_duration_ns: ['RF2 pulse', 'ns'],
   laser488Power_mW: ['488 nm power', 'mW'], stage_z_um: ['Stage z', 'µm'], stage_x_um: ['Stage x', 'µm'], stage_y_um: ['Stage y', 'µm'],

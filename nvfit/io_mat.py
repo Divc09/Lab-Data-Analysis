@@ -11,6 +11,7 @@ import numpy as np
 from scipy.io import loadmat
 
 from .matlab_objects import decode_loaded
+from .pulse_sequence import describe_sequence, read_sequence
 
 
 DataMode = Literal["contrast", "signal", "reference", "difference", "raw_signal"]
@@ -182,13 +183,16 @@ def infer_experiment_type(
     notes: str = "",
     parameter: str = "",
     identifier: str = "",
+    played: dict | None = None,
 ) -> str:
     """Experiment type from the file's own metadata first; the file name is only a fallback.
 
     Order: (1) time-trace / DEER descriptions in the saved metadata, (2) stage axes (a stage scan is a
     LineScan/map whatever its name says), (3) sequence keywords in the saved scan notes / axis names,
-    (4) sequence keywords in the file name (legacy files without notes), (5) generic axis names
-    ("frequency" -> ODMR, "duration" -> Rabi), (6) LineScan.  Previously the file name was mixed into
+    (4) the pulse sequence that ran (``played``, see pulse_sequence.describe_sequence): a swept RF pulse is a
+    Rabi scan; anything else its notes do not name (pi-pulse checks, pulse trains, laser timing) is a
+    CustomSequence, (5) sequence keywords in the file name (files without a saved sequence), (6) generic axis
+    names ("frequency" -> ODMR, "duration" -> Rabi), (7) LineScan.  Previously the file name was mixed into
     one keyword search, so a stage scan named e.g. "...AfterODMR..." or "..._After488_T1_..." was
     loaded as ODMR or T1.
     """
@@ -205,6 +209,11 @@ def infer_experiment_type(
         return from_meta
 
     from_name = _sequence_type_from_text(file_name)
+    if played and played.get("swept"):
+        shape = played.get("type")
+        if shape == "Rabi" or (shape and (shape == from_name or not notes.strip())):
+            return shape
+        return "CustomSequence"
     if from_name:
         return from_name
 
@@ -298,6 +307,10 @@ def _plot_only_scan_type(experiment_type: str) -> bool:
     return experiment_type in {"LineScan", "Scan2D", "DEERPosition"}
 
 
+# Experiments whose pulses hold no refocusing train.
+_NO_REFOCUSING = {"LineScan", "Scan2D", "TimeTrace", "ODMR", "Rabi", "Ramsey", "T1"}
+
+
 def _finalize_trace(
     *,
     mat_path: Path,
@@ -323,6 +336,10 @@ def _finalize_trace(
     signal_full = np.asarray(signal, dtype=float).copy()
     reference_full = np.asarray(reference, dtype=float).copy()
     y_full = np.asarray(y, dtype=float).copy()
+
+    if metadata and experiment_type in _NO_REFOCUSING:
+        # A name such as "D2_XY1" is a spot label, not a decoupling sequence.
+        metadata = {k: v for k, v in metadata.items() if k not in ("sequence_name", "dd_pulse_count")}
 
     lengths = [len(x_ns), len(y), len(signal), len(reference)]
     if raw_x is not None:
@@ -437,6 +454,8 @@ def _finalize_trace(
     metadata_out = dict(metadata or {})
     if experiment_type == "TimeTrace":
         fit_allowed = len(x_ns) > 3
+    elif experiment_type == "CustomSequence":
+        fit_allowed = False  # no model follows from the sequence; one can still be chosen
     metadata_out.setdefault("x_min_ns", float(np.min(x_ns)))
     metadata_out.setdefault("x_max_ns", float(np.max(x_ns)))
     try:
@@ -1418,12 +1437,23 @@ def _load_snapshot_run(
     ) = _extract_complete_iteration_contrast_stats(data, len(scan_vectors[0]) if scan_vectors else 0)
     metadata.update(contrast_meta)
 
+    played = describe_sequence(read_sequence(raw))
+    if played["rf_ns"]:
+        metadata["played_rf_pulses_ns"] = played["rf_ns"]
+        metadata["played_rf_pulse_count"] = len(played["rf_ns"])
+        if len({round(v, 3) for v in played["rf_ns"]}) == 1 and played["type"] != "Rabi":
+            metadata["played_rf_pulse_ns"] = played["rf_ns"][0]  # one length for all of them, and not the swept one
+        if played["refocusing"] and played["type"] == "DynamicDecoupling":
+            metadata.setdefault("dd_pulse_count", played["refocusing"])
+    if played["swept_label"]:
+        metadata["swept_pulse"] = played["swept_label"]
     exp_type = infer_experiment_type(
         mat_path.name,
         scan_types=scan_axes,
         notes=str(metadata.get("scan_notes", notes)),
         parameter=parameter,
         identifier=identifier,
+        played=played,
     )
 
     if analysis is not None and analysis_dim in (1, 2):

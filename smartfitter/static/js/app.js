@@ -2,7 +2,7 @@
 import { call, onBusy, busyState } from './api.js';
 import { S, emit, subscribe, active, openFile, reloadFile, followFinalFile, undo, redo, canUndo, canRedo, sessionDoc, applySession, detLabel, addOverlay, removeOverlay, addCompareItem, compareFile, isDirty, markClean, commit, commitFigure, byAcquisition, acquisitionTime, useCustomCompare } from './state.js';
 import { filePresentation, makePrimary } from './seriescontrol.js';
-import { h, mount, icon, toast, modal, contextMenu, fmt, fmtTime, fmtDate, basename, dirname, tag, debounce, statusLine, reportError, isCheckpoint, runFamily } from './util.js';
+import { h, mount, icon, toast, modal, contextMenu, fmt, fmtTime, fmtDate, basename, dirname, tag, typeName, debounce, statusLine, reportError, isCheckpoint, runFamily } from './util.js';
 import { renderAnalyze, renderInspector, runFit, runFitScoped, saveResults, copyFigure, resetView, ALT_TABS, kindOf, currentFigure } from './analyze.js';
 import { renderCompare, hasCompareTrend, hasCompareOverlay, saveCompareTrend, copyCompareOverlay } from './compare.js';
 import { renderFigure, exportFigure } from './figure.js';
@@ -221,7 +221,7 @@ function fileMatches(p, info) {
   const words = lib.filter.toLowerCase().split(/\s+/).filter(Boolean);
   const meta = listedFile(p);
   const date = meta ? new Date(rowTime(meta) * 1000).toLocaleDateString('sv-SE') : '';
-  const hay = `${basename(p)} ${dirname(p)} ${info.type || ''} ${info.tag || ''} ${info.dim || ''} ${date} ${meta ? fmtDate(rowTime(meta)) : ''} ${(Array.isArray(info.detectors) ? info.detectors.length : info.detectors) > 1 ? 'dual detector2' : ''}`.toLowerCase();
+  const hay = `${basename(p)} ${dirname(p)} ${info.type || ''} ${info.tag || ''} ${info.dim || ''} ${info.notes || ''} ${date} ${meta ? fmtDate(rowTime(meta)) : ''} ${(Array.isArray(info.detectors) ? info.detectors.length : info.detectors) > 1 ? 'dual detector2' : ''}`.toLowerCase();
   return words.every((w) => hay.includes(w));
 }
 
@@ -476,7 +476,7 @@ Click to open · drag onto the Compare set, Figure panels or the plot`, style: S
       filterEl,
       h('div', { class: 'g2' },
         h('select', { class: 'field', id: 'lib-type', title: 'Filter by experiment type', 'aria-label': 'Filter experiment type', onchange: (e) => { lib.type = e.target.value; saveLibraryPrefs(); renderLibList(); } },
-          [['all', 'All types'], ...types.map((t) => [t, t])].map(([v, text]) => h('option', { value: v, selected: lib.type === v }, text))),
+          [['all', 'All types'], ...types.map((t) => [t, typeName(t)])].map(([v, text]) => h('option', { value: v, selected: lib.type === v }, text))),
         h('select', { class: 'field', id: 'lib-sort', title: 'Sort / group files', 'aria-label': 'Sort files', onchange: (e) => { lib.sort = e.target.value; saveLibraryPrefs(); renderLibList(); } },
           [['date', 'Newest first'], ['name', 'Name A–Z'], ['type', 'By type']].map(([v, text]) => h('option', { value: v, selected: lib.sort === v }, text)))),
       h('div', { class: 'row wrap', style: 'gap:6px' }, chips.map(([k, l]) => h('button', { class: `chip sm ${lib.chip === k ? 'on' : ''}`, onclick: () => { lib.chip = k; saveLibraryPrefs(); renderLibrary(); } }, l)),
@@ -613,7 +613,7 @@ function renderLibList() {
     const rows = [...files.filter((f) => !(isCheckpoint(f.name) && finals.has(runFamily(f.name)))).map((f) => ({ f, t: rowTime(f) })), ...runs.map((r) => ({ run: r, t: Math.max(...r.g.files.map(rowTime)) }))];
     if (lib.sort === 'date') rows.sort((a, b) => b.t - a.t);
     rows.forEach(({ f, run, t }) => {
-      const group = run ? (lib.sort === 'date' ? fmtDate(t) : 'Rehone runs') : lib.sort === 'type' ? lib.peeks[f.path]?.type || 'Scanning…' : lib.sort === 'name' ? '' : fmtDate(t);
+      const group = run ? (lib.sort === 'date' ? fmtDate(t) : 'Rehone runs') : lib.sort === 'type' ? typeName(lib.peeks[f.path]?.type) || 'Scanning…' : lib.sort === 'name' ? '' : fmtDate(t);
       if (group && group !== lastDay) { out.push(h('div', { class: 'lbl', style: 'padding:8px 8px 2px;font-size:10px' }, group)); lastDay = group; }
       if (run) {
         out.push(rehoneRow(run.g, run.kids));

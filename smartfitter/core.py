@@ -168,7 +168,8 @@ SETTINGS_DIR = (Path.home() / "Library" / "Application Support" / "SmartFitter" 
                 else Path(os.environ.get("APPDATA", str(Path.home()))) / "SmartFitter")
 SETTINGS_PATH = SETTINGS_DIR / "settings.json"
 PEEK_CACHE_NAME = "peek_cache.json"
-PEEK_CACHE_MAX = 5000
+PEEK_CACHE_MAX = 20000
+PEEK_VERSION = 2  # raise it when a file's description changes, so stored ones are read again
 MODES = ("contrast", "signal", "reference", "difference")
 FWHM_PER_SIGMA = 2.0 * math.sqrt(2.0 * math.log(2.0))
 
@@ -280,6 +281,7 @@ TYPE_TAGS = {
     "LineScan": "Z",
     "Scan2D": "XY",
     "TimeTrace": "TT",
+    "CustomSequence": "SEQ",
 }
 
 
@@ -380,6 +382,11 @@ class Workspace:
                 self._cache.pop(next(iter(self._cache)))
         return ds
 
+    def parsed(self, path: str) -> dict:
+        """The raw variables of a file, from memory when it was just opened."""
+        p = Path(path)
+        return self._parsed(str(p), _file_stamp(p.stat()))
+
     def _parsed(self, p: str, stamp) -> dict:
         """Parsed .mat contents shared by all observables of one file version (Contrast, Signal, ... each
         used to re-read and re-parse the whole file). A few recent files only: parsed maps can be large."""
@@ -429,7 +436,7 @@ class Workspace:
         with self._lock:
             rec = self._disk_cache().get(key)
         if (rec and rec.get("mtime_ns") == mtime and rec.get("size") == size and rec.get("ino") == ino
-                and isinstance(rec.get("info"), dict) and "started" in rec["info"]):  # older records lack the start time
+                and isinstance(rec.get("info"), dict) and rec.get("v") == PEEK_VERSION):
             self._peek[key] = (stamp, rec["info"])
             return rec["info"]
         info: dict[str, Any] = {"path": str(p), "name": p.name, "mtime": mtime / 1e9, "size": p.stat().st_size, "stage": None, "started": None}
@@ -455,6 +462,7 @@ class Workspace:
                         else ""
                     ),
                     "reference_only": bool(meta.get("reference_only")),
+                    "notes": str(meta.get("scan_notes") or meta.get("notes") or "")[:300],
                 }
             )
         except Exception as exc:  # unreadable/unsupported file: keep it visible with the reason
@@ -463,7 +471,7 @@ class Workspace:
         with self._lock:
             cache = self._disk_cache()
             cache.pop(key, None)
-            cache[key] = {"mtime_ns": mtime, "size": size, "ino": ino, "info": json.loads(json.dumps(clean(info)))}
+            cache[key] = {"v": PEEK_VERSION, "mtime_ns": mtime, "size": size, "ino": ino, "info": json.loads(json.dumps(clean(info)))}
             while len(cache) > PEEK_CACHE_MAX:
                 cache.pop(next(iter(cache)))
             self._disk_dirty = True
@@ -589,6 +597,12 @@ def reference_only(tr: ExperimentTrace) -> bool:
     return False
 
 
+def swept_axis(tr: ExperimentTrace) -> str:
+    """The axis name; a custom sequence names what it swept, where the scan only says "duration"."""
+    name = (tr.metadata or {}).get("swept_pulse")
+    return name if name and tr.experiment_type == "CustomSequence" and tr.x_label.strip().lower() == "duration" else tr.x_label
+
+
 def describe(ds: ExperimentDataset, tr: ExperimentTrace) -> dict:
     meta = tr.metadata or {}
     ref_only = reference_only(tr)
@@ -605,7 +619,7 @@ def describe(ds: ExperimentDataset, tr: ExperimentTrace) -> dict:
             "dim": tr.scan_dim,
             "fit_allowed": bool(tr.fit_allowed) or tr.experiment_type == "TimeTrace",
             "axes": list(tr.scan_axes),
-            "x_label": tr.x_label,
+            "x_label": swept_axis(tr),
             "raw_x_label": tr.raw_x_label,
             "x_unit": meta.get("x_unit"),
             "axis_units": meta.get("axis_units") if isinstance(meta.get("axis_units"), dict) else None,
@@ -825,7 +839,24 @@ def trace_payload(ws: Workspace, path: str, detector: str | None, mode: str, pro
     )
     if tr.experiment_type == "TimeTrace":
         out["time"] = _time_trace_extras(tr)
+    elif tr.scan_dim == "time":
+        out["level"] = mean_level(x, y, None if plot_its is None else plot_its[:, indices], proc)
     return clean(out)
+
+
+def mean_level(x, y, matrix, proc: dict | None) -> dict | None:
+    """Mean over the scan points (range and exclusions applied); its error from how the iterations' means scatter."""
+    use = selected_samples(x, y, proc)
+    if not len(use):
+        return None
+    out = {"mean": float(np.mean(np.asarray(y, float)[use])), "sem": None, "points": int(len(use)), "iterations": None}
+    if matrix is not None:
+        means = np.mean(np.asarray(matrix, float)[use], axis=0)
+        means = means[np.isfinite(means)]
+        out["iterations"] = int(len(means))
+        if len(means) > 1:
+            out["sem"] = float(np.std(means, ddof=1) / np.sqrt(len(means)))
+    return out
 
 
 def light_of(tr: ExperimentTrace) -> dict | None:
