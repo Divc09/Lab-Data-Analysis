@@ -110,7 +110,7 @@ function fitNames(data, layout, auto, room) {
   }
 }
 
-// A box that cannot avoid the data inside the axes goes in a strip above them (results as a single line).
+// A box that cannot avoid the data inside the axes goes in a strip above them (results side by side, in as many rows as they need).
 const CROWDED = 1.5;
 
 export function autoPlace(fig, width, height) {
@@ -137,8 +137,8 @@ export function autoPlace(fig, width, height) {
   const crowded = (list) => !list.length || Math.min(...list.map((c) => c.hits)) > CROWDED;
   const flat = legend?.row && legend.row.w < pw ? legend.row : null;
   const above = legend && crowded(L) && (flat || legend).h < height * 0.3;
-  const oneLine = results && { ...results, text: lines(results.text).join('   ') };
-  const lineSize = results && annotationSize(oneLine), resultsAbove = results && crowded(R) && lineSize.w < pw;
+  const oneLine = results && { ...results, text: sideBySideRows(results, pw) };
+  const lineSize = results && annotationSize(oneLine), resultsAbove = results && crowded(R) && lineSize.w < pw && lineSize.h < height * 0.2;
   if (above || resultsAbove) {
     if (!above && legend) place(layout.legend, L[0]);
     if (!resultsAbove && results) place(results, R[0]);
@@ -153,6 +153,16 @@ export function autoPlace(fig, width, height) {
   if (legend) place(layout.legend, best.legend);
   if (results) place(results, best.results);
   return fig;
+}
+// The lines of the results joined into rows no wider than the plot.
+function sideBySideRows(results, pw) {
+  const rows = [];
+  for (const line of lines(results.text)) {
+    const joined = rows.length ? `${rows.at(-1)}   ${line}` : line;
+    if (rows.length && annotationSize({ ...results, text: joined }).w < pw) rows[rows.length - 1] = joined;
+    else rows.push(line);
+  }
+  return rows.join('<br>');
 }
 // Legend right-aligned and results left-aligned above the axes: side by side when they fit, otherwise stacked.
 function strip(fig, { width, height, pw, m, base, legend, flat, results, oneLine, lineSize }) {
