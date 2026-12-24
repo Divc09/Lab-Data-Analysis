@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from . import core
+from .files import write_file
 
 if getattr(sys, "frozen", False):  # PyInstaller build: data files live under sys._MEIPASS
     _BUNDLE = Path(getattr(sys, "_MEIPASS", Path(sys.executable).parent))
@@ -229,14 +230,12 @@ class Api:
 
     @core.plain_endpoint
     def write_text(self, path: str, text: str) -> str:
-        Path(path).parent.mkdir(parents=True, exist_ok=True)
-        Path(path).write_text(text, encoding="utf-8")
+        write_file(path, text)
         return path
 
     @core.plain_endpoint
     def write_data_url(self, path: str, data: str) -> str:
-        Path(path).parent.mkdir(parents=True, exist_ok=True)
-        Path(path).write_bytes(base64.b64decode(data.split(",", 1)[-1]))
+        write_file(path, base64.b64decode(data.split(",", 1)[-1]))
         return path
 
     @core.plain_endpoint
@@ -276,9 +275,7 @@ class Api:
                 doc["sources"][src] = source_descriptor(src, path)
             except OSError:
                 pass
-        tmp = Path(path).with_suffix(".tmp")
-        tmp.write_text(json.dumps(core.clean(doc), indent=2), encoding="utf-8")
-        os.replace(tmp, path)
+        write_file(path, json.dumps(core.clean(doc), indent=2))
         core.remember("recent_files", path)
         return path
 

@@ -21,6 +21,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -55,6 +56,7 @@ from nvfit.ramsey import fit_ramsey_physics_first
 from nvfit.scan_spots import detect_fluorescent_spots
 from nvfit import planning, pro_batch
 
+from .files import publish, write_file
 from .params import param_meta
 
 
@@ -1662,10 +1664,11 @@ def _merge_csv(path: Path, old: list[dict]) -> list[dict]:
     for c in cols:
         if c not in names:
             names.append(c)
-    with path.open("w", newline="", encoding="utf-8") as fh:
-        wr = csv.DictWriter(fh, fieldnames=names, restval="")
-        wr.writeheader()
-        wr.writerows(merged)
+    text = io.StringIO(newline="")
+    wr = csv.DictWriter(text, fieldnames=names, restval="")
+    wr.writeheader()
+    wr.writerows(merged)
+    write_file(path, text.getvalue().encode("utf-8"))
     return merged
 
 
@@ -2028,8 +2031,16 @@ def export_results(ws: Workspace, req: dict) -> dict:
             validation = validate_analysis(ws, envelope)
             if not validation["fresh"]:
                 raise ValueError("Export source changed; reload before saving. " + validation["reason"])
-    out_dir = Path(req["output_dir"])
-    out_dir.mkdir(parents=True, exist_ok=True)
+    folder = Path(req["output_dir"])
+    # Build everything first, then swap it in: an error on the way leaves earlier exports untouched.
+    with tempfile.TemporaryDirectory(prefix="smartfitter_export_") as stage:
+        staged, warnings = _export_files(ws, req, Path(stage))
+        written = publish([Path(p) for p in staged], folder)
+    return {"written": [str(p) for p in written], "folder": str(folder), "warnings": warnings}
+
+
+def _export_files(ws: Workspace, req: dict, out_dir: Path) -> tuple[list[str], list[str]]:
+    """Write every requested export into ``out_dir``; returns the files and any warnings."""
     stem = req["stem"]
     written = []
     warnings: list[str] = []
@@ -2293,4 +2304,4 @@ def export_results(ws: Workspace, req: dict) -> dict:
             p = out_dir / f"{stem}{name}"
             p.write_text(text, encoding="utf-8")
             written.append(str(p))
-    return {"written": written, "folder": str(out_dir), "warnings": warnings}
+    return written, warnings
