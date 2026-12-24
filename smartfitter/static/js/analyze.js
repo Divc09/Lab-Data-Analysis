@@ -1602,17 +1602,43 @@ function statsTab(f) {
     field('Time unit', seg([['s', 'Seconds'], ['min', 'Minutes']], tt.unit, (v) => { tt.unit = v; f.xrange = null; emit(); })));
 }
 
+// What repeats in the trace, in words and numbers.
+export function periodicFindings(f, results) {
+  const period = (s) => (s < 1 ? `${fmt(s * 1000, 4)} ms` : s < 600 ? `${fmt(s, 4)} s` : `${fmt(s / 60, 4)} min`);
+  const rows = results.flatMap(([det, r]) => (r.tones || []).map((t) => [det, t]));
+  const unjudged = results.some(([, r]) => r.judged === false);
+  const dark = Math.max(0, ...results.map(([, r]) => r.trimmed || 0));
+  return h('div', { style: 'display:flex;flex-direction:column;gap:6px' },
+    rows.length ? h('table', { class: 'tbl' }, h('tr', {}, ['Detector', 'Repeats every', 'Frequency', 'Amplitude', 'Chance'].map((t) => h('th', {}, t))),
+      rows.map(([det, t]) => h('tr', {}, h('td', { class: 'txt' }, detLabel(f, det)), h('td', {}, period(t.period_s)), h('td', {}, `${fmt(t.freq_hz, 5)} Hz`),
+        h('td', {}, t.relative == null ? fmt(t.amplitude, 3) : `± ${fmt(100 * t.relative, 3)} %`), h('td', {}, t.false_alarm < 1e-4 ? '< 0.01 %' : `${fmt(100 * t.false_alarm, 2)} %`))))
+      : h('div', {}, unjudged ? 'Too few samples to judge what repeats (at least 50 are needed).' : 'Nothing repeats beyond what noise and drift explain.'),
+    h('div', { class: 'note' }, `Power is the share of the variance at each frequency. Peaks are judged against the noise around them, so drift does not count, and must complete at least 5 cycles and be there in both halves of the trace. Anything faster than half the sampling rate (${fmt(results[0]?.[1]?.nyquist_hz, 3)} Hz) shows up at a false, lower frequency.${dark ? ` ${dark} dark sample${dark > 1 ? 's' : ''} at the ends left out.` : ''}`));
+}
+
+// Log axis from just below the typical noise to just above the highest curve; single deep nulls do not stretch it.
+export function powerRange(traces) {
+  const all = traces.flatMap((t) => t.y).filter((v) => v > 0).sort((a, b) => a - b);
+  if (!all.length) return [-4, 0];
+  return [Math.log10(all[Math.floor(all.length * 0.03)]) - 0.3, Math.min(0, Math.log10(all[all.length - 1])) + 0.15];
+}
+
 async function showPeriodogram(f) {
   const { modal } = await import('./util.js');
   const div = h('div', { style: 'height:360px' });
-  const m = modal(h('div', { style: 'padding:14px;display:flex;flex-direction:column;gap:8px' }, h('div', { style: 'font-weight:600' }, `Lomb–Scargle periodogram · ${f.info.name}`), div));
+  const found = h('div');
+  const m = modal(h('div', { style: 'padding:14px;display:flex;flex-direction:column;gap:8px' }, h('div', { style: 'font-weight:600' }, `Lomb–Scargle periodogram · ${f.info.name}`), div, found));
   m.box.style.width = 'min(900px,94vw)';
-  const data = [];
+  const data = [], results = [];
   for (const [i, det] of f.info.detectors.entries()) {
     const r = await call('periodogram', { path: f.path, detector: det, mode: f.mode }, { label: 'Periodogram' });
-    data.push({ type: 'scatter', mode: 'lines', x: r.freq_hz.map((v) => v * 1000), y: r.power, name: detLabel(f, det), line: { width: 1.2, color: ['#1F5FBF', '#0E8A7E'][i] } });
+    results.push([det, r]);
+    const color = ['#1F5FBF', '#0E8A7E'][i];
+    data.push({ type: 'scatter', mode: 'lines', x: r.freq_hz, y: r.power, name: detLabel(f, det), line: { width: 1.2, color } });
+    if (r.threshold) data.push({ type: 'scatter', mode: 'lines', x: r.freq_hz, y: r.threshold, name: '1 % chance level', line: { width: 1, dash: 'dot', color }, hoverinfo: 'skip' });
   }
-  Plotly.newPlot(div, data, { margin: { l: 60, r: 10, t: 10, b: 50 }, xaxis: { title: { text: 'Frequency [mHz]' }, type: 'log', showline: true, mirror: true, ticks: 'outside' }, yaxis: { title: { text: 'Normalized power' }, showline: true, mirror: true, ticks: 'outside' }, font: { family: 'Arial', size: 12 } }, { displayModeBar: false, responsive: true });
+  mount(found, periodicFindings(f, results));
+  Plotly.newPlot(div, data, { margin: { l: 60, r: 10, t: 10, b: 50 }, xaxis: { title: { text: 'Frequency [Hz]' }, exponentformat: 'power', type: 'log', showline: true, mirror: true, ticks: 'outside' }, yaxis: { title: { text: 'Share of variance' }, type: 'log', range: powerRange(data), exponentformat: 'power', showline: true, mirror: true, ticks: 'outside' }, font: { family: 'Arial', size: 12 } }, { displayModeBar: false, responsive: true });
 }
 
 // ---- 2D: Map tab

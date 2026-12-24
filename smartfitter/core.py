@@ -1601,26 +1601,37 @@ def time_stats(ws: Workspace, path: str, mode: str, windows: dict) -> dict:
 
 
 def periodogram(ws: Workspace, path: str, detector: str, mode: str) -> dict:
-    """Lomb–Scargle power for unevenly sampled time traces (no resampling)."""
-    from scipy.signal import lombscargle
+    """Lomb–Scargle power of an unevenly sampled time trace, and the tones that stand out from its noise."""
+    from nvfit import periodicity
 
     tr = ws.trace(path, detector, mode)
     x, y = np.asarray(tr.x_ns, float), np.asarray(tr.y, float)
     ok = np.isfinite(x) & np.isfinite(y)
     x, y = x[ok], y[ok]
+    trimmed, middle = 0, float(np.median(y)) if len(y) else 0.0
+    if mode in ("signal", "reference") and middle > 0:
+        # Light switched on late or off early: that edge spreads power over every frequency and hides real tones.
+        lit = np.flatnonzero(y > 0.3 * middle)
+        trimmed = len(y) - (lit[-1] - lit[0] + 1)
+        x, y = x[lit[0]:lit[-1] + 1], y[lit[0]:lit[-1] + 1]
     steps = np.diff(np.unique(x))
     if len(x) < 4 or len(steps) < 3:
         raise ValueError(f"A periodogram needs at least 4 samples at distinct times; this trace has {len(steps) + 1 if len(x) else 0}.")
     if float(np.ptp(y)) <= np.finfo(float).eps * max(1.0, float(np.max(np.abs(y)))):
         raise ValueError("The signal is constant, so it has no periodic content to show.")
-    y = y - np.mean(y)
     span = float(x.max() - x.min())
     dt = float(np.median(steps))  # spacing between distinct timestamps; duplicates would give zero
     if 1.0 / span >= 0.5 / dt:
         raise ValueError("The trace is too short for its sampling: the lowest resolvable frequency is not below Nyquist.")
-    f = np.linspace(1.0 / span, 0.5 / dt, 2000)
-    p = lombscargle(x, y, 2 * np.pi * f, normalize=True)
-    return clean({"freq_hz": arr(f), "power": arr(p), "nyquist_hz": 0.5 / dt})
+    if len(x) < 50:  # too few frequencies to know the noise level: show the power, judge nothing
+        step = 1.0 / (periodicity.OVERSAMPLE * span)
+        n = int(0.5 / dt / step)
+        p = periodicity.power(x - x.min(), y - np.mean(y), step, n)[periodicity.OVERSAMPLE - 1:]
+        f = step * np.arange(periodicity.OVERSAMPLE, n + 1)
+        return clean({"freq_hz": arr(f), "power": arr(p), "threshold": None, "nyquist_hz": 0.5 / dt, "tones": [], "judged": False, "trimmed": trimmed})
+    out = periodicity.analyse(x, y)
+    f, p, level = periodicity.thin(out["freq_hz"], out["power"], out["threshold"])
+    return clean({**out, "freq_hz": arr(f), "power": arr(p), "threshold": arr(level), "judged": True, "mean": float(np.mean(y)), "trimmed": trimmed})
 
 
 # ---------------------------------------------------------------------------
