@@ -290,6 +290,11 @@ function addDecoration(f, kind, ev) {
   toast('Added. Drag it on the plot, or edit it in Text & results.');
 }
 
+// What a trace is, so that data and fit rows with the same long file name can be told apart.
+const SERIES_KIND = { data: 'Data', fit: 'Fit', band: 'Uncertainty band', conf: 'Fit confidence band', smooth: 'Smoothed', envelope: 'Envelope', iter: 'Iterations', iterFits: 'Iteration fits',
+  meanSd: 'Mean ± SD', picked: 'Picked peaks', ov: 'Compared data', ovfit: 'Compared fit', ovband: 'Compared uncertainty', oviter: 'Compared iterations' };
+const seriesKind = (key) => SERIES_KIND[key.split(':')[0]] || '';
+
 function seriesTab(f) {
   const st = baseStyle(f.style);
   const list = seriesList(f);
@@ -301,7 +306,8 @@ function seriesTab(f) {
       const o = f.style.series?.[s.key] || {};
       return h('div', { class: 'srow', style: cols },
         h('button', { class: 'swatch', style: `background:${o.color || s.color};width:22px;height:18px`, title: 'Colour, line, marker and width for this series', 'aria-label': `Style ${s.name}`, onclick: (e) => openSeriesEditor(f, s.key, e.clientX - 330, e.clientY) }),
-        input(o.name ?? s.name, (v) => updSeries(f, s.key, { name: v }), { style: 'height:26px', 'aria-label': `Label for ${s.name}` }),
+        h('div', { style: 'min-width:0' }, h('div', { style: 'font-size:11px;color:var(--text2);margin-bottom:2px' }, seriesKind(s.key)),
+          input(o.name ?? s.name, (v) => updSeries(f, s.key, { name: v }), { style: 'height:26px;width:100%', title: o.name ?? s.name, 'aria-label': `Label for ${s.name}` })),
         h('input', { type: 'checkbox', checked: o.visible !== false, title: 'Draw on the plot', 'aria-label': `Show ${s.name} on plot`, onchange: (e) => updSeries(f, s.key, { visible: e.target.checked }) }),
         h('input', { type: 'checkbox', checked: o.legend !== false, title: 'List in the legend', 'aria-label': `Show ${s.name} in legend`, onchange: (e) => updSeries(f, s.key, { legend: e.target.checked }) }),
         h('div', { class: 'row', style: 'gap:2px' }, [-1, 1].map((direction) => h('button', { class: 'btn sm', title: direction < 0 ? 'Move up' : 'Move down', onclick: () => {

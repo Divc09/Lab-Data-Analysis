@@ -108,6 +108,15 @@ export function fmtDate(sec) {
   return d.toLocaleDateString([], { month: 'short', day: 'numeric' });
 }
 export const basename = (p) => (p || '').split(/[\\/]/).pop();
+// Names cut in the middle to about `max` characters, longer where needed so that different names stay different.
+export function shortNames(names, max = 26) {
+  const cut = (n, m) => (n.length <= m ? n : `${n.slice(0, Math.ceil((m - 1) * 0.55))}…${n.slice(-Math.floor((m - 1) * 0.45))}`);
+  const all = [...new Set(names)];
+  for (let m = max; ; m += 4) {
+    const short = new Map(all.map((n) => [n, cut(n, m)]));
+    if (new Set(short.values()).size === all.length) return names.map((n) => short.get(n));
+  }
+}
 export const dirname = (p) => { const parts = (p || '').split(/[\\/]/); parts.pop(); return parts.join('\\'); };
 export const stem = (p) => basename(p).replace(/\.[^.]+$/, '');
 export const clone = (o) => (o === undefined ? undefined : JSON.parse(JSON.stringify(o)));

@@ -1037,10 +1037,12 @@ const WATCH_RETRIES = 5;
 
 boot();
 
-// Short visible identity for rail badges: the distinguishing tail of the file name (e.g. a time stamp), since
-// several open files of one type would otherwise be identical badges.
+// Short visible identity for rail badges, since several open files of one type would otherwise be identical badges:
+// the time stamp in the file name (0914_1613_… or …_20260324_044350), else the tail of the name.
 function railId(p) {
   const name = basename(p).replace(/\.mat$/i, '').replace(/__?checkpoint\d*$/i, '·cp');
+  const stamp = name.match(/^\d{4}_([01]\d|2[0-3])([0-5]\d)(?!\d)/) || name.match(/20\d{6}[_-]?([01]\d|2[0-3])([0-5]\d)\d{2}(?!\d)/);
+  if (stamp) return `${stamp[1]}:${stamp[2]}${name.endsWith('·cp') ? '·cp' : ''}`;
   const parts = name.split(/[_\s-]+/).filter(Boolean);
   const tail = parts[parts.length - 1] || name;
   return (tail.length > 7 ? tail.slice(-7) : tail);

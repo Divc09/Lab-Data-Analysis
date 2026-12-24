@@ -4,7 +4,7 @@ import { call } from './api.js';
 import { S, emit, openFile, detLabel, compareFile, addCompareItem, refreshCompareItems, resultFreshness, recordResult, envelopeFor, reloadCompareItem, active, commit, removeOverlay, currentResult, acquisitionTime } from './state.js';
 import { comparisonFiles, seriesDetector, filePresentation, fitAllSeries } from './seriescontrol.js';
 import { openOverlayPicker } from './overlaypicker.js';
-import { h, mount, seg, select, input, field, fmt, toast, modal, basename, tag, num, trendStats, fmtTime, fmtDate, clone } from './util.js';
+import { h, mount, seg, select, input, field, fmt, toast, modal, basename, tag, num, trendStats, fmtTime, fmtDate, clone, shortNames } from './util.js';
 import { PALETTES, baseStyle, friendlyAxis, MODE_LABEL } from './plotstyle.js';
 import { copyText, renderImage, copyImage } from './export.js';
 import { resultLines } from './plotstyle.js';
@@ -32,16 +32,19 @@ const itemLabel = (id) => {
       : '';
   return `${basename(f.path).replace(/\.mat$/i, '')} · ${detLabel(f, f.detector)} · ${MODE_LABEL[f.mode] || f.mode}${detail}`;
 };
-const overlayLabel = (id) => {
-  const f = compareFile(id);
-  if (!f) return itemLabel(id);
-  const name = basename(f.path).replace(/\.mat$/i, '');
-  const variant =
-    C().set.filter((key) => {
-      const o = compareFile(key);
-      return o?.path === f.path && o.detector === f.detector && o.mode === f.mode;
-    }).length > 1;
-  return `${name.length > 22 ? name.slice(0, 20) + '…' : name} · ${detLabel(f, f.detector).replace(/^Detector /, 'D')} · ${MODE_LABEL[f.mode] || f.mode}${variant ? ` · b${f.proc?.bin || 1}/s${f.proc?.smooth || 1}` : ''}`;
+// Legend names: the file, plus only what differs within the set (detector, observable, processing).
+const overlayLabels = (ids, max) => {
+  const files = ids.map(compareFile);
+  const names = shortNames(files.map((f, i) => basename(f?.path || ids[i]).replace(/\.mat$/i, '')), max);
+  const differ = (key) => new Set(files.map((f) => f?.[key])).size > 1;
+  const detectors = differ('detector'), modes = differ('mode');
+  return new Map(ids.map((id, i) => {
+    const f = files[i];
+    if (!f) return [id, names[i]];
+    const variant = files.filter((o) => o?.path === f.path && o.detector === f.detector && o.mode === f.mode).length > 1;
+    return [id, [names[i], detectors && detLabel(f, f.detector).replace(/^Detector /, 'D'), modes && (MODE_LABEL[f.mode] || f.mode),
+      variant && `b${f.proc?.bin || 1}/s${f.proc?.smooth || 1}`].filter(Boolean).join(' · ')];
+  }));
 };
 
 const compareSpec = (f) =>
@@ -230,7 +233,8 @@ export function renderCompare(root) {
   }
   // Plots are drawn as soon as they are mounted, before layout; Plotly's `responsive` only follows window resizes, so a
   // ResizeObserver refits them to their cards (they were stuck at a default ~350 px width).
-  const fitToCard = (el) => { new ResizeObserver(() => { if (el.data && el.clientWidth > 40 && el.clientHeight > 40) Plotly.Plots.resize(el); }).observe(el); return el; };
+  // The redraw places the legend for the new size; resize alone leaves it where the old size put it, on the data.
+  const fitToCard = (el) => { new ResizeObserver(() => { if (el.data && el.clientWidth > 40 && el.clientHeight > 40) Plotly.Plots.resize(el).then(() => Plotly.redraw(el)); }).observe(el); return el; };
   overlayEl = overlayEl || fitToCard(h('div', { class: 'plot' }));
   trendEl = trendEl || fitToCard(h('div', { class: 'plot' }));
   const fitted = set.filter((p) => freshResult(p));
@@ -255,7 +259,7 @@ export function renderCompare(root) {
         h('input', { type: 'checkbox', checked: !c.hidden.includes(p), onchange: (e) => { c.hidden = e.target.checked ? c.hidden.filter((q) => q !== p) : [...c.hidden, p]; emit(); } }),
         h('span', { style: `width:12px;height:12px;border-radius:3px;flex:none;background:${c.hidden.includes(p) ? '#3A4250' : colorOf(p, i)}` }),
         h('div', { style: 'min-width:0;flex:1' }, h('div', { class: 'fname ellip', title: itemPath(p) }, itemLabel(p)),
-          h('div', { class: 'sub ellip' }, r ? `${c.param}: ${tv ? displayValue(tv.v, tv.e, trendNativeUnit([p], c.param)).withUnit : '–'} · R² ${fmt(r.r2, 3)}${r.status !== 'PASS' ? ' · ' + r.status : ''}${shTxt}` : `${c.results[p] ? 'STALE — refit · ' : ''}${detLabel(f,f.detector)} · ${MODE_LABEL[f.mode]}${shTxt}`))),
+          h('div', { class: 'sub ellip' }, r ? `${c.param}: ${tv ? displayValue(tv.v, tv.e, trendNativeUnit([p], c.param)).withUnit : '–'} · R² ${fmt(r.r2, 3)}${r.status !== 'PASS' ? ' · ' + r.status : ''}${shTxt}` : `${c.results[p] ? 'Out of date: refit' : 'Not fitted'}${shTxt}`))),
         follow ? h('div', { class: 'compare-analysis-actions' },
           f.path === mainFile?.path ? h('span', { class: 'pill', title: 'Main file on the Analyze plot' }, 'Main')
             : h('button', { class: 'ibtn', title: 'Remove from the comparison (also from the Analyze plot)', onclick: (e) => { e.preventDefault(); commit('remove comparison'); removeOverlay(f.path); } }, '×'))
@@ -284,7 +288,7 @@ export function renderCompare(root) {
       labelled('Align', seg([['none', 'None'], ['peak', 'Peak'], ['fit', 'Fit center']], c.align, (v) => { c.align = v; emit(); })),
       labelled('Layout', seg([['overlaid', 'Overlaid'], ['waterfall', 'Waterfall'], ['grid', 'Grid']], c.layout, (v) => { c.layout = v; emit(); })),
       h('button', { class: 'btn', onclick: () => renderImage({ data: overlayEl.data, layout: overlayEl.layout }, { width_in: 8.5, height_in: 5, dpi: 300 }).then(copyImage) }, 'Copy')),
-    h('section', { class: 'plotcard', style: `flex:1.2;min-height:300px;${shown(showOverlay)}` }, overlayEl),
+    h('section', { class: 'plotcard', style: `flex:1.2 0 auto;min-height:${c.layout === 'grid' ? Math.max(300, 90 + 165 * Math.ceil(visibleSet().length / (Math.ceil(Math.sqrt(visibleSet().length)) || 1))) : 300}px;${shown(showOverlay)}` }, overlayEl),
     alignNoteEl, // also carries trend-unit warnings, so it stays visible in every view
     h('div', { class: 'row wrap', style: shown(showTrend) }, h('h2', { style: 'margin:0;font-size:15px;font-weight:600;margin-right:auto' }, showOverlay ? 'Trend across files' : ''),
       h('span', { class: 'lbl' }, 'Plot'), select(keys.length ? keys : [['', 'Fit files first']], c.param, (v) => { c.param = v; c.sel = null; emit(); }, { style: 'width:190px' }),
@@ -437,6 +441,7 @@ function drawOverlay(set) {
   const incompatible = [], unaligned = [], unmapped = [], yLabels = new Set();
   const n = vis.length;
   const cols = Math.ceil(Math.sqrt(n)) || 1, rows = Math.ceil(n / cols) || 1;
+  const labels = overlayLabels(vis, c.layout === 'grid' ? Math.max(18, Math.round(80 / cols)) : 34);
   // One shared display unit for x (auto ns -> µs -> ms like Analyze); each file converts from its own native unit.
   const first = vis.map((p) => compareFile(p)).find((f) => f?.data[f.detector]?.proc);
   const nativeU = first?.info.x_unit || '';
@@ -453,7 +458,7 @@ function drawOverlay(set) {
     const yu=f.mode==='contrast'?'dimensionless':f.info.unit || 'a.u.',firstYu=first?.mode==='contrast'?'dimensionless':first?.info.unit || 'a.u.';
     const yscale=unitScale(yu,firstYu);
     if(toNative(f)===null || (first && (f.mode!==first.mode || (f.info.type==='TimeTrace')!==(first.info.type==='TimeTrace') || yscale===null))) {incompatible.push(itemLabel(p));return;}
-    const yLabel = f.mode === 'contrast' ? 'Contrast [dimensionless]' : `${MODE_LABEL[f.mode] || f.mode || 'Signal'}${f.info.unit ? ` [${f.info.unit}]` : ''}`;
+    const yLabel = f.mode === 'contrast' ? 'Contrast [dimensionless]' : `${MODE_LABEL[f.mode] || f.mode || 'Signal'}${first?.info.unit ? ` [${first.info.unit}]` : ''}`; // values are converted to the first file's unit
     yLabels.add(yLabel);
     const xBase = friendlyAxis(f.info.x_label, du.unit, f.info.type);
     xLabel = c.align === 'peak' ? `Δ${xBase} from peak` : c.align === 'fit' ? `Δ${xBase} from fit center` : xBase;
@@ -466,7 +471,7 @@ function drawOverlay(set) {
     const k = vis.indexOf(p);
     if (c.layout === 'waterfall') y = y.map((v) => v + k * (c.norm === 'none' ? 0 : 1.1));
     const ax = c.layout === 'grid' && k ? String(k + 1) : '';
-    data.push({ type: 'scatter', mode: 'lines+markers', x, y, name: overlayLabel(p), line: { color: colorOf(p, i), width: 1.4 }, marker: { size: 4, color: colorOf(p, i) }, xaxis: `x${ax}`, yaxis: `y${ax}` });
+    data.push({ type: 'scatter', mode: 'lines+markers', x, y, name: labels.get(p), line: { color: colorOf(p, i), width: 1.4 }, marker: { size: 4, color: colorOf(p, i) }, xaxis: `x${ax}`, yaxis: `y${ax}` });
     const r = freshResult(p);
     const inverse = t1Normalization(r);
     if (isNormalizedT1(r) && !inverse) unmapped.push(itemLabel(p));
@@ -486,9 +491,13 @@ function drawOverlay(set) {
     }
     if (c.layout === 'grid') {
       const col = k % cols, row = Math.floor(k / cols);
-      const gx = 0.06, gy = 0.1;
-      layout[`xaxis${ax}`] = { domain: [col / cols + (col ? gx / 2 : 0), (col + 1) / cols - gx / 2], anchor: `y${ax}`, showline: true, mirror: true, ticks: 'outside', title: { text: row === rows - 1 ? xLabel : '' } };
-      layout[`yaxis${ax}`] = { domain: [1 - (row + 1) / rows + gy / 2, 1 - row / rows - (row ? gy / 2 : 0)], anchor: `x${ax}`, title: { text: c.norm === 'none' ? yLabel : `Normalized (${c.norm})` }, showline: true, mirror: true, ticks: 'outside' };
+      // Gaps leave room for tick labels and each panel's file name; titles only where nothing sits beside or below.
+      const gx = cols > 1 ? 0.07 : 0, gy = rows > 1 ? Math.min(0.17, 0.5 / rows) : 0;
+      const w = (1 - gx * (cols - 1)) / cols, hgt = (1 - gy * (rows - 1)) / rows, left = col * (w + gx), top = 1 - row * (hgt + gy);
+      const axis = { showline: true, mirror: true, ticks: 'outside', showgrid: true, gridcolor: '#ECEEF2', zeroline: false };
+      layout[`xaxis${ax}`] = { ...axis, domain: [left, left + w], anchor: `y${ax}`, exponentformat: 'none', title: { text: k + cols >= n ? xLabel : '' } };
+      layout[`yaxis${ax}`] = { ...axis, domain: [Math.max(0, top - hgt), top], anchor: `x${ax}`, exponentformat: 'SI', title: { text: col ? '' : c.norm === 'none' ? yLabel : `Normalized (${c.norm})` } };
+      (layout.annotations ||= []).push({ text: labels.get(p), x: left, y: top, xref: 'paper', yref: 'paper', xanchor: 'left', yanchor: 'bottom', showarrow: false, font: { size: 11, color: colorOf(p, i) } });
     }
   });
   if (c.layout !== 'grid') {
@@ -517,6 +526,11 @@ function drawTrend(pts, reg) {
   const layout = { separators: '.', margin: { l: 70, r: 16, t: 10, b: 50 }, font: { family: 'Arial', size: 12 }, showlegend: false,
     xaxis: { title: { text: { time: timeAxisTitle(pts.map((q) => q.p)), order: 'File order', name: `Value in file name${c.namePrefix ? ` (${c.namePrefix})` : ''}`, meta: c.metaKey || 'Saved parameter' }[c.against] }, showline: true, mirror: true, ticks: 'outside', showgrid: true, gridcolor: '#ECEEF2', type: isTime ? 'date' : 'linear' },
     yaxis: { title: { text: trendLabel() }, showline: true, mirror: true, ticks: 'outside', showgrid: true, gridcolor: '#ECEEF2', exponentformat: 'none' } };
+  if (!pts.length) {
+    const why = c.set.some((p) => freshResult(p)) ? 'No number to plot against here. Choose another “Against”.' : 'Fit the files to see how a fitted value changes across them.';
+    Object.assign(layout, { xaxis: { visible: false }, yaxis: { visible: false },
+      annotations: [{ text: why, x: 0.5, y: 0.5, xref: 'paper', yref: 'paper', showarrow: false, font: { size: 13, color: '#6B7380' } }] });
+  }
   Plotly.react(trendEl, data, layout, { responsive: true, displayModeBar: false, edits: { axisTitleText: true } });
   trendEl._points = pts;
   if (!trendEl._bound) {
