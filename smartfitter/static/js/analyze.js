@@ -10,7 +10,7 @@ import { figure1D, figureTT, xTitle, yTitle, fftAvailability } from './plot1d.js
 import { figureMaps, linecuts, CMAP_GRADIENT, visibleSpots, peakCell, displayMap, mapPanels, nearest, fitColorbars, lineLength, mapRelayoutView, rememberMapRanges, mapValueLabel } from './plot2d.js';
 // Readout suffix for map values: contrast of the selected observable is dimensionless; raw sources keep their unit.
 const mapUnitSuffix = (f) => ((f.map?.source || 'value') === 'value' && f.mode === 'contrast' ? '' : f.info.unit ? ` ${f.info.unit}` : '');
-import { plotConfig, resultLines, baseStyle, MODE_LABEL, friendlyAxis, rangeText, lopsided } from './plotstyle.js';
+import { plotConfig, resultLines, baseStyle, MODE_LABEL, friendlyAxis, rangeText, lopsided, openRange } from './plotstyle.js';
 import { renderImage, copyImage, copyText } from './export.js';
 import { autoPlace } from './placement.js';
 import { openSeriesEditor, editorPanel, applyPlotlyEdit, inlinePlotEditor, styleTools as styleToolsBox } from './ploteditor.js';
@@ -1512,7 +1512,7 @@ function reportPicker(f) {
 
 function reportFigure(f, fig, fit) {
   const has = (k) => !f.reportKeys || f.reportKeys.includes(k);
-  const lines = resultLines(fit, f.info).filter((l) => has(l.key)).map((l) => `${l.label} = ${displayValue(l.value, l.err, l.unit, filePresentation(f, f)).withUnit}`);
+  const lines = resultLines(fit, f.info).filter((l) => has(l.key)).map((l) => openRange(l, filePresentation(f, f).units) || `${l.label} = ${displayValue(l.value, l.err, l.unit, filePresentation(f, f)).withUnit}`);
   const params = fit.params.map((p) => `${p.name} = ${displayValue(p.value, p.error, parameterUnit(p, f.info), filePresentation(f, f)).withUnit}`);
   const sam = f.sample || {};
   const sampleLine = [sam.id, sam.condition, sam.power, sam.date].filter(Boolean).join(' · ');

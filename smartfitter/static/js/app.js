@@ -216,7 +216,7 @@ const runFamily = (name) => basename(name).replace(/\.mat$/i, '').replace(/__?ch
 function statusChips(p, info, f, checkpointOf) {
   const chips = [];
   const fit = f?.fit?.[f.detector];
-  if (fit) chips.push(f.fitStale ? ['warn', 'stale fit', 'Settings changed since this fit; refit to update it'] : ['ok', `fit R² ${fmt(fit.r2, 3)}`, `${fit.model}; current with the file's settings`]);
+  if (fit) chips.push(f.fitStale ? ['warn', 'stale fit', 'Settings changed since this fit; refit to update it'] : [{ FAIL: 'bad', WARN: 'warn' }[fit.status] || 'ok', `fit R² ${fmt(fit.r2, 3)}`, `${fit.model} · ${fit.status || 'fitted'}; current with the file's settings`]);
   const failed = Object.keys(f?.info?.detector_errors || {});
   if (failed.length) chips.push(['bad', `${failed.map((d) => detLabel(f, d)).join(', ')} failed`, Object.values(f.info.detector_errors).join('\n')]);
   const [done, target] = String(info.iterations || '').split('/').map(Number);

@@ -1,7 +1,7 @@
 // Main Analyze comparison controls; presentation belongs to the primary plot, not the source files.
 import { S, emit, commit, detLabel, syncOverlay, removeOverlay, currentResult, plotFile, byAcquisition } from './state.js';
 import { h, field, input, select, check, clone, toast, fmt } from './util.js';
-import { SERIES_SCALES, paletteColors, rampColor, baseStyle, resultLines } from './plotstyle.js';
+import { SERIES_SCALES, paletteColors, rampColor, baseStyle, resultLines, openRange } from './plotstyle.js';
 import { displayValue, unitOptions, unitScale, parameterUnit } from './unitdisplay.js';
 import { openOverlayPicker } from './overlaypicker.js';
 import { copyText } from './export.js';
@@ -61,7 +61,7 @@ export function legendLabel(f, o) {
   // unless this entry's legend content was set by hand.
   const own = f.style?.comparison?.[o.path] || {};
   const boxShown = o === f && f.layers?.results && own.result === undefined && !own.params && !own.template && comparisonFiles(f).length < 2;
-  const results = cfg.result && !boxShown ? keys.map((k) => lines.find((l) => l.key === k)).filter(Boolean).map((l) => l.key === 'r2' ? `R² = ${fmt(l.value, 4)}` : `${l.label} = ${displayValue(l.value, l.err, l.unit, cfg).withUnit}`).join('; ') : '';
+  const results = cfg.result && !boxShown ? keys.map((k) => lines.find((l) => l.key === k)).filter(Boolean).map((l) => l.key === 'r2' ? `R² = ${fmt(l.value, 4)}` : ((cfg.format || 'pm') === 'pm' && openRange(l, cfg.units)) || `${l.label} = ${displayValue(l.value, l.err, l.unit, cfg).withUnit}`).join('; ') : '';
   const target = fit?.provenance?.fit_target === 'smoothed' ? ` [SMOOTHED ${fit.provenance.smoothing_window} pt]` : '';
   return (cfg.template || '{label}{results}').replaceAll('{label}', cfg.label).replaceAll('{results}', results ? ` — ${results}` : '').replaceAll('{model}', fit?.model || '').replaceAll('{detector}', detLabel(o, seriesDetector(f, o))) + target;
 }

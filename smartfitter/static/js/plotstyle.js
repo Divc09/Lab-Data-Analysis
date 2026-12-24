@@ -243,6 +243,8 @@ export function resultsAnnotation(st, fit, info, color = '#1D2330') {
   const txt = shown.map((l) => {
     const line = cfg.lines?.[l.key] || {}, label = line.label ?? l.label;
     if (l.static) return line.text ?? l.text ?? label;
+    const open = !line.template && (line.format || cfg.format || 'pm') === 'pm' && openRange(l, line.units || 'auto', label);
+    if (open) return open;
     const d = displayValue(l.value, l.err, l.unit, { format: line.format || cfg.format || 'pm', precision: line.precision || cfg.precision || 2, units: line.units || 'auto' });
     return (line.template || '{label} = {value} {unit}').replaceAll('{label}', label).replaceAll('{value}', d.text).replaceAll('{unit}', prettyUnit(d.unit)).trim();
   }).join('<br>');
@@ -260,6 +262,13 @@ export function rangeText(range, unit, units = 'auto', value = 0) {
   const d = displayUnit(value, unit, units), v = (x) => `${Number((x * d.scale).toPrecision(3))}`, u = d.unit ? ` ${prettyUnit(d.unit)}` : '';
   if (range.low == null && range.high == null) return 'no limit either way';
   return range.high == null ? `above ${v(range.low)}${u}` : range.low == null ? `below ${v(range.high)}${u}` : `${v(range.low)} to ${v(range.high)}${u}`;
+}
+// "T1 > 2.77 µs (68 %)" for a value the data limit on one side only; null when both sides are known, so ± is kept.
+export function openRange(l, units = 'auto', label = l.label) {
+  const r = l.ranges?.[0];
+  if (!r || (r.low != null && r.high != null)) return null;
+  if (r.low == null && r.high == null) return `${label} not determined`;
+  return `${label} ${rangeText(r, l.unit, units, l.value).replace('above', '>').replace('below', '<')} (68 %)`;
 }
 // True when a symmetric ± would mislead: one side open, or clearly longer than the other.
 export function lopsided(range, value) {
