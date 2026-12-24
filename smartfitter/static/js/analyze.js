@@ -2,7 +2,7 @@ import { finiteExtent } from './numeric.js';
 // Analyze workspace: 1D experiments, time traces and 2D maps, with their inspectors.
 import { call } from './api.js';
 import { canonical, sourcePath } from './analysisidentity.js';
-import { S, emit, active, commit, markDirty, loadData, detLabel, defaultFitSpec, syncOverlays, syncOverlay, removeOverlay, subscribe, recordResult, resultFreshness, currentResult, envelopeFor, followFinalFile, sampleSelection } from './state.js';
+import { S, emit, active, commit, markDirty, loadData, detLabel, defaultFitSpec, syncOverlays, syncOverlay, removeOverlay, subscribe, recordResult, resultFreshness, currentResult, envelopeFor, followFinalFile, sampleSelection, openFile } from './state.js';
 import { openOverlayPicker, browseOverlays } from './overlaypicker.js';
 import { isNormalizedT1, isDirectT1, t1Normalization, displaySpace, displayProvenance } from './fitdisplay.js';
 import { h, mount, icon, seg, select, input, check, field, fmt, fmtPm, fmtCounts, num, toast, clone, tag, basename, dirname, stem, contextMenu } from './util.js';
@@ -19,6 +19,7 @@ import { seriesPanel, comparisonRows, comparisonCSV, comparisonFiles, filePresen
 import { xDisplay, displayValue, displayUnit, unitOptions, parameterUnit, unitScale, prettyUnit } from './unitdisplay.js';
 import { iterationCard, iterationFitActions, iterationProvenance, iterationCSV, openCombineDialog, fitTargetLabel } from './iterations.js';
 import { planningCard } from './planning.js';
+import { measuredHere, kinds, tagName, sinceMap } from './mapmarks.js';
 
 let legendTimer = null, resizeTimer = null;
 let lastMapHover = null; // last heatmap cell under the mouse (for the right-click menu)
@@ -229,7 +230,7 @@ function header(f) {
   const bits = [];
   if (i.dim === 'scan2d') {
     const m = f.data[f.detector]?.map;
-    if (m) bits.push(`${m.x.length} × ${m.y.length} · ${friendlyAxis(m.x_label).split(' [')[0]} ${fmt(finiteExtent(m.x)[0], 6)}–${fmt(finiteExtent(m.x)[1], 6)}, ${friendlyAxis(m.y_label).split(' [')[0]} ${fmt(finiteExtent(m.y)[0], 6)}–${fmt(finiteExtent(m.y)[1], 6)}`);
+    if (m) bits.push(`${m.x.length} × ${m.y.length} · ${friendlyAxis(m.x_label).split(' [')[0]} ${fmt(finiteExtent(m.x)[0], 6)} to ${fmt(finiteExtent(m.x)[1], 6)}, ${friendlyAxis(m.y_label).split(' [')[0]} ${fmt(finiteExtent(m.y)[0], 6)} to ${fmt(finiteExtent(m.y)[1], 6)}`);
   } else {
     const x = f.data[f.detector]?.raw?.x || [];
     if (x.length && i.type === 'TimeTrace') bits.push(`${x.length} points · ${fmt(x[0], 5)}–${fmt(x[x.length - 1], 5)} s`);
@@ -475,6 +476,7 @@ function bindPlot(el) {
     if (!f || !ev.points?.length) return;
     const p = ev.points[0];
     if (kindOf(f) === '2d') {
+      if (p.data.meta?.measured) { openMeasured(f, ev); return; }
       if (p.data.type !== 'heatmap') return;
       // Plotly emits a click before it recognizes a double-click reset. Defer the
       // cursor action so a reset cannot unexpectedly open the linecut panel.
@@ -743,8 +745,17 @@ function setCut(f, v) {
   if (v !== 'none' && v !== 'line' && !M.cursor) M.cursor = peakCell(f, f.detector);
   Object.assign(M, { linecut: v, inspect: v === 'none' }); emit();
 }
+// The scans taken at a clicked marker: open the only one, or choose.
+function openMeasured(f, ev) {
+  const p = ev.points[0], src = S.files[p.data.meta.path] || f, place = measuredHere(src)[p.pointIndex];
+  if (!place) return;
+  const open = (path) => openFile(path).then(() => emit()).catch((e) => toast(e.message));
+  if (place.scans.length === 1) { open(place.scans[0].path); return; }
+  setTimeout(() => contextMenu(ev.event.clientX, ev.event.clientY, place.scans.map((s) => ({ label: `${tagName(s.tag)} · ${s.name}`, kbd: sinceMap(s.dt), run: () => open(s.path) }))));
+}
 function mapToolbar(f) {
   const M = f.map;
+  const places = measuredHere(f), taken = places.reduce((n, p) => n + p.scans.length, 0);
   const set = (patch) => { Object.assign(M, patch); emit(); };
   const cms = ['viridis', 'magma', 'cividis', 'parula', 'gray'];
   const layouts = [['single', 'Single'], ...(f.info.detectors.length > 1 ? [['side', 'Side by side']] : []), ['overlay', 'RGB overlay'], ['maps+overlay', 'Maps + overlay']];
@@ -758,6 +769,8 @@ function mapToolbar(f) {
       seg([['none', 'No cut', 'Clicks only read out a cell; no cut is drawn'], ['h', 'Horiz.', 'Horizontal cut through the clicked cell'], ['v', 'Vert.', 'Vertical cut through the clicked cell'], ['cross', 'Both', 'Horizontal and vertical cuts'], ['line', 'Line', 'Profile between two clicked points']], M.linecut, (v) => setCut(f, v)),
       h('button', { class: 'btn sm', title: 'Put the cursor (and linecuts) on the brightest cell', onclick: () => { M.cursor = peakCell(f, f.detector); if (M.linecut === 'none') M.linecut = 'h'; emit(); } }, 'Cut at peak'),
       h('button', { class: 'btn sm', title: 'Put the cursor (and linecuts) on the darkest cell', onclick: () => { M.cursor = peakCell(f, f.detector, true); if (M.linecut === 'none') M.linecut = 'h'; emit(); } }, 'Cut at dip'),
+      taken ? h('button', { class: `chip ${M.showMeasured ? 'on' : ''}`, 'aria-pressed': String(!!M.showMeasured), onclick: () => set({ showMeasured: !M.showMeasured }),
+        title: `Mark where ${taken} other scan${taken === 1 ? '' : 's'} of this folder ${taken === 1 ? 'was' : 'were'} taken on this map (${kinds(places.flatMap((p) => p.scans))}).\nFrom the stage position each file recorded at its start; drift between the scans is not corrected.\nClick a marker to open its scan.` }, `Measured here (${taken})`) : null,
       h('span', { class: 'sp' }),
       h('button', { class: 'ibtn', title: 'Reset view (Ctrl+Home)', onclick: () => resetView(f) }, icon('home')),
       h('button', { class: `ibtn ${f.tool !== 'pan' ? 'on' : ''}`, title: 'Box zoom', onclick: () => setTool(f, 'zoom') }, icon('zoom')),

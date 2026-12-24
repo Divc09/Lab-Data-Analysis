@@ -1388,19 +1388,36 @@ def _fit_payload(tr, x, y, exp_type, result, candidates=None, elapsed=0.0, analy
 # ---------------------------------------------------------------------------
 
 
+def _map_structure(z: np.ndarray) -> float:
+    """How much neighbouring cells agree, along the axis where they agree less: about 0 for noise, 1 for smooth spots."""
+    found = []
+    for m in (z, z.T):
+        a, b = m[:, :-1].ravel(), m[:, 1:].ravel()
+        ok = np.isfinite(a) & np.isfinite(b)
+        a, b = a[ok], b[ok]
+        if a.size > 2 and np.ptp(a) > 0 and np.ptp(b) > 0:
+            found.append(float(np.corrcoef(a, b)[0, 1]))
+    return min(found, default=0.0)
+
+
 def _auto_map(tr) -> tuple[str, np.ndarray]:
-    """"Auto fluorescence": the map with the most structure, so a flat derived contrast does not hide spots."""
-    name, z, best = "value", tr.z2d, -1.0
-    for key, m in (("signal", tr.signal2d), ("reference", tr.reference2d), ("value", tr.z2d)):
-        if m is None:
-            continue
-        m = np.asarray(m, float)
-        finite = m[np.isfinite(m)]
-        if finite.size and np.nanmean(np.abs(finite)) > 0:
-            score = float(np.nanstd(finite) / (np.nanmean(np.abs(finite)) + 1e-300))
-            if score > best:
-                name, z, best = key, m, score
-    return name, z
+    """"Auto fluorescence": the recorded counts, unless the derived map clearly has more structure.
+
+    Spread relative to the mean cannot decide this: contrast noise around zero always wins it.
+    """
+    maps = {}
+    for key, m in (("reference", tr.reference2d), ("signal", tr.signal2d), ("value", tr.z2d)):
+        m = None if m is None else np.asarray(m, float)
+        if m is not None and np.any(np.isfinite(m) & (m != 0)):
+            maps[key] = m
+    if not maps:
+        return "value", tr.z2d
+    score = {key: _map_structure(m) for key, m in maps.items()}
+    name = next(iter(maps))  # the first in the order above, replaced only by a clearly better one
+    for key in maps:
+        if score[key] > score[name] + 0.1:
+            name = key
+    return name, maps[name]
 
 
 def _map_arrays(ws: Workspace, path: str, detector: str, mode: str, source: str = "value"):

@@ -2,7 +2,7 @@
 import { call, onBusy, busyState } from './api.js';
 import { S, emit, subscribe, active, openFile, reloadFile, followFinalFile, undo, redo, canUndo, canRedo, sessionDoc, applySession, detLabel, addOverlay, removeOverlay, addCompareItem, compareFile, isDirty, markClean, commit, commitFigure, byAcquisition, useCustomCompare } from './state.js';
 import { filePresentation, makePrimary } from './seriescontrol.js';
-import { h, mount, icon, toast, modal, contextMenu, fmt, fmtTime, fmtDate, basename, dirname, tag, debounce, statusLine, reportError } from './util.js';
+import { h, mount, icon, toast, modal, contextMenu, fmt, fmtTime, fmtDate, basename, dirname, tag, debounce, statusLine, reportError, isCheckpoint, runFamily } from './util.js';
 import { renderAnalyze, renderInspector, runFit, runFitScoped, saveResults, copyFigure, resetView, ALT_TABS, kindOf, currentFigure } from './analyze.js';
 import { renderCompare, hasCompareTrend, hasCompareOverlay, saveCompareTrend, copyCompareOverlay } from './compare.js';
 import { renderFigure, exportFigure } from './figure.js';
@@ -173,7 +173,8 @@ export async function openFolder(path, { remember = true } = {}) {
   if (!S.library.seen[listing.path]) listing.files.forEach((f) => { seen[f.path] = f.mtime; });
   S.library.seen[listing.path] = seen;
   if (remember) { S.settings = await call('remember', { kind: 'recent_folders', path: listing.path }); call('settings_set', { patch: { last_dir: listing.path } }, { quiet: true }); }
-  requestPeeks([...listing.files, ...groupFiles(listing)].map((f) => f.path));
+  // Newest first: those rows are at the top of the list.
+  requestPeeks([...listing.files, ...groupFiles(listing)].sort((a, b) => (b.mtime || 0) - (a.mtime || 0)).map((f) => f.path));
   emit();
 }
 const groupFiles = (listing) => (listing?.groups || []).flatMap((g) => g.files);
@@ -190,6 +191,8 @@ const flushPeeks = debounce(async () => {
     if (S.view === 'day') emit(); else renderLibrary();
   } catch (e) { /* keep going */ }
   if (peekQueue.size) flushPeeks();
+  // A map offers the scans taken on it, which are only known once the folder has been read.
+  else if (S.view === 'analyze' && active()?.info.dim === 'scan2d') emit();
 }, 30);
 function requestPeeks(paths) { paths.filter((p) => !S.library.peeks[p]).forEach((p) => peekQueue.add(p)); flushPeeks(); }
 
@@ -208,10 +211,6 @@ function fileMatches(p, info) {
   const hay = `${basename(p)} ${dirname(p)} ${info.type || ''} ${info.tag || ''} ${info.dim || ''} ${date} ${meta ? fmtDate(meta.mtime) : ''} ${(Array.isArray(info.detectors) ? info.detectors.length : info.detectors) > 1 ? 'dual detector2' : ''}`.toLowerCase();
   return words.every((w) => hay.includes(w));
 }
-
-// Run families: "X__checkpoint.mat", "X__checkpoint2.mat" and the final "X.mat" are one acquisition run.
-const isCheckpoint = (name) => /__?checkpoint\d*(\.mat)?$/i.test(name);
-const runFamily = (name) => basename(name).replace(/\.mat$/i, '').replace(/__?checkpoint\d*$/i, '').toLowerCase();
 
 // Status chips for a Library row: what would otherwise need the file opened to find out.
 function statusChips(p, info, f, checkpointOf) {

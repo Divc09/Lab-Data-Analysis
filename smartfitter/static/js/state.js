@@ -43,7 +43,9 @@ export function defaultFitSpec(info) {
 
 function newFileState(path, info, settings) {
   const st = settings || {};
-  const mode = info.reference_only ? 'reference' : (info.observables.includes('contrast') ? 'contrast' : info.observables[0] || 'contrast');
+  // A stage map is opened to find spots: show the counts. Its contrast is one click away and is mostly noise per cell.
+  const stageMap = ['XY', 'XZ', 'YZ'].includes(info.tag) && info.observables.includes('reference');
+  const mode = info.reference_only || stageMap ? 'reference' : (info.observables.includes('contrast') ? 'contrast' : info.observables[0] || 'contrast');
   return {
     path, info, mode,
     detector: info.detectors[0] || 'detector1',
@@ -67,7 +69,7 @@ function newFileState(path, info, settings) {
     map: { cmap: st.colormap || 'viridis', reverse: false, log: false, limits: 'robust', plo: 1, phi: 99.5, manual: {}, scale: 'independent',
       geometry: st.pixel_geometry || 'physical', swap: st.swap_2d_axes !== false, layout: info.detectors.length > 1 ? 'side' : 'single',
       linecut: 'none', cutSource: 'value', cursor: null, bounds: null, compareWith: null, palette: 'Pink / teal', overlayScale: 'independent', background: 10,
-      showShapes: true, showCenters: true, showNumbers: false, showSource: false },
+      showShapes: true, showCenters: true, showNumbers: false, showSource: false, showMeasured: false },
     spotOpts: { source: 'auto', polarity: 'Auto', threshold: 3, min_pixels: 4, bg_window: 0, scope: 'both' },
     spots: {}, spotRemoved: {}, spotSel: [],
     tt: { layout: 'stacked', unit: 's', rolling: 10, showRolling: false, windows: { a: null, b: null }, showWindows: true, showRetries: true, showEvents: true, norm: 'none', stats: null, pgram: null },

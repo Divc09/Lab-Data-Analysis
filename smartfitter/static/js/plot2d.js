@@ -2,6 +2,7 @@ import { finiteExtent } from './numeric.js';
 // 2D map figures: per-detector maps with colorbars, RGB overlay panel, spot shapes, cursor.
 import { S, detLabel } from './state.js';
 import { baseStyle, baseLayout, friendlyAxis, ITER_SCALES, rampColor } from './plotstyle.js';
+import { measuredHere, markerTrace } from './mapmarks.js';
 export { ITER_SCALES };
 
 export const CMAPS = {
@@ -178,6 +179,10 @@ export function figureMaps(f, overlay) {
         ...(M.log ? { customdata: raw } : {}),
         hovertemplate: `${disp.xl} %{x:.6g}<br>${disp.yl} %{y:.6g}<br>${zText}<extra>${title}</extra>`, meta: { det: p.det, path: p.path },
       });
+      if (M.showMeasured) {
+        const places = measuredHere(o);
+        if (places.length) traces.push(markerTrace(places, sourceSwap(f, p), p.path, { xaxis: `x${ax}`, yaxis: `y${ax}` }));
+      }
       if (M.showShapes || M.showCenters || M.showNumbers) {
         for (const s of visibleSpots(o, p.det)) {
           const sel = o === f && f.spotSel.includes(`${p.det}:${s.spot_id}`);
