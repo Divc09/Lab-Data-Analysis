@@ -1,7 +1,7 @@
 // Automatic placement of the legend and the results box: the emptiest part of the plot for the size being drawn
 // (window, export or Figure panel). Only boxes the user has not positioned are moved; a figure opts in through
 // layout.meta.auto = { legend: true, results: true }. Data, axis ranges and fits are never touched.
-import { shortNames } from './util.js';
+import { shortNames, dropShared } from './util.js';
 
 let ctx = null;
 export function textWidth(text, size, mono = false) {
@@ -22,7 +22,13 @@ export function legendSize(data, layout) {
   const height = shown.reduce((sum, t) => sum + Math.max(21, lines(t.name).length * size * 1.3 + 5), 0) + (L.title?.text ? size * 1.5 : 0) + 9;
   // The same entries side by side, for a strip above the axes.
   const row = { w: shown.reduce((sum, t) => sum + textWidth(lines(t.name)[0], size) + 58, 8), h: Math.max(21, size * 1.3 + 5) + 9 };
-  return { w: width, h: height, row: shown.length > 1 && !L.title?.text && shown.every((t) => lines(t.name).length === 1) ? row : null };
+  const single = shown.length > 1 && !L.title?.text && shown.every((t) => lines(t.name).length === 1);
+  return { w: width, h: height, row: single ? row : null, columns: single ? { w: width, h: row.h - 9, n: shown.length } : null };
+}
+// The entries in as many columns as fit, for the same strip.
+function inColumns(c, pw) {
+  const n = c ? Math.min(c.n, Math.floor(pw / c.w)) : 0;
+  return n > 1 ? { w: n * c.w, h: Math.ceil(c.n / n) * c.h + 13 } : null;
 }
 export function annotationSize(a) {
   const size = a.font?.size || 12, rows = lines(a.text), pad = (a.borderpad ?? 1) * 2 + 2;
@@ -103,12 +109,23 @@ function fitNames(data, layout, auto, room) {
   if (!(legendSize(data, layout)?.w > room)) return;
   const full = data.map((t) => t.name ?? null), plain = data.filter((t) => t.name && !/[<&]/.test(t.name));
   if (!plain.length) return;
-  const names = plain.map((t) => t.name);
+  const names = plain.map((t) => labelParts(t.name)), labels = names.map(([label]) => label);
   auto.names = full;
-  for (let max = Math.max(...names.map((n) => n.length)) - 1; max >= 12; max--) {
-    shortNames(names, max).forEach((n, i) => { plain[i].name = n; });
+  for (let max = Math.max(...labels.map((n) => n.length)) - 1; max >= 12; max--) {
+    shortNames(labels, max).forEach((n, i) => { plain[i].name = n + names[i][1]; });
     if (legendSize(data, layout).w <= room) return;
   }
+}
+// A legend entry is a file name, then perhaps its results or its detector.
+const labelParts = (name) => { const at = name.search(/ [—·] /); return at < 0 ? [name, ''] : [name.slice(0, at), name.slice(at)]; };
+// Leaves out what every file name ends in; true when that changed anything.
+function dropCommon(data, auto) {
+  const plain = data.filter((t) => t.name && t.showlegend !== false && !/[<&]/.test(t.name) && !String(t.meta?.key).startsWith('detstyle:')), parts = plain.map((t) => labelParts(t.name));
+  const short = plain.length > 1 ? dropShared(parts.map(([label]) => label)) : [];
+  if (!short.some((n, i) => n !== parts[i][0])) return false;
+  auto.names ||= data.map((t) => t.name ?? null);
+  short.forEach((n, i) => { plain[i].name = n + parts[i][1]; });
+  return true;
 }
 
 // A box that cannot avoid the data inside the axes goes in a strip above them (results side by side, in as many rows as they need).
@@ -127,16 +144,18 @@ export function autoPlace(fig, width, height) {
   const pw = Math.max(80, width - Math.max(m.l ?? 70, base * 5.6) - Math.max(m.r ?? 24, layout.yaxis9 || layout.yaxis2?.overlaying ? 78 : 0)), ph = Math.max(60, height - (m.t ?? 18) - Math.max(m.b ?? 58, base * 4));
   const legendOn = auto.legend && layout.showlegend !== false;
   if (legendOn) fitNames(fig.data, layout, auto, pw - 16);
-  const legend = legendOn ? legendSize(fig.data, layout) : null;
+  let legend = legendOn ? legendSize(fig.data, layout) : null;
   if (legend && auto.row) { delete layout.legend.orientation; auto.row = false; }
   if (!results && !legend) return fig;
   const { points, dom } = occupancy(fig.data, layout), mx = 8 / pw, my = 8 / ph;
-  const L = legend && candidates('legend', legend.w / pw, legend.h / ph, dom, points, mx, my);
+  const spots = () => legend && candidates('legend', legend.w / pw, legend.h / ph, dom, points, mx, my);
+  let L = spots();
   const size = results && annotationSize(results);
   const R = results && candidates('results', size.w / pw, size.h / ph, dom, points, mx, my);
   let best = null;
   const crowded = (list) => !list.length || Math.min(...list.map((c) => c.hits)) > CROWDED;
-  const flat = legend?.row && legend.row.w < pw ? legend.row : null;
+  if (legend && crowded(L) && dropCommon(fig.data, auto)) { legend = legendSize(fig.data, layout); L = spots(); }
+  const flat = legend?.row && legend.row.w < pw ? legend.row : legend && legend.h >= height * 0.3 ? inColumns(legend.columns, pw) : null;
   const above = legend && crowded(L) && (flat || legend).h < height * 0.3;
   const oneLine = results && { ...results, text: sideBySideRows(results, pw) };
   const lineSize = results && annotationSize(oneLine), resultsAbove = results && crowded(R) && lineSize.w < pw && lineSize.h < height * 0.2;

@@ -20,7 +20,7 @@ import { seriesPanel, comparisonRows, comparisonCSV, comparisonFiles, filePresen
 import { xDisplay, displayValue, displayUnit, unitOptions, parameterUnit, unitScale, prettyUnit } from './unitdisplay.js';
 import { iterationCard, iterationFitActions, iterationProvenance, iterationCSV, openCombineDialog, fitTargetLabel } from './iterations.js';
 import { planningCard } from './planning.js';
-import { lightOf, lightSummary, ensureWindows, segmentsCard } from './ttlight.js';
+import { lightOf, lightStart, lightSummary, ensureWindows, segmentsCard } from './ttlight.js';
 import { sequenceCard } from './sequence.js';
 import { runCard, logCard } from './runhistory.js';
 import { doseCard } from './lightdose.js';
@@ -134,7 +134,7 @@ export async function runFit(f, { robust = false, recordUndo = true, quiet = fal
 }
 
 // Run fit / Ctrl+F: with compared series on the plot, fits all of them unless the Fit tab scope says "This file only".
-export const fitScopeAll = (f) => kindOf(f) === '1d' && comparisonFiles(f).length > 1 && f.display.fitScope !== 'primary';
+export const fitScopeAll = (f) => kindOf(f) !== '2d' && comparisonFiles(f).length > 1 && f.display.fitScope !== 'primary';
 export function runFitScoped(f, opts = {}) { return fitScopeAll(f) ? fitAllSeries(f, opts) : runFit(f, opts); }
 
 // ODMR "peak-pick only" (v1 parity): detected sample positions, no model fit, no uncertainties.
@@ -224,7 +224,7 @@ export function renderAnalyze(main, insp) {
     k === '1d' && displayProvenance(f) ? h('div', { class: 'note', 'aria-label': 'Display provenance' }, displayProvenance(f)) : null,
     k === '1d' && iterationNoteUseful(f) ? h('div', { class: 'note iteration-provenance', 'aria-label': 'Iteration provenance' }, iterationProvenance(f)) : null,
     // Plot first; per-file Series controls sit below it (like a docked properties panel) so the plot never gets pushed off-screen.
-    plotSection(f), k === '2d' ? mapReadout(f) : readout(f), k === '1d' ? seriesPanel(f) : null);
+    plotSection(f), k === '2d' ? mapReadout(f) : readout(f), k !== '2d' ? seriesPanel(f) : null);
   drawPlot(f);
   if (S.editor.open) { insp.className = 'drawer'; mount(insp, editorPanel(f)); }
   else { insp.className = 'inspector'; renderInspector(f, insp); }
@@ -346,6 +346,8 @@ function toolbar(f) {
       h('button', { class: `chip ${f.tt.showRolling ? 'on' : ''}`, onclick: () => { f.tt.showRolling = !f.tt.showRolling; emit(); } }, h('span', { class: 'sw', style: 'background:#E6E8EC' }), `Rolling mean ${f.tt.rolling} s`),
       h('button', { class: `chip ${f.tt.showWindows ? 'on' : ''}`, onclick: () => { f.tt.showWindows = !f.tt.showWindows; emit(); } }, h('span', { class: 'sw', style: 'background:#9B7BEA;height:8px' }), 'Windows A / B'),
       d?.time?.retries?.length ? h('button', { class: `chip ${f.tt.showRetries ? 'on' : ''}`, onclick: () => { f.tt.showRetries = !f.tt.showRetries; emit(); } }, `Retries ${d.time.retries.length}`) : '',
+      comparisonFiles(f).length > 1 && comparisonFiles(f).every((o) => lightStart(o) !== null) ? h('button', { class: `chip ${f.tt.align !== false ? 'on' : ''}`, 'aria-pressed': String(f.tt.align !== false), title: 'Moves each compared trace so that its 488 comes on when the main trace’s does (from the saved switch log). Off: every trace on its own clock.',
+        onclick: () => { commit('align at 488 on'); f.tt.align = f.tt.align === false; emit(); } }, 'Align 488 on') : '',
       light?.intervals.length || light?.tracking.length ? h('button', { class: `chip ${f.tt.showEvents ? 'on' : ''}`, title: 'Shades when the 488 was on (blue) and when the stage was being re-centred (amber), from the log saved with the trace',
         onclick: () => { f.tt.showEvents = !f.tt.showEvents; emit(); } }, h('span', { class: 'sw', style: `background:${light.intervals.length ? '#2A8CFF' : '#E0A400'};height:8px` }), [light.intervals.length ? '488 on' : '', light.tracking.length ? `${light.tracking.length} re-centring${light.tracking.length > 1 ? 's' : ''}` : ''].filter(Boolean).join(' · ')) : '',
       layerChip(f, 'legend', 'Legend'), fit && f.tt.norm === 'none' && f.tt.layout !== 'percent' ? layerChip(f, 'results', 'Results', null, { title: 'Fitted values of the drawn decays in a box on the plot. Drag it to move it.' }) : '');
@@ -366,9 +368,9 @@ function toolbar(f) {
       moreLayers(f, fit));
   }
   const tools = h('div', { class: 'grow' },
-    !tt ? (() => { const n = kindOf(f) === '1d' ? comparisonFiles(f).length - 1 : 0;
+    (() => { const n = comparisonFiles(f).length - 1;
       return h('frag', {}, h('button', { class: `btn ${n ? 'primary' : ''}`, title: 'Overlay other files on this plot (independent data/fit/style per file). Also: “+ Compare” on any Library row, or drag files onto the plot.', onclick: () => openOverlayPicker(f) }, n ? `Comparing ${n + 1} files…` : 'Compare…'),
-        n ? h('button', { class: 'btn', title: 'Remove every compared file and keep only the main file (one Ctrl+Z brings them all back). Files stay open.', 'aria-label': 'Clear comparison', onclick: () => { commit('clear comparison'); S.overlays = []; emit(); toast(`Removed ${n} compared file${n > 1 ? 's' : ''}. Ctrl+Z to bring them back.`); } }, '✕ Main only') : null); })() : null,
+        n ? h('button', { class: 'btn', title: 'Remove every compared file and keep only the main file (one Ctrl+Z brings them all back). Files stay open.', 'aria-label': 'Clear comparison', onclick: () => { commit('clear comparison'); S.overlays = []; emit(); toast(`Removed ${n} compared file${n > 1 ? 's' : ''}. Ctrl+Z to bring them back.`); } }, '✕ Main only') : null); })(),
     !tt ? h('button', { class: 'btn', title: 'Choose iterations, fit each iteration, or pool runs', onclick: (e) => {
       const r = e.currentTarget.getBoundingClientRect();
       contextMenu(r.left, r.bottom + 4, [
@@ -419,7 +421,7 @@ function setTool(f, tool) {
 }
 
 function plotSection(f) {
-  const card = h('section', { class: 'plotcard', 'aria-label': 'Plot', 'data-drop': kindOf(f) === '1d' ? 'compare' : null }, plotDiv());
+  const card = h('section', { class: 'plotcard', 'aria-label': 'Plot', 'data-drop': kindOf(f) !== '2d' ? 'compare' : null }, plotDiv());
   if (f.fitStale) card.append(h('div', { style: 'position:absolute;right:12px;bottom:10px;z-index:2', class: 'row' },
     h('span', { class: 'pill WARN' }, 'Fit is from earlier settings'), h('button', { class: 'btn sm', onclick: () => runFit(f) }, 'Refit')));
   if (f.data[f.detector]?.baseline_note) card.append(h('div', { style: 'position:absolute;left:12px;bottom:8px;z-index:2;color:#4A5262;font-size:11.5px' }, f.data[f.detector].baseline_note));
@@ -1019,7 +1021,7 @@ function overlaysCard(f) {
   return h('div', { class: 'card pad', style: 'display:flex;flex-direction:column;gap:8px' },
     h('div', { class: 'row wrap' }, h('span', { class: 'lbl' }, `Overlays (${paths.length})`), h('span', { class: 'sp' }),
       h('button', { class: 'btn sm', onclick: () => openOverlayPicker(f) }, 'Compare with…'), h('button', { class: 'btn sm', onclick: () => browseOverlays(f) }, 'Browse…')),
-    h('div', { class: 'note', title: 'Same observable and detector where available; otherwise the file’s active detector. Each normalized file uses its own lo/span. Data-derived normalization is marked in the legend. Maps and time traces use the Compare workspace.' }, 'Same observable/detector; each file keeps its own normalization (hover for details).'),
+    h('div', { class: 'note', title: 'Same observable and detector where available; otherwise the file’s active detector. Each normalized file uses its own lo/span. Data-derived normalization is marked in the legend.' }, kindOf(f) === 'tt' ? 'Time traces, each with its own processing.' : 'Same observable/detector; each file keeps its own normalization (hover for details).'),
     paths.map((p) => h('div', { class: 'row', title: p }, h('span', { class: 'ellip', style: 'flex:1' }, basename(p)),
       h('button', { class: 'btn sm', onclick: () => { commit('remove comparison'); removeOverlay(p); } }, 'Remove'))),
     paths.length ? check('Show compared fits (dashed, same colour)', f.display?.overlayFits !== false, (v) => { commit('compared fits visibility'); f.display = { ...f.display, overlayFits: v }; emit(); }) : null,
@@ -1159,7 +1161,7 @@ function fitTab(f) {
   out.append(h('div', { class: 'card pad' }, check('Fit smoothed data', s.fit_smoothed, (v) => { if (v) f.layers.smooth = true; set({ fit_smoothed: v }); emit(); }),
     h('div', { class: 'note', title: `Window ${f.data[f.detector]?.proc?.smoothing_window || 1} points (requested ${f.proc.smooth}; change in Process). Default off. Smoothing correlates neighbouring samples, so ordinary fit uncertainties are underestimated; no corrected estimate is supplied, and SEM weighting is disabled for smoothed fits.` },
       s.fit_smoothed ? `${f.data[f.detector]?.proc?.smoothing_window || 1}-pt window · errors underestimated (hover for details)` : `${f.data[f.detector]?.proc?.smoothing_window || 1}-pt window (Process tab) · hover for caveats`)), opts, presetCard(f));
-  const series = kindOf(f) === '1d' ? comparisonFiles(f) : [f], all = fitScopeAll(f), busy = f.fitting || f.compareFitting;
+  const series = comparisonFiles(f), all = fitScopeAll(f), busy = f.fitting || f.compareFitting;
   if (series.length > 1) out.append(h('div', { class: 'card pad fit-scope', style: 'display:flex;flex-direction:column;gap:6px' },
     field('Run fit applies to', seg([['all', `All ${series.length} series`], ['primary', 'This file only']], all ? 'all' : 'primary', (v) => { f.display.fitScope = v; emit('insp'); })),
     // One model for every file is the usual case: say it once. Otherwise list each file with its own model.
@@ -1493,7 +1495,7 @@ function procTab(f) {
     field('Bin size', input(f.proc.bin, (v) => setProc(f, { bin: Math.max(1, Math.round(num(v) || 1)) }), { numeric: true })),
     field(kindOf(f) === 'tt' ? 'Smoothing (points)' : 'Smoothing window', input(f.proc.smooth, (v) => { const smooth = Math.max(1, Math.round(num(v) || 1)); f.layers.smooth = smooth > 1; setProc(f, { smooth }); }, { numeric: true }))));
   out.append(h('div', { class: 'g2' }, field('Data from', input(f.proc.roi_min ?? '', (v) => setProc(f, { roi_min: num(v) }), { numeric: true, placeholder: 'start' })), field('to', input(f.proc.roi_max ?? '', (v) => setProc(f, { roi_max: num(v) }), { numeric: true, placeholder: 'end' }))));
-  const nCompared = kindOf(f) === '1d' ? comparisonFiles(f).length - 1 : 0;
+  const nCompared = comparisonFiles(f).length - 1;
   if (nCompared) out.append(h('div', { class: 'f' }, h('span', { class: 'lbl' }, `Apply to the ${nCompared} compared file${nCompared > 1 ? 's' : ''}`),
     h('div', { class: 'row wrap', style: 'gap:4px' }, [[['bin'], 'Bin', 'bin size'], [['smooth'], 'Smoothing', 'smoothing'], [['roi_min', 'roi_max'], 'Data range', 'data range'], [['steps'], 'Transforms', 'transforms'],
       [['bin', 'smooth', 'roi_min', 'roi_max', 'steps'], 'All of these', 'processing']].map(([keys, text, label]) =>
@@ -1530,7 +1532,7 @@ function procTab(f) {
     select([['', 'Add step…'], ...KINDS], '', (v) => { if (v) setProc(f, { steps: [...clone(f.proc.steps), { kind: v, params: {}, enabled: true }] }, 'add transform'); }, { style: 'width:120px;height:26px' })),
   stepRows.length ? stepRows : h('div', { class: 'note' }, 'Steps change only the analysed copy. Fits use the untransformed data unless "Fit the transformed data" is ticked in Fit › Options.')));
   if (kindOf(f) === '1d') out.append(sci.deerCard(f));
-  if (kindOf(f) === '1d') out.append(overlaysCard(f));
+  if (kindOf(f) !== '2d') out.append(overlaysCard(f));
   return out;
 }
 
@@ -1540,7 +1542,7 @@ function plotTab(f) {
   const set = (patch) => { commit('plot style'); Object.assign(st, patch); emit(); };
   const s = baseStyle(st);
   return h('div', { style: 'display:flex;flex-direction:column;gap:12px' },
-    kindOf(f) === '1d' ? overlaysCard(f) : null,
+    kindOf(f) !== '2d' ? overlaysCard(f) : null,
     isNormalizedT1(f.fit[f.detector]) || isDirectT1(f.fit[f.detector]) ? field('T1 display units', t1DisplayControl(f)) : null,
     field('Title', input(st.title || '', (v) => set({ title: v }), { placeholder: 'None (double-click the plot to edit)' })),
     h('div', { class: 'g2' }, field('X label', input(st.x?.title ?? xTitle(f), (v) => set({ x: { ...(st.x || {}), title: v } }))), field('Y label', input(st.y?.title ?? (kindOf(f) === 'tt' ? '' : yTitle(f)), (v) => set({ y: { ...(st.y || {}), title: v } })))),

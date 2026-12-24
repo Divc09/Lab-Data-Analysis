@@ -5,9 +5,9 @@ import { paletteColors, baseStyle, baseLayout, axisLayout, legendLayout, scatter
 import { modelName } from './modelinfo.js';
 import { displaySpace, displaySeries, isNormalizedT1, isDirectT1, toOriginal, toNormalized, normScale } from './fitdisplay.js';
 import { xDisplay, resolveXAxis, prettyUnit } from './unitdisplay.js';
-import { comparisonFiles, filePresentation, legendLabel } from './seriescontrol.js';
+import { comparisonFiles, fileKeys, filePresentation, legendLabel } from './seriescontrol.js';
 import { uniformSampling, magnitudeSpectrum } from './spectrum.js';
-import { lightOf, lightShapes, ensureWindows } from './ttlight.js';
+import { lightOf, lightShapes, ensureWindows, alignBy, windowFor, lightEdges } from './ttlight.js';
 import { cmapColor, ITER_SCALES, DEFAULT_ITER_SCALE } from './plot2d.js';
 
 const nonNull = (a) => (a || []).map((v) => (v === null ? NaN : v));
@@ -441,12 +441,15 @@ export function hexA(hex, a) {
 }
 
 // ---------------- time traces: one panel per detector, shared time axis ----------------
-export function rolling(x, y, w) {
-  const out = new Array(y.length);
-  let lo = 0, hi = 0, sum = 0, cnt = 0;
+// Mean of the samples within w/2 of each one, never across `edges` (times at which the light was switched).
+export function rolling(x, y, w, edges = []) {
+  const out = new Array(y.length), cuts = [...edges].sort((a, b) => a - b);
+  let lo = 0, hi = 0, sum = 0, cnt = 0, next = 0;
   for (let i = 0; i < x.length; i++) {
-    while (hi < x.length && x[hi] <= x[i] + w / 2) { if (Number.isFinite(y[hi])) { sum += y[hi]; cnt++; } hi++; }
-    while (x[lo] < x[i] - w / 2) { if (Number.isFinite(y[lo])) { sum -= y[lo]; cnt--; } lo++; }
+    while (next < cuts.length && x[i] >= cuts[next]) next++;
+    const from = next ? cuts[next - 1] : -Infinity, to = next < cuts.length ? cuts[next] : Infinity;
+    while (hi < x.length && x[hi] <= x[i] + w / 2 && x[hi] < to) { if (Number.isFinite(y[hi])) { sum += y[hi]; cnt++; } hi++; }
+    while (x[lo] < x[i] - w / 2 || x[lo] < from) { if (Number.isFinite(y[lo])) { sum -= y[lo]; cnt--; } lo++; }
     out[i] = cnt ? sum / cnt : NaN;
   }
   return out;
@@ -471,7 +474,27 @@ export function figureTT(f) {
   // Stacked panels already say which detector they show, so one legend entry covers the same curve in all of them.
   const stacked = layoutKind === 'stacked', each = (det) => (stacked ? '' : ` · ${detLabel(f, det)}`);
   const seen = new Set(), once = (key, own) => { if (!stacked) return {}; const wanted = st.series?.[own]?.legend !== false, first = wanted && !seen.has(key); if (first) seen.add(key); return { legendgroup: key, showlegend: first }; };
-  const fitted = [];
+  const fitted = [], named = new Set();
+  const files = comparisonFiles(f).map((o) => (o.path === f.path ? f : plotFile(o))), comparing = files.length > 1;
+  const percent = tt.norm === 'start' || layoutKind === 'percent';
+  const share = (x, y, a) => { const inside = y.filter((v, i) => Number.isFinite(v) && x[i] >= a[0] && x[i] <= a[1]); const base = inside.length ? mean(inside) : NaN; return y.map((v) => 100 * v / base); };
+  // A compared trace: its file's colour in every panel, the second detector dotted where both share one panel.
+  const compared = (o, det, k, yax) => {
+    const d = o.data[det];
+    if (!d?.proc || o.mode !== f.mode) return;
+    const cfg = filePresentation(f, o), [own, fitKey] = fileKeys(f, o.path), key = o.path === f.path ? `tt:${det}` : own, shift = alignBy(f, o), t = nonNull(d.proc.x), x = t.map((v) => (v + shift) * scale);
+    let y = nonNull(d.proc.y);
+    if (percent) y = share(t, y, windowFor(f, o, 'a') || [0, 60]);
+    const name = legendLabel(f, o), dash = !stacked && k ? 'dot' : cfg.dash;
+    const first = !named.has(o.path), legend = { legendgroup: o.path, showlegend: first && cfg.legend && cfg.data };
+    named.add(o.path);
+    traces.push(scatterTrace(st, key, { name, color: cfg.color, dash, marker: cfg.marker, mode: f.styleMode === 'pts' ? 'markers' : f.styleMode === 'both' && x.length * files.length <= 500 ? 'lines+markers' : 'lines', width: f.style?.line ?? 1, size: 4 }, x, y,
+      { yaxis: yax, visible: cfg.data, ...legend, ...(tt.showRolling ? { opacity: 0.35, showlegend: false } : {}) }));
+    if (tt.showRolling && cfg.data) traces.push(scatterTrace(st, `ovroll:${o.path}`, { name, color: cfg.color, dash, mode: 'lines', width: 2 }, x, rolling(t, y, tt.rolling, lightEdges(o)), { yaxis: yax, legendgroup: o.path, showlegend: legend.showlegend }));
+    const fit = o.fit[det];
+    if (fit && !percent && (o.path === f.path || f.display?.overlayFits !== false)) traces.push(scatterTrace(st, fitKey, { name, color: cfg.color, mode: 'lines', dash: cfg.fitDash, width: 2 },
+      nonNull(fit.dense?.x || fit.x).map((v) => (v + shift) * scale), nonNull(fit.dense?.y || fit.y_fit), { yaxis: yax, visible: cfg.fit, legendgroup: o.path, showlegend: false }));
+  };
   dets.forEach((det, k) => {
     const d = f.data[det];
     if (!d?.proc) return;
@@ -479,24 +502,22 @@ export function figureTT(f) {
     const yax = layoutKind === 'right' && k === 1 ? 'y2' : (panel === 0 ? 'y' : `y${panel + 2}`);
     const x = nonNull(d.proc.x).map((v) => v * scale);
     let y = nonNull(d.proc.y);
-    if (tt.norm === 'start' || layoutKind === 'percent') {
-      const a = tt.windows.a || [0, 60];
-      const inside = y.filter((v, i) => Number.isFinite(v) && d.proc.x[i] >= a[0] && d.proc.x[i] <= a[1]);
-      const base = inside.length ? mean(inside) : NaN;
-      y = y.map((v) => 100 * v / base);
-      if (!base && !annotations.length) annotations.push({ xref: 'paper', yref: 'paper', x: 0.5, y: 0.5, showarrow: false, text: 'Window A holds no signal, so there is no 100 % level. Move window A (Stats tab).', font: { color: '#5B6474', size: 14 } });
+    if (percent) {
+      y = share(d.proc.x, y, tt.windows.a || [0, 60]);
+      if (!y.some(Number.isFinite) && !annotations.length) annotations.push({ xref: 'paper', yref: 'paper', x: 0.5, y: 0.5, showarrow: false, text: 'Window A holds no signal, so there is no 100 % level. Move window A (Stats tab).', font: { color: '#5B6474', size: 14 } });
     }
     const color = detColors[k % detColors.length];
-    traces.push(scatterTrace(st, `tt:${det}`, { name: detLabel(f, det), color, mode: f.styleMode === 'pts' ? 'markers' : f.styleMode === 'both' && x.length <= 500 ? 'lines+markers' : 'lines', width: f.style?.line ?? 1, size: 4 }, x, y, { yaxis: yax }));
-    if (tt.showRolling) traces.push(scatterTrace(st, `roll:${det}`, { name: `Rolling mean ${tt.rolling} s${each(det)}`, color: '#1D2330', mode: 'lines', width: 1.6 }, x, rolling(nonNull(d.proc.x), y, tt.rolling), { yaxis: yax, ...once('roll', `roll:${det}`) }));
+    if (comparing) files.forEach((o) => compared(o, det, k, yax));
+    else traces.push(scatterTrace(st, `tt:${det}`, { name: detLabel(f, det), color, mode: f.styleMode === 'pts' ? 'markers' : f.styleMode === 'both' && x.length <= 500 ? 'lines+markers' : 'lines', width: f.style?.line ?? 1, size: 4 }, x, y, { yaxis: yax }));
+    if (tt.showRolling && !comparing) traces.push(scatterTrace(st, `roll:${det}`, { name: `Rolling mean ${tt.rolling} s${each(det)}`, color: '#1D2330', mode: 'lines', width: 1.6 }, x, rolling(nonNull(d.proc.x), y, tt.rolling, lightEdges(f)), { yaxis: yax, ...once('roll', `roll:${det}`) }));
     const fit = f.fit[det];
-    if (fit && f.layers.fit && tt.norm === 'none' && layoutKind !== 'percent') {
+    if (fit && f.layers.fit && !percent && !comparing) {
       traces.push(scatterTrace(st, `fit:${det}`, { name: `Decay fit${each(det)}`, color: pal[1], mode: 'lines', width: 2, dash: k && layoutKind !== 'stacked' ? 'dash' : 'solid' },
         nonNull(fit.dense?.x || fit.x).map((v) => v * scale), nonNull(fit.dense?.y || fit.y_fit), { yaxis: yax, ...once('fit', `fit:${det}`) }));
       fitted.push(det);
     }
     const unit = f.info.unit ? ` [${f.info.unit}]` : '';
-    const title = layoutKind === 'percent' || tt.norm === 'start' ? `% of window A` : `${detLabel(f, det)}${layoutKind === 'stacked' && unit ? `<br>${unit.trim()}` : unit}`;
+    const title = percent ? `% of window A` : `${detLabel(f, det)}${layoutKind === 'stacked' && unit ? `<br>${unit.trim()}` : unit}`;
     const axisName = yax === 'y' ? 'yaxis' : `yaxis${yax.slice(1)}`;
     if (!layout[axisName]) {
       const dom = layoutKind === 'stacked' ? [1 - (panel + 1) * h - panel * gap, 1 - panel * h - panel * gap] : [0, 1];
@@ -507,7 +528,11 @@ export function figureTT(f) {
       shapes.push({ type: 'line', xref: 'x', yref: `${yax === 'y' ? 'y' : yax} domain`, x0: r.t * scale, x1: r.t * scale, y0: 0, y1: 0.06, line: { color: '#C0392B', width: 2 } });
     }
   });
-  layout.xaxis = { ...axisLayout(st, 'x', `Elapsed time [${tt.unit}], zero at first measurement midpoint`, { range: f.xrange }), anchor: layoutKind === 'stacked' && n > 1 ? `y${n + 1}` : 'y', domain: [0, 1] };
+  // Colours say which file; where the detectors share a panel, the line style says which detector.
+  if (comparing && !stacked && dets.length > 1) dets.forEach((det, k) => traces.push({ type: 'scatter', mode: 'lines', x: [null], y: [null], name: detLabel(f, det), hoverinfo: 'skip',
+    line: { color: '#6B7380', width: 1.6, dash: k ? 'dot' : 'solid' }, meta: { key: `detstyle:${det}` } }));
+  const moved = files.some((o) => Math.abs(alignBy(f, o)) > 0);
+  layout.xaxis = { ...axisLayout(st, 'x', `Elapsed time [${tt.unit}], ${moved ? 'traces aligned where the 488 comes on' : 'zero at first measurement midpoint'}`, { range: f.xrange }), anchor: layoutKind === 'stacked' && n > 1 ? `y${n + 1}` : 'y', domain: [0, 1] };
   if (n > 1 && layout.xaxis.mirror) layout.xaxis.mirror = 'allticks'; // frame every panel, not only the bottom one
   if (layoutKind === 'stacked') for (let p = 1; p < n; p++) layout[`yaxis${p + 2}`] && (layout[`yaxis${p + 2}`].anchor = 'x');
   if (tt.showWindows) for (const [key, w] of Object.entries(tt.windows)) {
@@ -518,7 +543,7 @@ export function figureTT(f) {
   if (tt.showEvents) {
     const measured = f.data[f.detector]?.raw?.x || [];
     const marks = lightShapes(lightOf(f), scale, measured[measured.length - 1]);
-    shapes.push(...marks.shapes); annotations.push(...marks.annotations);
+    shapes.push(...marks.shapes); if (!comparing) annotations.push(...marks.annotations); // the text describes one file
   }
   // The fitted values of every drawn decay in one box.
   if (f.layers.results && fitted.length) {

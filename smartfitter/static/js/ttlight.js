@@ -10,6 +10,16 @@ export function lightName(light) {
   return ['488 nm', powers.length ? `${powers.map((p) => fmt(p, 4)).join('/')} mW` : '', light?.note ? `· ${light.note}` : ''].filter(Boolean).join(' ');
 }
 
+// When the 488 came on, in seconds on the trace's own axis; null when it was not switched.
+export const lightStart = (f) => lightOf(f)?.intervals?.[0]?.start ?? null;
+// Seconds from a compared trace's 488 to the main one's, and by how much it is moved on the plot.
+const lightLag = (f, o) => { const a = lightStart(f), b = lightStart(o); return a === null || b === null ? 0 : a - b; };
+export const alignBy = (f, o) => (f.tt.align === false ? 0 : lightLag(f, o));
+// Seconds at which the 488 was switched: a mean must not reach across them.
+export const lightEdges = (f) => (lightOf(f)?.intervals || []).flatMap((i) => [i.start, i.end]).filter((t) => t !== null);
+// The main trace's window, at the same time after the light came on in a compared one.
+export const windowFor = (f, o, key) => f.tt.windows[key]?.map((t) => t - lightLag(f, o)) || null;
+
 export function lightSummary(f) {
   const light = lightOf(f), green = f.info.metadata?.laser_532_on;
   const bits = [];

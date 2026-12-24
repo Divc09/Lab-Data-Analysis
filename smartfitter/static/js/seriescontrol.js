@@ -1,6 +1,6 @@
 // Main Analyze comparison controls; presentation belongs to the primary plot, not the source files.
 import { modelName } from './modelinfo.js';
-import { S, emit, commit, detLabel, syncOverlay, removeOverlay, currentResult, plotFile, byAcquisition } from './state.js';
+import { S, emit, commit, comparable, detLabel, syncOverlay, removeOverlay, currentResult, plotFile, byAcquisition } from './state.js';
 import { h, field, input, select, check, clone, toast, fmt } from './util.js';
 import { SERIES_SCALES, paletteColors, cycleColor, rampColor, baseStyle, resultLines, openRange } from './plotstyle.js';
 import { displayValue, unitOptions, unitScale, parameterUnit } from './unitdisplay.js';
@@ -12,7 +12,7 @@ export const seriesDetector = (f, o) => o.info.detectors.includes(f.detector) ? 
 // Default order is chronological (oldest first); a manual order (drag, ↑/↓, newest first) is kept in style.fileOrder,
 // and files added later go to the end of a manual order, oldest first among themselves.
 export function comparisonFiles(f) {
-  const paths = byAcquisition([f.path, ...S.overlays.filter((p) => p !== f.path && S.files[p])]);
+  const paths = byAcquisition([f.path, ...S.overlays.filter((p) => p !== f.path && S.files[p] && comparable(S.files[p].info, f.info))]);
   const order = f.style.fileOrder || [], fallback = new Map(paths.map((p, i) => [p, i]));
   return paths.sort((a, b) => (order.includes(a) ? order.indexOf(a) : order.length + fallback.get(a)) - (order.includes(b) ? order.indexOf(b) : order.length + fallback.get(b))).map((p) => p === f.path ? f : S.files[p]);
 }
@@ -62,7 +62,8 @@ export function legendLabel(f, o) {
   // unless this entry's legend content was set by hand.
   const own = f.style?.comparison?.[o.path] || {};
   const boxShown = o === f && f.layers?.results && own.result === undefined && !own.params && !own.template && comparisonFiles(f).length < 2;
-  const results = cfg.result && !boxShown && fit?.nothing_found && !cfg.params ? `no ${fit.nothing_found} found` : cfg.result && !boxShown ? keys.map((k) => lines.find((l) => l.key === k)).filter(Boolean).map((l) => l.key === 'r2' ? `R² = ${fmt(l.value, 4)}` : ((cfg.format || 'pm') === 'pm' && openRange(l, cfg.units)) || `${l.label} = ${displayValue(l.value, l.err, l.unit, cfg).withUnit}`).join('; ') : '';
+  const failedTrace = o.info.type === 'TimeTrace' && fit?.status === 'FAIL' && !cfg.params; // most traces are no exponential
+  const results = failedTrace ? '' : cfg.result && !boxShown && fit?.nothing_found && !cfg.params ? `no ${fit.nothing_found} found` : cfg.result && !boxShown ? keys.map((k) => lines.find((l) => l.key === k)).filter(Boolean).map((l) => l.key === 'r2' ? `R² = ${fmt(l.value, 4)}` : ((cfg.format || 'pm') === 'pm' && openRange(l, cfg.units)) || `${l.label} = ${displayValue(l.value, l.err, l.unit, cfg).withUnit}`).join('; ') : '';
   const target = fit?.provenance?.fit_target === 'smoothed' ? ` [SMOOTHED ${fit.provenance.smoothing_window} pt]` : '';
   return (cfg.template || '{label}{results}').replaceAll('{label}', cfg.label).replaceAll('{results}', results ? ` — ${results}` : '').replaceAll('{model}', fit?.model || '').replaceAll('{detector}', detLabel(o, seriesDetector(f, o))) + target;
 }

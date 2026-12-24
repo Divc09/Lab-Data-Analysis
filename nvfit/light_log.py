@@ -183,3 +183,72 @@ def fitted_drop(result, x, off: float | None = None) -> dict:
         if np.isfinite(variance) and variance > 0:
             out["drop_percent_err"] = float(np.sqrt(variance))
     return out
+
+
+def end_windows(log: dict | None, x, seconds: float | None = None) -> dict | None:
+    """The first and last ``seconds`` of the light, or of the whole trace when nothing was switched.
+
+    By default a quarter of that time, at most a minute; never more than half, so that the two do not overlap.
+    """
+    x = np.asarray(x, float)
+    if not x.size:
+        return None
+    spans = (log or {}).get("spans") or []
+    lo, hi = (spans[0][0], spans[-1][1]) if spans else (min(0.0, float(x[0])), float(x[-1]))
+    width = min(60.0, (hi - lo) / 4) if not seconds else min(float(seconds), (hi - lo) / 2)
+    if not width > 0:
+        return None
+    first, last = [lo, lo + width], [hi - width, hi]
+    if spans:
+        first[1], last[0] = min(first[1], spans[0][1]), max(last[0], spans[-1][0])
+    return {"a": first, "b": last}
+
+
+BLOCKS = 8
+
+
+def window_mean(x, y, window) -> dict | None:
+    """Mean of the samples in a window. Its error comes from the means of consecutive blocks about a straight line,
+    so scatter shared by neighbouring samples counts and the decay itself does not. Simulated: 66 % of errors within
+    one sigma for independent noise, 60 % when it lasts some 0.4 s; wandering over many seconds is underestimated."""
+    x, y = np.asarray(x, float), np.asarray(y, float)
+    inside = (x >= window[0]) & (x <= window[1]) & np.isfinite(y)
+    x, y = x[inside], y[inside]
+    if not y.size:
+        return None
+    out = {"mean": float(np.mean(y)), "sem": None, "n": int(y.size)}
+    if y.size < 4:
+        return out
+    size = max(1, y.size // BLOCKS)
+    count = y.size // size
+    bx, by = (np.mean(v[:count * size].reshape(count, size), axis=1) for v in (x, y))
+    rest = by - np.polyval(np.polyfit(bx - bx.mean(), by, 1), bx - bx.mean())
+    out["sem"] = float(np.sqrt(np.sum(rest**2) / (count - 2) / count))
+    return out
+
+
+def end_levels(x, y, windows: dict, off: dict | None = None) -> dict:
+    """Level at the start (window A) and the end (B) of a trace and the change between them, in %.
+
+    ``net_change`` is the same change above ``off``, the level measured with the 488 off. Errors are one sigma, from
+    the scatter within the windows; a sample that moved out of focus is not in them.
+    """
+    a, b = window_mean(x, y, windows["a"]), window_mean(x, y, windows["b"])
+    out = {"start": a, "end": b, "change": None, "net_change": None}
+    if not a or not b:
+        return out
+
+    def change(dark, dark_sem):
+        above = a["mean"] - dark
+        if not above > 0:
+            return None
+        left = (b["mean"] - dark) / above
+        sem = None
+        if a["sem"] is not None and b["sem"] is not None:
+            sem = float(np.sqrt(b["sem"] ** 2 + (left * a["sem"]) ** 2 + ((1 - left) * dark_sem) ** 2) / above)
+        return {"value": 100 * (left - 1), "error": None if sem is None else 100 * sem}
+
+    out["change"] = change(0.0, 0.0)
+    if off:
+        out["net_change"] = change(off["mean"], off["sd"] / np.sqrt(off["n"]))
+    return out

@@ -10,7 +10,7 @@ from . import core
 
 import numpy as np
 
-from nvfit import deer_tools, trace_tools
+from nvfit import deer_tools, light_log, trace_tools
 from .core import arr, clean
 
 
@@ -119,7 +119,36 @@ def deer_context(ws, nv_GHz, pulse_ns=None, f0_GHz=None, f0_err_GHz=None):
     return clean(deer_tools.deer_context(float(nv_GHz), pulse_ns, f0_GHz, f0_err_GHz))
 
 
+@core.plain_endpoint
+def trace_levels(ws, items, seconds=None):
+    """Start and end level of time traces and the change between them, for comparing traces: one row per item, in order.
+
+    Each trace uses the samples its processing keeps, taken with the 488 steadily on where its switch log says so.
+    """
+    out = []
+    for item in items:
+        try:
+            tr = ws.trace(item["path"], item["detector"], item["mode"])
+            if tr.experiment_type != "TimeTrace":
+                raise ValueError(f"{tr.file_name} is not a time trace.")
+            proc = item.get("proc") or {}
+            x, y = np.asarray(tr.x_ns, float), np.asarray(tr.y, float)
+            light, kept = core.light_of(tr), core.selected_samples(x, y, proc)
+            use = core.trace_samples(tr, {**proc, "lit_only": True})
+            windows = light_log.end_windows(light, x[use], seconds)
+            if windows is None:
+                raise ValueError("No samples are left.")
+            off = None
+            if light and light["state"] is not None and item["mode"] in ("signal", "reference"):
+                off = light_log.off_level({**light, "state": np.asarray(light["state"])[kept]}, x[kept], y[kept])
+            out.append({**light_log.end_levels(x[use], y[use], windows, off), "off": off, "windows": windows})
+        except Exception as error:
+            out.append({"error": str(error)})
+    return clean(out)
+
+
 ENDPOINTS = {
+    "trace_levels": trace_levels,
     "tt_steps": tt_steps,
     "tt_ratio": tt_ratio,
     "tt_drift": tt_drift,

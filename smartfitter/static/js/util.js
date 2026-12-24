@@ -114,8 +114,21 @@ export function fmtDate(sec) {
   return d.toLocaleDateString([], { month: 'short', day: 'numeric' });
 }
 export const basename = (p) => (p || '').split(/[\\/]/).pop();
-// Names cut in the middle to about `max` characters, longer where needed so that different names stay different.
-export function shortNames(names, max = 26) {
+// File names without the "_…" parts that all of them end in (and, with `both`, start with): 1218_0238_Dry1… and
+// 1218_0240_DBLK1… for two long names that differ in one word.
+export function dropShared(names, both = false) {
+  const split = names.map((n) => String(n).split('_')), distinct = new Set(names).size, least = Math.min(...split.map((s) => s.length));
+  if (distinct < 2) return [...names];
+  const run = (at) => { let k = 0; while (k < least - 1 && new Set(split.map((s) => at(s, k))).size === 1) k++; return k; };
+  const tail = run((s, k) => s[s.length - 1 - k]), head = both ? Math.min(run((s, k) => s[k]), least - 1 - tail) : 0;
+  const out = split.map((s) => `${head ? '…' : ''}${s.slice(head, s.length - tail).join('_')}${tail ? '…' : ''}`);
+  return new Set(out).size === distinct ? out : [...names];
+}
+// Names of at most about `max` characters, longer where needed so that different names stay different. What they
+// share goes first; only then are they cut in the middle.
+export function shortNames(full, max = 26) {
+  const fits = (list) => list.every((n) => n.length <= max);
+  const names = [full, dropShared(full), dropShared(full, true)].find(fits) || dropShared(full, true);
   const cut = (n, m) => (n.length <= m ? n : `${n.slice(0, Math.ceil((m - 1) * 0.55))}…${n.slice(-Math.floor((m - 1) * 0.45))}`);
   const all = [...new Set(names)];
   for (let m = max; ; m += 4) {

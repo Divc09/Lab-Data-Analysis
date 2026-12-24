@@ -1,6 +1,6 @@
 // Quick 1D comparison picker shared by Analyze and the navigator.
 import { call } from './api.js';
-import { S, emit, addOverlay, removeOverlay, commit, acquisitionTime, byAcquisition } from './state.js';
+import { S, emit, comparable, addOverlay, removeOverlay, commit, acquisitionTime, byAcquisition } from './state.js';
 import { h, mount, modal, basename, dirname, toast, fmtDate, typeName } from './util.js';
 
 export async function browseOverlays(f) {
@@ -36,7 +36,7 @@ export async function openOverlayPicker(f) {
   const candidates = () => [...new Set([...paths, ...S.overlays, ...Object.keys(S.files)])].filter((p) => p !== f.path).map((p) => ({ p, info: S.files[p]?.info || S.library.peeks[p] || {} }));
   const draw = () => {
     const q = search.value.toLowerCase().split(/\s+/).filter(Boolean);
-    const shown = candidates().filter(({ p, info }) => info.dim !== 'scan2d' && info.type !== 'TimeTrace' && !info.error &&
+    const shown = candidates().filter(({ p, info }) => comparable(info, f.info) && !info.error &&
       (allTypes || info.type === f.info.type) && q.every((w) => `${p} ${info.type || ''}`.toLowerCase().includes(w)));
     const order = byAcquisition(shown.map((r) => r.p)), rows = order.map((p) => shown.find((r) => r.p === p));
     visible = rows.map((r) => r.p);
@@ -52,7 +52,7 @@ export async function openOverlayPicker(f) {
           finally { busy = false; draw(); }
         } }),
       h('div', { style: 'min-width:0;flex:1' }, h('div', { class: 'ellip' }, basename(p)), h('div', { class: 'note ellip' }, [when(p, info), typeName(info.type) || 'Unknown', dirname(p)].filter(Boolean).join(' · '))),
-      S.files[p] ? h('span', { class: 'note' }, 'Open') : null)) : h('div', { class: 'note', style: 'padding:12px' }, 'No matching 1D files. Show all experiment types or Browse…'));
+      S.files[p] ? h('span', { class: 'note' }, 'Open') : null)) : h('div', { class: 'note', style: 'padding:12px' }, 'No matching files. Show all experiment types or Browse…'));
     list.scrollTop = top;
     count.textContent = `${rows.length} matching · ${S.overlays.filter((p) => p !== f.path).length} compared`;
   };

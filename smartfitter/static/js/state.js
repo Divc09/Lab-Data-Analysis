@@ -182,8 +182,12 @@ export async function followFinalFile(f) {
   return final;
 }
 
+// Files that can share one plot: scans with scans and time traces with time traces; maps compare in their own tab.
+export const comparable = (a, b) => !!a?.dim && !!b?.dim && a.dim !== 'scan2d' && b.dim !== 'scan2d' && (a.type === 'TimeTrace') === (b.type === 'TimeTrace');
+
 export async function syncOverlay(o, f) {
-  if (o.info.dim === 'scan2d' || o.info.type === 'TimeTrace') throw new Error('Compare overlays require 1D files. Use the Compare workspace for maps/time traces.');
+  if (o.info.dim === 'scan2d') throw new Error('Maps are compared in the Compare tab of a map, not on this plot.');
+  if (!comparable(o.info, f.info)) throw new Error('A time trace can only be compared with other time traces.');
   if (!o.info.observables.includes(f.mode)) throw new Error(`${o.info.name} has no ${f.mode} observable.`);
   if (unitScale(o.info.x_unit || '', f.info.x_unit || '') === null) throw new Error(`${o.info.name} has incompatible x units (${o.info.x_unit || 'unitless'} vs ${f.info.x_unit || 'unitless'}).`);
   if (o.mode !== f.mode) {

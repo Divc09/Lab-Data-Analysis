@@ -1,6 +1,6 @@
 // Application shell: top bar, library, routing, keyboard shortcuts, drag & drop, folder watching.
 import { call, onBusy, busyState } from './api.js';
-import { S, emit, subscribe, active, openFile, reloadFile, followFinalFile, undo, redo, canUndo, canRedo, sessionDoc, applySession, detLabel, addOverlay, removeOverlay, addCompareItem, compareFile, isDirty, markClean, commit, commitFigure, byAcquisition, acquisitionTime, useCustomCompare } from './state.js';
+import { S, emit, subscribe, active, comparable, openFile, reloadFile, followFinalFile, undo, redo, canUndo, canRedo, sessionDoc, applySession, detLabel, addOverlay, removeOverlay, addCompareItem, compareFile, isDirty, markClean, commit, commitFigure, byAcquisition, acquisitionTime, useCustomCompare } from './state.js';
 import { filePresentation, makePrimary } from './seriescontrol.js';
 import { h, mount, icon, toast, modal, contextMenu, fmt, fmtTime, fmtDate, basename, dirname, tag, typeName, debounce, statusLine, reportError, isCheckpoint, runFamily, mapSize } from './util.js';
 import { renderAnalyze, renderInspector, runFit, runFitScoped, saveResults, copyFigure, resetView, ALT_TABS, tabLabel, kindOf, currentFigure } from './analyze.js';
@@ -99,7 +99,7 @@ const SHORTCUTS = [['Open files', 'Ctrl O'], ['Add files', 'Ctrl Shift O'], ['Se
 const MOUSE_TIPS = [['Compare a file on the plot', 'Drag it from the Library onto the plot'], ['Select several Library files', 'Ctrl/Shift-click'],
   ['File menu (Compare set, baseline, show in folder)', 'Right-click a Library file'], ['Library: open · parent folder', 'Enter · Backspace'], ['Plot menu (edit, copy, cuts, exclude pins)', 'Right-click the plot'],
   ['Pin a data point · pin several', 'Click · Ctrl/Shift-click'], ['Zoom · reset zoom', 'Scroll wheel · double-click empty plot'], ['Hide/show a series', 'Click its legend entry'],
-  ['Series colour, line and marker', 'Alt-click its legend entry'], ['Rename a title, axis or legend label', 'Double-click it'], ['Move legend, results box or annotation', 'Drag it'],
+  ['Series colour, line and marker', 'Alt-click its legend entry'], ['Rename a title, axis or legend label', 'Double-click it'], ['Move legend, results box or annotation', 'Drag it'], ['Move a map’s cut line', 'Drag it'],
   ['± SEM / Smoothed / Iterations on the main file only', 'Alt-click the chip'], ['Reorder compared files', 'Drag ⋮⋮ in the Series panel'], ['Reorder figure panels', 'Drag a panel row'],
   ['Select several spots (2D)', 'Ctrl/Shift-click rows'], ['Reset a side panel’s width', 'Double-click its edge']];
 const tipRows = (rows) => rows.flatMap(([a, b]) => [h('span', { class: 'k' }, a), h('span', { class: 'dim' }, b)]);
@@ -255,8 +255,8 @@ function fileRow(p, meta, { checkpointOf = null, child = false } = {}) {
   const f = S.files[p];
   const isPrimary = S.primary === p && S.view === 'analyze';
   const prim = active();
-  const canOverlay = prim && prim.path !== p && kindOf(prim) === '1d' && info.dim && info.dim !== 'scan2d' && info.type !== 'TimeTrace';
-  const compared = !!prim && kindOf(prim) === '1d' && S.overlays.some((q) => q !== prim.path && S.files[q]);
+  const canOverlay = prim && prim.path !== p && comparable(info, prim.info);
+  const compared = !!prim && S.overlays.some((q) => q !== prim.path && comparable(S.files[q]?.info, prim.info));
   const inComparison = compared && S.overlays.includes(p) && !!S.files[p] && p !== prim.path;
   const newer = S.library.newSince[p];
   const sub = [];
@@ -318,14 +318,14 @@ function compareToggle(p, prim, isPrimary) {
 }
 
 async function compareTogether(picked) {
-  if (!active() || kindOf(active()) !== '1d') { await openPath(picked.shift()); if (!active() || kindOf(active()) !== '1d') return; }
+  if (!active() || !comparable(S.files[picked[0]]?.info || S.library.peeks[picked[0]], active().info)) { await openPath(picked.shift()); if (!active() || kindOf(active()) === '2d') return; }
   commit('compare selected');
   for (const p of picked) { if (p === active().path) continue; try { await addOverlay(p); } catch (e) { toast(`Cannot compare: ${e.message}`, 'err'); } }
 }
 
 // The other runs of this kind on the same particle, from the stage positions of the folder's files.
 function particleEntry(p, info) {
-  if (!info.stage || info.type === 'TimeTrace') return null;
+  if (!info.stage) return null;
   const infos = Object.fromEntries([...(S.library.listing?.files || []), ...groupFiles(S.library.listing)].map((f) => f.path).map((q) => [q, S.library.peeks[q]]).filter(([, i]) => i));
   const runs = infos[p] ? sameParticle(p, infos) : [];
   if (runs.length < 2) return null;
@@ -334,7 +334,7 @@ function particleEntry(p, info) {
 
 function fileMenu(e, p) {
   const prim = active(), info = S.files[p]?.info || S.library.peeks[p] || {};
-  const canCompare = prim && prim.path !== p && kindOf(prim) === '1d' && info.dim !== 'scan2d' && info.type !== 'TimeTrace';
+  const canCompare = prim && prim.path !== p && comparable(info, prim.info);
   const on = S.overlays.includes(p) && !!S.files[p];
   contextMenu(e.clientX, e.clientY, [
     { label: on && canCompare ? 'Open on its own' : 'Open', run: () => openPath(p) },
@@ -611,6 +611,16 @@ function folderMenu(e) {
   ]);
 }
 
+// A filter kept from last time can hide a whole folder: say which one, and offer to drop it.
+function nothingMatches() {
+  const lib = S.library, unread = lib.listing.files.some((f) => !lib.peeks[f.path]);
+  const chip = { '1d': '1D', '2d': '2D', tt: 'Trace', fitted: 'Fitted' }[lib.chip];
+  const by = [lib.filter?.trim() && `“${lib.filter.trim()}”`, lib.type && lib.type !== 'all' && typeName(lib.type), chip && `the ${chip} filter`].filter(Boolean);
+  return h('div', { class: 'note', style: 'padding:10px 8px;display:flex;flex-direction:column;gap:8px;align-items:flex-start' },
+    `No file here matches ${by.join(' and ') || 'the filter'}.${unread ? ' Some files are still being read.' : ''}`,
+    h('button', { class: 'btn sm', onclick: () => { lib.filter = ''; lib.type = 'all'; lib.chip = 'all'; saveLibraryPrefs(); renderLibrary(); } }, 'Show all files'));
+}
+
 function renderLibList() {
   const lib = S.library;
   const list = els.libList;
@@ -647,7 +657,8 @@ function renderLibList() {
       out.push(fileRow(f.path, f));
       for (const c of (childrenOf.get(runFamily(f.name)) || []).sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }))) out.push(fileRow(c.path, c, { checkpointOf: f.name }));
     });
-    if (!listing.files.length) out.push(h('div', { class: 'note', style: 'padding:8px' }, 'No .mat files in this folder. Open a subfolder above.'));
+    if (!rows.length && !extra.length && (listing.files.length || listing.groups?.length)) out.push(nothingMatches());
+    if (!listing.files.length && !listing.groups?.length) out.push(h('div', { class: 'note', style: 'padding:8px' }, 'No .mat files in this folder. Open a subfolder above.'));
   }
   if (extra.length) {
     out.push(h('div', { class: 'group-lbl lbl' }, `Open elsewhere (${extra.length})`));
@@ -1017,7 +1028,7 @@ window.addEventListener('drop', async (e) => {
       toast(`Comparing ${files.length} file${files.length === 1 ? '' : 's'} on this plot.`, 'ok');
     } else if (zone === 'compareset') {
       // Compare page following Analyze: dropped files join the Analyze comparison; a custom set gets them directly.
-      if (S.compare.source !== 'custom' && active() && kindOf(active()) === '1d') { commit('add comparisons'); for (const p of files) { try { await addOverlay(p); } catch (err) { toast(`Cannot compare: ${err.message}`, 'err'); } } }
+      if (S.compare.source !== 'custom' && active() && kindOf(active()) !== '2d') { commit('add comparisons'); for (const p of files) { try { await addOverlay(p); } catch (err) { toast(`Cannot compare: ${err.message}`, 'err'); } } }
       else { for (const p of files) { const f=await openFile(p,{primary:false}); addCompareItem(f); } }
     } else if (zone === 'figure') {
       const prev = S.primary, { addCurrentPlot } = await import('./figure.js');

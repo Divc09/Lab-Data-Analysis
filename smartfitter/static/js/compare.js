@@ -1,7 +1,7 @@
 import { finiteExtent, maxAbs } from './numeric.js';
 // Compare workspace: overlay several files and track fitted values across them.
 import { call } from './api.js';
-import { S, emit, openFile, detLabel, compareFile, addCompareItem, refreshCompareItems, resultFreshness, recordResult, envelopeFor, reloadCompareItem, active, commit, removeOverlay, addOverlay, currentResult, acquisitionTime } from './state.js';
+import { S, emit, sampleSelection, openFile, detLabel, compareFile, addCompareItem, refreshCompareItems, resultFreshness, recordResult, envelopeFor, reloadCompareItem, active, commit, removeOverlay, addOverlay, currentResult, acquisitionTime } from './state.js';
 import { comparisonFiles, seriesDetector, filePresentation, fitAllSeries } from './seriescontrol.js';
 import { openOverlayPicker } from './overlaypicker.js';
 import { modelName, modelEquation } from './modelinfo.js';
@@ -10,6 +10,8 @@ import { PALETTES, cycleColor, baseStyle, friendlyAxis, MODE_LABEL } from './plo
 import { copyText, renderImage, copyImage } from './export.js';
 import { varyingSettings, settingValue, settingName, settingTitle, rfFields, isRfField } from './trendsettings.js';
 import { doseSettings } from './lightdose.js';
+import { alignBy, lightEdges } from './ttlight.js';
+import { rolling } from './plot1d.js';
 import { resultLines, lopsided, unevenError, openRange } from './plotstyle.js';
 import { isNormalizedT1, t1Normalization, toOriginal } from './fitdisplay.js';
 import { displayUnit, unitScale, displayValue, parameterUnit, prettyUnit } from './unitdisplay.js';
@@ -63,18 +65,19 @@ const compareSpec = (f) =>
 // Compare has two sources. "analyze" (default): exactly the files on the Analyze plot (main + compared), with their
 // Analyze detector, processing, order, colours and fits. "custom": a hand-built set (batch imports, processing variants).
 const following = () => C().source !== 'custom';
-const is1D = (f) => f && f.info.dim !== 'scan2d' && f.info.type !== 'TimeTrace';
+const isPlot = (f) => f && f.info.dim !== 'scan2d';
+const isTrace = (f) => f?.info.type === 'TimeTrace';
 function syncFromAnalyze() {
   const c = C(), f = active();
   if (!f || f.info.dim === 'scan2d') { c.set = []; return; }
-  const files = is1D(f) ? comparisonFiles(f) : [f];
+  const files = isPlot(f) ? comparisonFiles(f) : [f];
   const ids = files.map((o) => addCompareItem(o, { detector: o === f ? f.detector : seriesDetector(f, o) }));
   c.set = ids;
   for (const k of Object.keys(c.items || {})) if (!ids.includes(k)) { delete c.items[k]; delete c.results[k]; }
 }
 const colorOf = (id, i) => {
   const f = active(), o = S.files[itemPath(id)];
-  return following() && f && o && is1D(f) ? filePresentation(f, o).color : colorFor(i);
+  return following() && f && o && isPlot(f) ? filePresentation(f, o).color : colorFor(i);
 };
 const freshResult = (id) => {
   if (following()) { const f = compareFile(id), o = f && S.files[f.path]; return o ? currentResult(o, f.detector) : null; }
@@ -104,10 +107,11 @@ const gfKey = () => visibleSet().join('|');
 
 function colorFor(i) { return cycleColor(PALETTES.lab, i); }
 
+const normTitle = (how) => (how === 'start' ? '% of the level at the start' : `Normalized (${how})`);
 // Offset/scale so that (y - off) / scale is the normalized curve; the same transform is applied to fits.
 function normParams(x, y, how) {
   const fin = y.filter(Number.isFinite);
-  if (!fin.length || how === 'none') return { off: 0, scale: 1 };
+  if (!fin.length || how === 'none' || how === 'start') return { off: 0, scale: 1 };
   if (how === 'max') return { off: 0, scale: maxAbs(fin) || 1 };
   if (how === 'minmax') { const [lo, hi] = finiteExtent(fin); return { off: lo, scale: (hi - lo) || 1 }; }
   let a = 0;
@@ -118,7 +122,7 @@ function normParams(x, y, how) {
 // x-offset (added to x) that aligns file `p`; null when the chosen alignment is unavailable for it.
 function alignShift(p) {
   const c = C(), how = c.align || 'none';
-  if (how === 'none') return 0;
+  if (how === 'none') return following() && isTrace(active()) && S.files[itemPath(p)] ? alignBy(active(), S.files[itemPath(p)]) : 0; // as on the Analyze plot
   if (how === 'peak') {
     const d = compareFile(p)?.data[compareFile(p).detector];
     if (!d?.proc) return null;
@@ -135,9 +139,28 @@ function alignShift(p) {
 
 // The mean over the scan needs no fit: it is what a pulse check (one or a few points per file) measures.
 const LEVEL = 'mean_level';
+// Time traces need no fit either: their level at the start and the end, and the change between them.
+const TRACE_VALUES = { tt_net: 'Change above the 488-off level', tt_change: 'Change, start to end', tt_start: 'Level at the start', tt_end: 'Level at the end' };
+const fitFree = (key) => key === LEVEL || key in TRACE_VALUES;
+const levelsRead = new Map(); // a trace, its samples and the window length -> its levels, or null while they are being read
+const windowLength = () => (C().traceWindow > 0 ? C().traceWindow : null);
+const levelsKey = (f) => JSON.stringify([f.path, f.info.source_revision, f.detector, f.mode, sampleSelection(f), windowLength()]);
+const levelsOf = (id) => { const f = compareFile(id); return (isTrace(f) && levelsRead.get(levelsKey(f))) || null; };
+function readLevels(set) {
+  const missing = new Map(set.map(compareFile).filter(isTrace).map((f) => [levelsKey(f), f]).filter(([k]) => !levelsRead.has(k)));
+  if (!missing.size) return;
+  const keys = [...missing.keys()], items = [...missing.values()].map((f) => ({ path: f.path, detector: f.detector, mode: f.mode, proc: sampleSelection(f) }));
+  keys.forEach((k) => levelsRead.set(k, null));
+  call('trace_levels', { items, seconds: windowLength() }, { label: 'Comparing time traces' })
+    .then((rows) => { rows.forEach((r, i) => levelsRead.set(keys[i], r)); emit(); })
+    .catch(() => keys.forEach((k) => levelsRead.delete(k)));
+}
 function trendValues(path) {
-  const r = freshResult(path), out = {}, f = compareFile(path), level = f?.info.type === 'TimeTrace' ? null : f?.data[f.detector]?.level;
+  const r = freshResult(path), out = {}, f = compareFile(path), level = isTrace(f) ? null : f?.data[f.detector]?.level, trace = levelsOf(path);
   if (Number.isFinite(level?.mean)) out[LEVEL] = { v: level.mean, e: level.sem ?? null };
+  if (trace?.net_change) out.tt_net = { v: trace.net_change.value, e: trace.net_change.error };
+  if (trace?.change) out.tt_change = { v: trace.change.value, e: trace.change.error };
+  for (const end of ['start', 'end']) if (trace?.[end]) out[`tt_${end}`] = { v: trace[end].mean, e: trace[end].sem };
   if (!r) return out;
   for (const p of r.params) { out[p.name] = { v: p.value, e: p.error, r: r.intervals?.[p.name]?.levels?.[0] }; if (p.name.startsWith('sigma_')) out[`FWHM${p.name.slice(5)}`] = { v: p.value * 2.354820045, e: p.error ? p.error * 2.354820045 : null }; }
   for (const [k, v] of Object.entries(r.metrics || {})) if (typeof v === 'number' && !k.endsWith('_err')) out[k] = { v, e: r.metrics[`${k}_err`] ?? null };
@@ -280,16 +303,21 @@ export function renderCompare(root) {
     const model = GF_FOR_TYPE[setType] || 'RabiCosine';
     c.gf = { model, shared: [GF_DEFAULT_SHARED[model]] };
   }
+  readLevels(set);
   overlayEl = overlayEl || fitToCard(h('div', { class: 'plot' }));
   trendEl = trendEl || fitToCard(h('div', { class: 'plot' }));
   const fitted = set.filter((p) => Object.keys(trendValues(p)).length);
   const found = new Set(fitted.flatMap((p) => Object.keys(trendValues(p))));
-  const keys = [...found].sort((a, b) => (a === LEVEL) - (b === LEVEL)); // fitted values first
+  // Fitted values first; for time traces the change comes first, because it needs no model.
+  const keys = [...found].sort((a, b) => (isTrace(compareFile(set[0])) ? fitFree(b) - fitFree(a) : fitFree(a) - fitFree(b)));
   // prefer fitted parameters (they carry errors) over derived metrics such as T1_ns
-  if (!c.param || !keys.includes(c.param)) c.param = keys.find((k) => /^(T1|T2|T2_star|tau|x0|center_1|tau_s)$/.test(k)) || keys.find((k) => /center_1|pi_time_ns$|T2_ns|T1_ns|T2_star_ns|center_freq|tau_s/.test(k)) || keys[0] || '';
-  const follow = following(), mainFile = active(), canAdd = follow ? is1D(mainFile) : true;
+  const traces = isTrace(compareFile(set[0]));
+  // One bright sample would set the scale of a trace: compare those as a share of their starting level.
+  if (traces ? !c.normPicked && c.norm === 'max' : c.norm === 'start') c.norm = traces ? 'start' : 'max';
+  if (!c.param || !keys.includes(c.param) || (traces && !c.paramPicked)) c.param = keys.find((k) => k in TRACE_VALUES) || keys.find((k) => /^(T1|T2|T2_star|tau|x0|center_1|tau_s)$/.test(k)) || keys.find((k) => /center_1|pi_time_ns$|T2_ns|T1_ns|T2_star_ns|center_freq|tau_s/.test(k)) || keys[0] || '';
+  const follow = following(), mainFile = active(), canAdd = follow ? isPlot(mainFile) : true;
   // Files already open that belong on this plot: same experiment type, not yet compared.
-  const waiting = follow && canAdd ? Object.keys(S.files).filter((p) => p !== mainFile.path && !S.overlays.includes(p) && is1D(S.files[p]) && S.files[p].info.type === mainFile.info.type) : [];
+  const waiting = follow && canAdd ? Object.keys(S.files).filter((p) => p !== mainFile.path && !S.overlays.includes(p) && isPlot(S.files[p]) && S.files[p].info.type === mainFile.info.type) : [];
   const addWaiting = async () => {
     commit('add open files');
     for (const p of waiting) { try { await addOverlay(p, mainFile); } catch (e) { toast(`Cannot compare ${basename(p)}: ${e.message}`, 'err'); } }
@@ -341,15 +369,17 @@ export function renderCompare(root) {
     h('div', { class: 'row wrap' }, h('h1', { style: 'margin:0;font-size:17px;font-weight:600;margin-right:auto' }, showOverlay ? 'Overlay' : 'Trend across files'),
       labelled('Show', seg([['split', 'Both'], ['overlay', 'Overlay'], ['trend', 'Trend']], view, (v) => { c.view = v; emit(); }))),
     h('div', { class: 'row wrap', style: shown(showOverlay) },
-      labelled('Normalize', seg([['none', 'None'], ['max', 'To max'], ['minmax', 'Min–max'], ['area', 'Area']], c.norm, (v) => { c.norm = v; emit(); })),
+      labelled('Normalize', seg([['none', 'None'], ['max', 'To max'], ['minmax', 'Min–max'], ['area', 'Area'], ...(traces ? [['start', '% of start']] : [])], c.norm, (v) => { c.norm = v; c.normPicked = true; emit(); })),
       labelled('Align', seg([['none', 'None'], ['peak', 'Peak'], ['fit', 'Fit center']], c.align, (v) => { c.align = v; emit(); })),
+      follow && traces ? h('button', { class: `chip ${mainFile.tt.showRolling ? 'on' : ''}`, 'aria-pressed': String(!!mainFile.tt.showRolling), title: 'Draws the rolling mean over the pale raw traces, here and on the Analyze plot', onclick: () => { mainFile.tt.showRolling = !mainFile.tt.showRolling; emit(); } }, `Rolling mean ${mainFile.tt.rolling} s`) : null,
       labelled('Layout', seg([['overlaid', 'Overlaid'], ['waterfall', 'Waterfall'], ['grid', 'Grid']], c.layout, (v) => { c.layout = v; emit(); })),
       h('button', { class: 'btn', onclick: () => renderImage({ data: overlayEl.data, layout: overlayEl.layout }, { width_in: 8.5, height_in: 5, dpi: 300 }).then(copyImage) }, 'Copy')),
     h('section', { class: 'plotcard', style: `flex:1.2 0 auto;min-height:${c.layout === 'grid' ? Math.max(300, 90 + 165 * Math.ceil(visibleSet().length / (Math.ceil(Math.sqrt(visibleSet().length)) || 1))) : 300}px;${shown(showOverlay)}` }, overlayEl),
     alignNoteEl, // also carries trend-unit warnings, so it stays visible in every view
     h('div', { class: 'row wrap', style: shown(showTrend) }, h('h2', { style: 'margin:0;font-size:15px;font-weight:600;margin-right:auto' }, showOverlay ? 'Trend across files' : ''),
-      labelled('Plot', select(keys.length ? valueOptions(keys) : [['', 'Fit files first']], c.param, (v) => { c.param = v; c.sel = null; emit(); }, { style: 'width:170px', 'aria-label': 'Value to plot' })),
+      labelled('Plot', select(keys.length ? valueOptions(keys) : [['', 'Fit files first']], c.param, (v) => { c.param = v; c.paramPicked = true; c.sel = null; emit(); }, { style: `width:${traces ? 225 : 170}px`, 'aria-label': 'Value to plot' })),
       labelled('Against', select([['time', 'Run start'], ['meta', 'Saved setting'], ['order', 'File order'], ['name', 'Number in file name']], c.against, (v) => { c.against = v; emit(); }, { style: 'width:150px', 'aria-label': 'Trend x axis' })),
+      traces ? labelled('Window', input(c.traceWindow || '', (v) => { c.traceWindow = Math.max(0, num(v) || 0) || null; emit(); }, { numeric: true, placeholder: 'auto', style: 'width:60px', title: 'Seconds averaged at the start and at the end of each trace, while the 488 was on. Auto: a quarter of that time, at most 60 s.' })) : null,
       c.against === 'name' ? input(c.namePrefix || '', (v) => { c.namePrefix = v; emit(); }, { placeholder: 'prefix, e.g. Z', style: 'width:110px' }) : null,
       c.against === 'meta' ? select(settings.length ? settings.map((k) => [k, settingTitle(k)]) : [['', set.length > 1 ? 'None differ between these files' : 'Add more files']], c.metaKey, (v) => { c.metaKey = v; c.metaPicked = true; emit(); }, { style: 'width:170px', title: 'Numbers saved in the files that differ between them', 'aria-label': 'Saved setting' }) : null,
       h('button', { class: 'btn', onclick: () => renderImage({ data: trendEl.data, layout: trendEl.layout }, { width_in: 6, height_in: 3.6, dpi: 300 }).then(copyImage) }, 'Copy')),
@@ -384,7 +414,8 @@ export function renderCompare(root) {
     h('div', { class: 'card pad' }, h('div', { class: 'row' }, h('span', { style: 'font-weight:600' }, 'Trend table'), h('span', { class: 'sp' }), h('button', { class: 'btn sm', disabled: !pts.length, onclick: () => copyText(trendTable(pts), 'Trend table copied') }, 'Copy'), h('button', { class: 'btn sm', disabled: !pts.length, onclick: () => saveCsv(pts) }, 'Save CSV')),
       pts.length ? h('table', { class: 'tbl', style: 'margin-top:6px' }, h('tr', {}, h('th', {}, 'File'), h('th', {}, trendLabel()), h('th', {}, '±')),
         pts.map((q) => h('tr', { class: `click ${c.sel?.includes(q.p) ? 'sel' : ''}`, onclick: () => toggleSel(q.p, pts) }, h('td', { class: 'txt ellip', style: 'max-width:96px', title: q.p }, c.against === 'time' ? `${multiDay ? `${fmtDate(q.x / 1000)} ` : ''}${fmtTime(q.x / 1000)}` : itemLabel(q.p)), ...errorCells(q))))
-        : h('div', { class: 'note' }, 'Add files or fit them to fill the table.')),
+        : h('div', { class: 'note' }, 'Add files or fit them to fill the table.'),
+      c.param in TRACE_VALUES ? h('div', { class: 'note', style: 'margin-top:6px' }, windowNote(pts)) : null),
     stats ? trendCard(stats, sel, c.sel ? 0 : pts.length - sel.length, zero) : null));
   mount(root, left, main, right);
   drawOverlay(set);
@@ -395,6 +426,17 @@ export function renderCompare(root) {
   const sameRun = pts.filter((q, i) => pts.some((o, j) => j !== i && family(o.p) === family(q.p) && itemPath(o.p) !== itemPath(q.p)));
   if (sameRun.length) alignNoteEl.textContent += ` · Same run twice (checkpoint and final): ${[...new Set(sameRun.map((q) => basename(itemPath(q.p))))].join(', ')}`;
 }
+
+// What "start" and "end" mean for the traces in the trend.
+export function describeWindows(rows) {
+  const width = (r, k) => (r.windows ? r.windows[k][1] - r.windows[k][0] : NaN), all = rows.flatMap((r) => [width(r, 'a'), width(r, 'b')]).filter(Number.isFinite);
+  if (!all.length) return '';
+  const [lo, hi] = finiteExtent(all), lit = rows.some((r) => r.off), span = finiteExtent(rows.filter((r) => r.windows).map((r) => r.windows.b[1] - r.windows.a[0]));
+  return [`Start and end are the means of the first and last ${hi - lo > 0.05 * hi ? `${fmt(lo, 3)}–${fmt(hi, 3)}` : fmt(hi, 3)} s${lit ? ' with the 488 on' : ''}.`,
+    span[1] - span[0] > 0.1 * span[1] ? `The traces last ${fmt(span[0], 3)} to ${fmt(span[1], 3)} s, so their changes are not over the same time.` : '',
+    'Errors come from the scatter within each window; a change of focus is not in them.'].filter(Boolean).join(' ');
+}
+const windowNote = (pts) => describeWindows(pts.map((q) => levelsOf(q.p)).filter(Boolean));
 
 function globalCard() {
   const c = C(), g = c.gf, names = GF_MODELS[g.model], res = c.global?.res;
@@ -483,7 +525,8 @@ function toggleSel(p, pts) {
 
 // Native unit of a trend key: a fit parameter's unit, or a metric's suffix (T1_ns -> ns, center_freq_GHz -> GHz).
 function trendNativeUnit(paths, key) {
-  if (key === LEVEL) { const f = paths.map(compareFile).find(Boolean); return f && f.mode !== 'contrast' ? f.info.unit || '' : ''; }
+  if (key === 'tt_net' || key === 'tt_change') return '%';
+  if (fitFree(key)) { const f = paths.map(compareFile).find(Boolean); return f && f.mode !== 'contrast' ? f.info.unit || '' : ''; }
   for (const p of paths) {
     const q = freshResult(p)?.params?.find((x) => x.name === key);
     if (q && compareFile(p)) return parameterUnit(q, compareFile(p).info);
@@ -492,6 +535,7 @@ function trendNativeUnit(paths, key) {
 }
 // The name the results box uses for a fitted value ("π" for pi_time_ns); names it does not know lose their unit suffix.
 function valueName(key) {
+  if (TRACE_VALUES[key]) return TRACE_VALUES[key];
   if (key === LEVEL) return `Mean ${compareFile(C().set[0])?.mode || 'contrast'}`;
   for (const p of C().set) {
     const r = freshResult(p), line = r && compareFile(p) && resultLines(r, compareFile(p).info).find((l) => l.key === key || l.key === `p:${key}`);
@@ -505,7 +549,7 @@ function valueOptions(keys) {
   return keys.map((k, i) => [k, names.filter((n) => n === names[i]).length > 1 && names[i] !== k ? `${names[i]} (${k})` : names[i]]);
 }
 const statusOf = (p) => (following() ? freshResult(p) : C().results[p])?.status;
-const trendStatus = (p) => (C().param === LEVEL ? undefined : statusOf(p)); // a failed fit says nothing about the mean
+const trendStatus = (p) => (fitFree(C().param) ? undefined : statusOf(p)); // a failed fit says nothing about the mean
 // Points that count in the mean and the line: the ones picked by hand, else every fit that did not fail.
 export function countedPoints(pts, picked, status) {
   if (picked) return pts.filter((q) => picked.includes(q.p));
@@ -563,6 +607,7 @@ function drawOverlay(set) {
   for (const p of vis) { const f = compareFile(p), xs = f?.data[f.detector]?.proc?.x || []; for (const v of xs) if (Number.isFinite(v)) mag = Math.max(mag, Math.abs(v * toNative(f))); }
   const du = displayUnit(mag, nativeU);
   const X = (f, arr, sh) => arr.map((v) => (v === null ? NaN : (v + sh) * toNative(f) * du.scale));
+  const smoothed = following() && active()?.tt?.showRolling && isTrace(active()) ? active().tt.rolling : 0; // as on the Analyze plot
   vis.forEach((p) => {
     const i = set.indexOf(p);
     const f = compareFile(p);
@@ -579,12 +624,14 @@ function drawOverlay(set) {
     if (sh === null) { unaligned.push(itemLabel(p)); sh = 0; }
     const x = X(f, d.proc.x, sh);
     const yRaw = d.proc.y.map((v) => (v === null ? NaN : v*(c.norm==='none'?yscale:1)));
-    const np_ = normParams(d.proc.x.map((v) => (v === null ? NaN : v + sh)), yRaw, c.norm); // native x: area normalization must not depend on the display unit
+    const start = c.norm === 'start' && levelsOf(p)?.start?.mean;
+    const np_ = start ? { off: 0, scale: start / 100 } : normParams(d.proc.x.map((v) => (v === null ? NaN : v + sh)), yRaw, c.norm); // native x: area normalization must not depend on the display unit
     let y = yRaw.map((v) => (v - np_.off) / np_.scale);
     const k = vis.indexOf(p);
     if (c.layout === 'waterfall') y = y.map((v) => v + k * (c.norm === 'none' ? 0 : 1.1));
     const ax = c.layout === 'grid' && k ? String(k + 1) : '';
-    data.push({ type: 'scatter', mode: 'lines+markers', x, y, name: labels.get(p), line: { color: colorOf(p, i), width: 1.4 }, marker: { size: 4, color: colorOf(p, i) }, xaxis: `x${ax}`, yaxis: `y${ax}` });
+    data.push({ type: 'scatter', mode: isTrace(f) && x.length * n > 500 ? 'lines' : 'lines+markers', x, y, name: labels.get(p), line: { color: colorOf(p, i), width: 1.4 }, marker: { size: 4, color: colorOf(p, i) }, xaxis: `x${ax}`, yaxis: `y${ax}`, ...(smoothed ? { opacity: 0.3, showlegend: false } : {}) });
+    if (smoothed) data.push({ type: 'scatter', mode: 'lines', x, y: rolling(d.proc.x.map((v) => (v === null ? NaN : v)), y, smoothed, lightEdges(f)), name: labels.get(p), line: { color: colorOf(p, i), width: 2 }, xaxis: `x${ax}`, yaxis: `y${ax}` });
     const r = freshResult(p);
     const inverse = t1Normalization(r);
     if (isNormalizedT1(r) && !inverse) unmapped.push(itemLabel(p));
@@ -609,13 +656,13 @@ function drawOverlay(set) {
       const w = (1 - gx * (cols - 1)) / cols, hgt = (1 - gy * (rows - 1)) / rows, left = col * (w + gx), top = 1 - row * (hgt + gy);
       const axis = { showline: true, mirror: true, ticks: 'outside', showgrid: true, gridcolor: '#ECEEF2', zeroline: false };
       layout[`xaxis${ax}`] = { ...axis, domain: [left, left + w], anchor: `y${ax}`, exponentformat: 'none', title: { text: k + cols >= n ? xLabel : '' } };
-      layout[`yaxis${ax}`] = { ...axis, domain: [Math.max(0, top - hgt), top], anchor: `x${ax}`, exponentformat: 'SI', title: { text: col ? '' : c.norm === 'none' ? yLabel : `Normalized (${c.norm})` } };
+      layout[`yaxis${ax}`] = { ...axis, domain: [Math.max(0, top - hgt), top], anchor: `x${ax}`, exponentformat: 'SI', title: { text: col ? '' : c.norm === 'none' ? yLabel : normTitle(c.norm) } };
       (layout.annotations ||= []).push({ text: labels.get(p), x: left, y: top, xref: 'paper', yref: 'paper', xanchor: 'left', yanchor: 'bottom', showarrow: false, font: { size: 11, color: colorOf(p, i) } });
     }
   });
   if (c.layout !== 'grid') {
     layout.xaxis = { title: { text: xLabel }, exponentformat: 'none', showline: true, mirror: true, ticks: 'outside', showgrid: true, gridcolor: '#ECEEF2', zeroline: false };
-    layout.yaxis = { title: { text: c.norm === 'none' ? ([...yLabels].join(' / ') || 'Signal') : `Normalized (${c.norm})${c.layout === 'waterfall' ? ', offset' : ''}` }, showline: true, mirror: true, ticks: 'outside', showgrid: true, gridcolor: '#ECEEF2', zeroline: false, exponentformat: 'SI' };
+    layout.yaxis = { title: { text: c.norm === 'none' ? ([...yLabels].join(' / ') || 'Signal') : `${normTitle(c.norm)}${c.layout === 'waterfall' ? ', offset' : ''}` }, showline: true, mirror: true, ticks: 'outside', showgrid: true, gridcolor: '#ECEEF2', zeroline: false, exponentformat: 'SI' };
   } else layout.showlegend = false;
   alignNoteEl.textContent = [incompatible.length ? `Incompatible units/observable; hidden: ${incompatible.join(', ')}` : '', unaligned.length ? `not aligned: ${unaligned.join(', ')}` : '',
     unmapped.length ? `Normalized fit hidden (no inverse metadata); refit for original units: ${unmapped.join(', ')}` : ''].filter(Boolean).join(' · ');
@@ -648,7 +695,7 @@ function drawTrend(pts, reg, zero) {
   }
   if (zero) { const top = Math.max(...pts.map((q) => q.x)); data.push({ type: 'scatter', mode: 'lines', x: [0, top], y: [0, zero.slope * top], line: { color: '#6B7380', dash: 'dot', width: 1.6 }, name: 'proportional to √power', hoverinfo: 'skip' }); }
   const layout = { separators: '.', margin: { l: 70, r: 16, t: 10, b: 50 }, font: { family: 'Arial', size: 12 }, showlegend: false,
-    xaxis: { title: { text: xTitle(pts) }, zeroline: false, showline: true, mirror: true, ticks: 'outside', showgrid: true, gridcolor: '#ECEEF2', type: isTime ? 'date' : 'linear' },
+    xaxis: { title: { text: xTitle(pts) }, zeroline: false, showline: true, mirror: true, ticks: 'outside', showgrid: true, gridcolor: '#ECEEF2', type: isTime ? 'date' : 'linear', exponentformat: 'none' },
     yaxis: { title: { text: trendLabel() }, showline: true, mirror: true, ticks: 'outside', showgrid: true, gridcolor: '#ECEEF2', exponentformat: 'none' } };
   // A side without a limit gets an arrow instead of a bar.
   layout.annotations = pts.flatMap((q, i) => trendBars(q).map((bar, up) => (bar === null ? { x: xs[i], y: q.v, text: '', showarrow: true, arrowhead: 2, arrowwidth: 1.2, arrowcolor: '#1D2330', ax: 0, ay: up ? 34 : -34, yshift: up ? 36 : -36 } : null)).filter(Boolean));
