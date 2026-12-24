@@ -215,7 +215,7 @@ def lifetime_intervals(result, keep_limits=()) -> dict:
     """Ranges of every decay time in a converged fit of unsmoothed data: {name: {"levels", "best", "held"} or {"error"}}."""
     out = {}
     for name in result.param_names if result.success else ():
-        if name in ("T1", "T2", "T2_star", "tau", "tau_s"):
+        if name in ("T1", "T2", "T2_star", "tau", "tau_s") or (name == "T" and result.model_name.startswith("Rabi")):
             try:
                 found = profile_interval(result, name, keep_limits=keep_limits)
                 out[name] = {key: found[key] for key in ("levels", "best", "held")}

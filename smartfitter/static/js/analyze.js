@@ -4,13 +4,14 @@ import { call } from './api.js';
 import { canonical, sourcePath } from './analysisidentity.js';
 import { S, emit, active, commit, markDirty, loadData, detLabel, defaultFitSpec, syncOverlays, syncOverlay, removeOverlay, subscribe, recordResult, resultFreshness, currentResult, envelopeFor, followFinalFile, traceSelection, sampleSelection, openFile, errorBars } from './state.js';
 import { openOverlayPicker, browseOverlays } from './overlaypicker.js';
+import { modelName, modelEquation, equationTerms } from './modelinfo.js';
 import { isNormalizedT1, isDirectT1, t1Normalization, displaySpace, displayProvenance } from './fitdisplay.js';
 import { h, mount, icon, seg, select, input, check, field, fmt, fmtPm, fmtCounts, num, toast, clone, tag, typeName, basename, dirname, stem, contextMenu } from './util.js';
 import { figure1D, figureTT, xTitle, yTitle, fftAvailability } from './plot1d.js';
 import { figureMaps, linecuts, CMAP_GRADIENT, visibleSpots, peakCell, displayMap, mapPanels, nearest, fitColorbars, lineLength, mapRelayoutView, rememberMapRanges, mapValueLabel } from './plot2d.js';
 // Readout suffix for map values: contrast of the selected observable is dimensionless; raw sources keep their unit.
 const mapUnitSuffix = (f) => ((f.map?.source || 'value') === 'value' && f.mode === 'contrast' ? '' : f.info.unit ? ` ${f.info.unit}` : '');
-import { plotConfig, resultLines, baseStyle, MODE_LABEL, friendlyAxis, rangeText, lopsided, openRange } from './plotstyle.js';
+import { plotConfig, resultLines, baseStyle, MODE_LABEL, friendlyAxis, rangeText, lopsided, openRange, unevenError } from './plotstyle.js';
 import { renderImage, copyImage, copyText } from './export.js';
 import { autoPlace } from './placement.js';
 import { openSeriesEditor, editorPanel, applyPlotlyEdit, inlinePlotEditor, styleTools as styleToolsBox } from './ploteditor.js';
@@ -128,7 +129,7 @@ export async function runFit(f, { robust = false, recordUndo = true, quiet = fal
     f.fitStale = signature !== JSON.stringify([f.mode, f.proc, prepareFitSpec(f)]);
     if (!f.layersTouched) { f.layers.fit = true; f.layers.results = kindOf(f) === '1d'; }
     const r = f.fit[f.detector];
-    if (r && !quiet) toast(`${r.model}: R² ${fmt(r.r2, 4)} · ${r.status}${r.elapsed_s ? ` · ${r.elapsed_s.toFixed(1)} s` : ''}`, r.status === 'PASS' ? 'ok' : '');
+    if (r && !quiet) toast(`${modelName(r.model, r.params)}: R² ${fmt(r.r2, 4)} · ${r.status}${r.elapsed_s ? ` · ${r.elapsed_s.toFixed(1)} s` : ''}`, r.status === 'PASS' ? 'ok' : '');
   } finally { f.fitting = false; emit(); }
 }
 
@@ -304,7 +305,7 @@ function iterationNoteUseful(f) {
 function moreLayers(f, fit) {
   const sampling = fftAvailability(f);
   const items = [
-    ['meanSd', 'Iteration mean ± SD band', !f.data[f.detector]?.iterations], ['conf', 'Model mean confidence (±1σ)', !fit?.dense?.band], ['envelope', 'Rabi envelope (T2ρ)', !fit?.envelope], ['sigref', 'Signal + Ref panel', f.info.reference_only],
+    ['meanSd', 'Iteration mean ± SD band', !f.data[f.detector]?.iterations], ['conf', 'Model mean confidence (±1σ)', !fit?.dense?.band], ['envelope', 'Rabi envelope (through the peaks)', !fit?.envelope], ['sigref', 'Signal + Ref panel', f.info.reference_only],
     ['fft', sampling.ok ? 'FFT panel' : `FFT panel — ${sampling.reason}`, !sampling.ok], ['peaks', 'Fitted peak markers', !fit?.params?.some((p) => /^(x0|center)/.test(p.name))],
     ['picked', 'Picked peaks (peak-pick only)', !f.peakPick?.[f.detector]], ...(f.info.detectors.length > 1 ? [['__both', 'Both detectors', false]] : []),
   ];
@@ -946,15 +947,13 @@ function resultHeader(f) {
   // The same headline values as the results box and tiles (π for Rabi, T1, T2*, line centre and width).
   const key = resultLines(fit, f.info).filter((l) => !l.defaultOff && l.key !== 'r2').slice(0, 2)
     .map((l) => {
-      const show = filePresentation(f, f), uneven = lopsided(l.ranges?.[0], l.value);
-      const d = displayValue(l.value, l.err, l.unit === '-' ? '' : l.unit, show);
-      // Uneven: the value rounded as in the result card, then its 68 % range instead of the ±.
-      return openRange(l, show.units) || (uneven ? `${l.label} ${/^[^(]* ± /.test(d.text) ? d.text.split(' ± ')[0] : d.text} (${rangeText(l.ranges[0], l.unit, show.units, l.value)})` : `${l.label} ${d.withUnit}`);
+      const show = filePresentation(f, f);
+      return openRange(l, show.units)?.replace(' = ', ' ') || `${l.label} ${displayValue(l.value, l.err, l.unit === '-' ? '' : l.unit, show).withUnit}`;
     });
   return h('div', { class: 'result-head', role: 'status', 'aria-label': 'Shown result' },
     h('div', { class: 'row', style: 'gap:6px' }, h('b', { class: 'ellip', style: 'flex:1', title: f.path }, f.info.name), h('span', { class: `pill ${status}`, title: f.fitStale ? 'Processing or fit settings changed since this fit; refit to update it' : fit.reason || '' }, status)),
-    h('div', { class: 'dim ellip', title: identity }, `${identity} · ${fit.model}`),
-    key.length ? h('div', { class: 'mono ellip', title: `${key.join(' · ')}${key.some((t) => t.includes(' to ')) ? '\nIn brackets: the 68 % range' : ''}` }, `${key.join(' · ')} · R² ${fmt(fit.r2, 4)}`) : h('div', { class: 'mono' }, `R² ${fmt(fit.r2, 4)}`));
+    h('div', { class: 'dim ellip', title: identity }, `${identity} · ${modelName(fit.model, fit.params)}`),
+    key.length ? h('div', { class: 'mono ellip', title: `${key.join(' · ')}${key.some((t) => t.includes('/−')) ? '\n+ and −: up to the ends of the 68 % range' : ''}` }, `${key.join(' · ')} · R² ${fmt(fit.r2, 4)}`) : h('div', { class: 'mono' }, `R² ${fmt(fit.r2, 4)}`));
 }
 
 // chip: one on/off button for the toolbar; the Plot tab spells out both choices.
@@ -1160,15 +1159,18 @@ function resultCard(f, fit) {
     const d = displayValue(l.value, l.err, l.unit, filePresentation(f, f));
     // "(1.23 ± 0.12) × 10^6" is one number: give both halves the shared power of ten.
     const sci10 = /^\((.*) ± (.*)\) × 10\^(-?\d+)$/.exec(d.text), parts = sci10 ? [`${sci10[1]}e${sci10[3]}`, `${sci10[2]}e${sci10[3]}`] : d.text.split(' ± ');
+    const uneven = unevenError(l, filePresentation(f, f).units);
     const unit = d.unit === 'dimensionless contrast' ? '' : prettyUnit(d.unit);
     return h('div', { class: 'metric', title: unit !== prettyUnit(d.unit) ? `${l.label}: ${d.unit}` : '' }, h('div', { class: 'lbl' }, l.label, l.note && !l.defaultOff ? h('span', { class: 'dim' }, ` ${l.note}`) : null),
-      h('div', { class: 'val' }, parts[0], unit ? h('small', {}, ' ' + unit) : null),
-      lopsided(l.ranges?.[0], l.value) ? h('div', { class: 'sub', title: `${d.error && parts[1] ? `± ${parts[1]} ${unit} if the uncertainty were symmetric. It is not, so quote` : 'Quote'} this range instead.` }, `68 %: ${rangeText(l.ranges[0], l.unit, filePresentation(f, f).units, l.value)}`)
+      h('div', { class: 'val' }, uneven?.value ?? parts[0], unit ? h('small', {}, ' ' + unit) : null),
+      uneven ? h('div', { class: 'sub', title: `68 % range: ${rangeText(l.ranges[0], l.unit, filePresentation(f, f).units, l.value)}` }, `+${uneven.up} / −${uneven.down} ${unit}`)
+        : lopsided(l.ranges?.[0], l.value) ? h('div', { class: 'sub', title: `${d.error && parts[1] ? `± ${parts[1]} ${unit} if the uncertainty were symmetric. It is not, so quote` : 'Quote'} this range instead.` }, `68 %: ${rangeText(l.ranges[0], l.unit, filePresentation(f, f).units, l.value)}`)
         : d.error && parts[1] ? h('div', { class: 'sub' }, `± ${parts[1]} ${unit}`) : (l.key === 'pi_time_ns' && fit.metrics.programmed_pi_time_ns ? h('div', { class: 'sub' }, `programmed ${fmt(fit.metrics.programmed_pi_time_ns, 4)} ns`) : l.key === 'pi_over_2_time_ns' && fit.metrics.programmed_pi_over_2_time_ns ? h('div', { class: 'sub' }, `programmed ${fmt(fit.metrics.programmed_pi_over_2_time_ns, 4)} ns`) : null));
   });
   const card = h('div', { class: 'card pad', style: 'display:flex;flex-direction:column;gap:10px' },
     h('div', { class: 'row' }, h('span', { style: 'font-weight:600' }, `Result${f.info.detectors.length > 1 ? ' · ' + detLabel(f, f.detector) : ''}`), h('span', { class: 'sp' }), h('span', { class: `pill ${fit.status}`, title: fit.reason }, fit.status)),
-    h('div', { class: 'note' }, `${fit.model} · ${fitTargetLabel(fit)} · ${fit.selection || ''}`),
+    h('div', { class: 'note', title: [fit.model, fit.selection].filter(Boolean).join(' · ') }, [modelName(fit.model, fit.params), fitTargetLabel(fit), /^selected |peak\(s\)/.test(fit.selection || '') ? '' : fit.selection].filter(Boolean).join(' · ')),
+    modelEquation(fit.model) ? h('div', { class: 'note mono', title: fit.model.startsWith('ODMR') || fit.model === 'GaussianPeaks' ? 'x: the scan axis' : 't: the scan axis, in the file’s own units' }, equationTerms(modelEquation(fit.model)).map((t) => h('span', { style: t.length < 36 ? 'display:inline-block' : '' }, t))) : null,
     fit.provenance?.uncertainty_note ? h('div', { class: 'note' }, fit.provenance.uncertainty_note) : null,
     tiles.length ? h('div', { class: 'g2' }, tiles) : null,
     h('div', { class: 'kv' }, h('span', { class: 'k', title: 'Fraction of the data variance the fit explains (1 = perfect). Close to 1 is necessary but not sufficient: a wrong model can still score high on a large, clean signal, and a flat or noisy trace scores low even when the fit is right. Check the residuals too.' }, 'R²'), h('span', { class: 'v' }, fmt(fit.r2, 5)),
@@ -1265,7 +1267,7 @@ function slidesTable(f, fit) {
   return rows.map((r) => r.join('\t')).join('\n');
 }
 function notebookText(f, fit) {
-  const lines = [`${f.info.name}${f.info.detectors.length > 1 ? ` (${detLabel(f, f.detector)})` : ''}`, `${fit.model}, ${MODE_LABEL[f.mode]}, R² = ${fmt(fit.r2, 4)} (${fit.status})`, fitTargetLabel(fit), fit.provenance?.uncertainty_note || ''];
+  const lines = [`${f.info.name}${f.info.detectors.length > 1 ? ` (${detLabel(f, f.detector)})` : ''}`, `${modelName(fit.model, fit.params)}, ${MODE_LABEL[f.mode]}, R² = ${fmt(fit.r2, 4)} (${fit.status})`, modelEquation(fit.model), fitTargetLabel(fit), fit.provenance?.uncertainty_note || ''];
   resultLines(fit, f.info).filter((l) => l.key !== 'r2').forEach((l) => lines.push(`  ${l.note && !l.defaultOff ? `${l.label} (${l.note})` : l.label} = ${displayValue(l.value, l.err, l.unit, filePresentation(f, f)).withUnit}${lopsided(l.ranges?.[0], l.value) ? ` (68 % range: ${rangeText(l.ranges[0], l.unit, filePresentation(f, f).units, l.value)})` : ''}`));
   if (f.fitSpec.range_min !== null || f.fitSpec.range_max !== null) lines.push(`  fit range ${f.fitSpec.range_min ?? 'start'} to ${f.fitSpec.range_max ?? 'end'} ${f.info.type === 'TimeTrace' ? 's' : f.info.x_unit || 'axis units'} (native)`);
   lines.push(`  ${f.path}`);
@@ -1316,13 +1318,13 @@ function rabiCalibrationCard(fit) {
   const text = () => [
     `Rabi calibration · ${ctx.source} · ${ctx.detector || ''} · ${ctx.observable}`,
     ...Object.entries(c.values).map(([k, q]) => `${k} = ${fmt(q.value, 6)} ns${q.error ? ` ± ${fmt(q.error, 3)} ns (${q.error_kind})` : ''}  [${q.definition}]`),
-    `Model ${ctx.model}; ${ctx.selection || ''}`, `Quality: ${c.quality.status}, R² ${fmt(c.quality.r2, 4)}, ${c.quality.converged ? 'converged' : 'did not converge'}, parameters at a limit: ${c.quality.bound_hits}`,
+    `Model: ${modelName(ctx.model)} (${ctx.model}), ${modelEquation(ctx.model)}; ${ctx.selection || ''}`, `Quality: ${c.quality.status}, R² ${fmt(c.quality.r2, 4)}, ${c.quality.converged ? 'converged' : 'did not converge'}, parameters at a limit: ${c.quality.bound_hits}`,
     `Acquired ${ctx.acquired || 'unknown'} (${ctx.acquired_source}); fitted ${ctx.fitted_at}; scan ${fmt(ctx.scan_ns[0], 5)}–${fmt(ctx.scan_ns[1], 5)} ns, ${ctx.points} points, ${ctx.iterations ?? '?'} iterations`,
     ctx.rf_frequency_ghz ? `RF ${ctx.rf_frequency_ghz} GHz` : '', ctx.source_sha256 ? `Source SHA-256 ${ctx.source_sha256}` : '', ctx.path || ''].filter(Boolean).join('\n');
   return h('details', {}, h('summary', {}, 'Rabi calibration'),
     h('table', { class: 'tbl', style: 'margin-top:6px' }, Object.entries(c.values).map(([k, q]) => h('tr', { title: q.definition },
       h('td', { class: 'txt' }, k.replace(/_ns$/, '').replace(/_/g, ' ')), h('td', {}, `${fmt(q.value, 5)} ns`), h('td', { class: 'dim' }, q.error ? `± ${fmt(q.error, 2)}${q.error_kind === 'frequency only' ? ' (f only)' : ''}` : '')))),
-    h('div', { class: 'note' }, `Acquired ${ctx.acquired || 'unknown'} (${ctx.acquired_source}) · ${ctx.model} · ${c.quality.status}. Hover a row for its definition; "f only" errors omit the pulse-area terms.`),
+    h('div', { class: 'note' }, `Acquired ${ctx.acquired || 'unknown'} (${ctx.acquired_source}) · ${modelName(ctx.model)} · ${c.quality.status}. Hover a row for its definition; "f only" errors omit the pulse-area terms.`),
     h('button', { class: 'btn sm', onclick: () => copyText(text(), 'Rabi calibration copied') }, 'Copy calibration'));
 }
 
@@ -1351,7 +1353,7 @@ function modelSelectionCard(fit) {
     h('table', { class: 'tbl' }, h('tr', {}, ['', 'Model', 'R²', 'ΔBIC', 'Params', 'Bound hits', 'Converged'].map((t) => h('th', {}, t))),
       rows.map((r) => r.skipped
         ? h('tr', { class: 'dim' }, h('td', {}, ''), h('td', { class: 'txt' }, r.role || r.model), h('td', { colspan: 5, class: 'txt' }, `skipped: ${r.skipped}`))
-        : h('tr', {}, h('td', {}, r.chosen ? '✓' : ''), h('td', { class: 'txt', title: r.model }, r.role ? `${r.role} (${r.model})` : r.model),
+        : h('tr', {}, h('td', {}, r.chosen ? '✓' : ''), h('td', { class: 'txt', title: `${r.model}: ${modelEquation(r.model)}` }, r.role ? `${r.role} (${modelName(r.model)})` : modelName(r.model)),
           h('td', {}, fmt(r.r2, 4)), h('td', {}, Number.isFinite(r.bic) && Number.isFinite(best) ? fmt(r.bic - best, 3) : '–'),
           h('td', {}, r.free_params ?? '–'), h('td', {}, String(r.bound_hits ?? '–')), h('td', {}, r.converged === false ? 'no' : 'yes')))),
     h('div', { class: 'note' }, 'ΔBIC compares models on the same data (lower is better; above ~10 is strong evidence against). Auto can prefer a lower-R² model for a physical or complexity reason stated in the rule.'));
@@ -1433,7 +1435,7 @@ function presetCard(f) {
 function historyCard(f) {
   return h('details', { class: 'card pad' }, h('summary', {}, `Fit history (${f.fitHistory.length})`),
     h('table', { class: 'tbl', style: 'margin-top:6px' }, f.fitHistory.map((e, i) => h('tr', { class: 'click', title: 'Restore this fit', onclick: () => { commit('restore fit'); f.fit[e.det] = e.res; f.fitSpec = clone(e.spec); emit(); } },
-      h('td', { class: 'txt' }, `${e.at} · ${e.res.model}${f.info.detectors.length > 1 ? ' · ' + detLabel(f, e.det) : ''}`), h('td', {}, `R² ${fmt(e.res.r2, 4)}`)))));
+      h('td', { class: 'txt' }, `${e.at} · ${modelName(e.res.model, e.res.params)}${f.info.detectors.length > 1 ? ' · ' + detLabel(f, e.det) : ''}`), h('td', {}, `R² ${fmt(e.res.r2, 4)}`)))));
 }
 
 // ---- Process tab
@@ -1606,7 +1608,7 @@ function reportFigure(f, fig, fit) {
   const params = fit.params.map((p) => `${p.name} = ${displayValue(p.value, p.error, parameterUnit(p, f.info), filePresentation(f, f)).withUnit}`);
   const sam = f.sample || {};
   const sampleLine = [sam.id, sam.condition, sam.power, sam.date].filter(Boolean).join(' · ');
-  const txt = [`<b>${f.info.name}</b>`, sampleLine || null, fitTargetLabel(fit) || null, fit.provenance?.uncertainty_note ? 'Smoothed: ordinary errors underestimated; no correction.' : null, has('model') ? `${fit.model} · ${MODE_LABEL[f.mode]}` : null, has('model') ? `Status ${fit.status}` : null, '', ...lines,
+  const txt = [`<b>${f.info.name}</b>`, sampleLine || null, fitTargetLabel(fit) || null, fit.provenance?.uncertainty_note ? 'Smoothed: ordinary errors underestimated; no correction.' : null, has('model') ? `${modelName(fit.model, fit.params)} · ${MODE_LABEL[f.mode]}` : null, has('model') ? `Status ${fit.status}` : null, '', ...lines,
     has('params') ? '<br><b>Parameters</b>' : null, ...(has('params') ? params : []),
     has('rmse') || has('aicbic') ? '' : null, has('rmse') ? `RMSE ${fmt(fit.rmse, 4)} · DW ${fmt(fit.dw, 3)}` : null, has('aicbic') ? `AIC ${fmt(fit.aic, 5)} · BIC ${fmt(fit.bic, 5)}` : null].filter((t) => t !== null).join('<br>');
   const layout = clone(fig.layout);

@@ -11,12 +11,16 @@ import sys
 import tempfile
 import threading
 import traceback
+from contextlib import nullcontext
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Callable
 
 from . import core
 from .files import write_file
+
+# Calls that read the library itself or wait for a person: these do not hold up the scan of the library's files.
+LIBRARY_CALLS = {"peek", "list_dir", "stat", "dialog"}
 
 if getattr(sys, "frozen", False):  # PyInstaller build: data files live under sys._MEIPASS
     _BUNDLE = Path(getattr(sys, "_MEIPASS", Path(sys.executable).parent))
@@ -94,7 +98,7 @@ class Api:
 
     @core.plain_endpoint
     def peek(self, paths: list[str]) -> list[dict]:
-        return core.clean(self.ws.peek_many(paths))
+        return core.clean(self.ws.peek_many(paths, make_way=True))
 
     @core.plain_endpoint
     def stat(self, paths: list[str]) -> dict:
@@ -533,7 +537,9 @@ def make_handler(api: Api) -> type[BaseHTTPRequestHandler]:
             try:
                 if fn is None:
                     raise ValueError(f"Unknown API call: {name}")
-                result = fn(**args)
+                # Opening a file or calculating goes before reading the library's files; both use one interpreter.
+                with nullcontext() if name in LIBRARY_CALLS else api.ws.calculating():
+                    result = fn(**args)
                 body = json.dumps({"ok": True, "result": core.clean(result)}, allow_nan=False).encode()
             except Exception as exc:  # report to the interface instead of crashing the server
                 body = json.dumps(

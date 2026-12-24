@@ -171,7 +171,7 @@ export function scatterTrace(st, key, def, x, y, extra = {}) {
 // Shown on the plot by default; the rest can be ticked in the plot editor.
 const DEFAULT_ON = new Set(['pi_time_ns', 'pi_over_2_time_ns', 'rabi_freq_MHz', 'T2_star_ns', 'detuning_MHz', 'T2_ns', 'T2_dd_ns', 'T1_ns', 'center_freq_units', 'fwhm_units']);
 const METRIC_LINES = {
-  Rabi: [['pi_time_ns', 'π', 'ns'], ['pi_over_2_time_ns', 'π/2', 'ns'], ['rabi_freq_MHz', 'f_Rabi', 'MHz'], ['delay_ns', 'delay', 'ns'], ['programmed_pi_time_ns', 'π (programmed)', 'ns'], ['T2rho_ns', 'T2ρ', 'ns']],
+  Rabi: [['pi_time_ns', 'π', 'ns'], ['pi_over_2_time_ns', 'π/2', 'ns'], ['rabi_freq_MHz', 'f_Rabi', 'MHz'], ['delay_ns', 'delay', 'ns'], ['programmed_pi_time_ns', 'π (programmed)', 'ns']],
   Ramsey: [['T2_star_ns', 'T2*', 'ns'], ['detuning_MHz', 'detuning', 'MHz'], ['stretch_n', 'n', '']],
   SpinEcho: [['T2_ns', 'T2', 'ns'], ['stretch_n', 'n', '']],
   DynamicDecoupling: [['T2_dd_ns', 'T2,DD', 'ns'], ['stretch_n', 'n', '']],
@@ -188,6 +188,10 @@ export function resultLines(fit, info) {
   for (const [k, lab, unit] of METRIC_LINES[fam] || []) {
     if (typeof m[k] === 'number') lines.push({ key: k, label: lab, value: m[k], err: m[`${k}_err`] ?? m[k.replace('_ns', '_ns_nominal') + '_err'], unit, defaultOff: !DEFAULT_ON.has(k) });
   }
+  // The decay time in the fitted equation. The separate curve through the peaks (metric T2rho_ns, the envelope on the
+  // plot) has a free floor and no error, and is often far off when the scan ends before the oscillation has decayed.
+  const damping = fam === 'Rabi' && fit.model.startsWith('Rabi') && fit.params.find((p) => p.name === 'T' || p.name === 'tau');
+  if (damping) lines.push({ key: 'T2rho_ns', label: 'Rabi decay', value: damping.value, err: damping.error, unit: damping.unit || info.x_unit || 'ns', defaultOff: true });
   if (fam === 'ODMR') for (const l of lines) if (['center_freq_units', 'fwhm_units', 'center_mean'].includes(l.key)) l.unit = info.x_unit || 'GHz';
   if (fit.model.startsWith('T1')) {
     const t1 = fit.params.find((p) => p.name === 'T1');
@@ -211,7 +215,10 @@ export function resultLines(fit, info) {
     if (typeof m.drop_percent === 'number') lines.push({ key: 'drop_percent', label: m.off_level != null ? 'Drop above the 488-off level' : 'Drop over the fit', value: m.drop_percent, err: m.drop_percent_err, unit: '%' });
   }
   // Derived metrics often omit errors. Reuse a matching fitted parameter (and exact linear factor), never invent covariance.
-  const aliases = { T2_ns: ['T2', 1], T2_dd_ns: ['T2', 1], T2_star_ns: [fit.params.some((p) => p.name === 'T2_star') ? 'T2_star' : 'tau', 1], stretch_n: ['n', 1], center_freq_units: ['x0', 1], fwhm_units: ['w', 2], detuning_MHz: ['f', 1000] };
+  const aliases = { T2_ns: ['T2', 1], T2_dd_ns: ['T2', 1], T2_star_ns: [fit.params.some((p) => p.name === 'T2_star') ? 'T2_star' : 'tau', 1], stretch_n: ['n', 1], center_freq_units: ['x0', 1], fwhm_units: ['w', 2], detuning_MHz: ['f', 1000], T2rho_ns: [damping?.name, 1] };
+  // f_Rabi is the fitted frequency itself in most models; where it is derived in another way it keeps no error.
+  const rate = lines.find((l) => l.key === 'rabi_freq_MHz'), f = rate && fit.params.find((p) => p.name === 'f' || p.name === 'f0');
+  if (f && Math.abs(f.value * 1000 - rate.value) < 1e-9 * Math.abs(rate.value)) aliases.rabi_freq_MHz = [f.name, 1000];
   for (const l of lines) {
     const alias = aliases[l.key], p = alias && fit.params.find((p) => p.name === alias[0]);
     if (p && l.err == null) l.err = p.error == null ? null : p.error * alias[1];
@@ -250,7 +257,7 @@ export function resultsAnnotation(st, fit, info, color = '#1D2330') {
   const txt = shown.map((l) => {
     const line = cfg.lines?.[l.key] || {}, label = line.label ?? l.label;
     if (l.static) return line.text ?? l.text ?? label;
-    const open = !line.template && (line.format || cfg.format || 'pm') === 'pm' && openRange(l, line.units || 'auto', label);
+    const open = !line.template && (line.format || cfg.format || 'pm') === 'pm' && openRange(l, line.units || 'auto', label, line.precision || cfg.precision);
     if (open) return open;
     const d = displayValue(l.value, l.err, l.unit, { format: line.format || cfg.format || 'pm', precision: line.precision || cfg.precision || 2, units: line.units || 'auto' });
     return (line.template || '{label} = {value} {unit}').replaceAll('{label}', label).replaceAll('{value}', d.text).replaceAll('{unit}', prettyUnit(d.unit)).trim();
@@ -270,10 +277,24 @@ export function rangeText(range, unit, units = 'auto', value = 0) {
   if (range.low == null && range.high == null) return 'no limit either way';
   return range.high == null ? `above ${v(range.low)}${u}` : range.low == null ? `below ${v(range.high)}${u}` : `${v(range.low)} to ${v(range.high)}${u}`;
 }
-// "T1 > 2.77 µs (68 %)" for a value the data limit on one side only; null when both sides are known, so ± is kept.
-export function openRange(l, units = 'auto', label = l.label) {
+// Both sides of an uneven 68 % range as text, rounded alike: {value: '43.0', up: '2.2', down: '3.6', unit: 'ns'}.
+export function unevenError(l, units = 'auto', precision = 2) {
   const r = l.ranges?.[0];
-  if (!r || (r.low != null && r.high != null)) return null;
+  if (r?.low == null || r.high == null || !lopsided(r, l.value) || r.low >= l.value || r.high <= l.value) return null;
+  const d = displayUnit(l.value, l.unit, units), up = (r.high - l.value) * d.scale, down = (l.value - r.low) * d.scale;
+  const digits = Math.max(1, Math.min(8, Number(precision) || 2)), places = digits - 1 - Math.floor(Math.log10(Math.min(up, down)));
+  const v = (x) => (places >= 0 ? x.toFixed(Math.min(places, 10)) : String(Math.round(x / 10 ** -places) * 10 ** -places));
+  return { value: v(l.value * d.scale), up: v(up), down: v(down), unit: d.unit ? prettyUnit(d.unit) : '' };
+}
+// "T1 > 2.77 µs (68 %)" for a value the data limit on one side only, "T2* = 43.0 +2.2/−3.6 ns" when the two sides
+// differ; null when they are alike, so ± is kept.
+export function openRange(l, units = 'auto', label = l.label, precision = 2) {
+  const r = l.ranges?.[0];
+  if (!r) return null;
+  if (r.low != null && r.high != null) {
+    const e = unevenError(l, units, precision);
+    return e && `${label} = ${e.value} +${e.up}/−${e.down}${e.unit ? ` ${e.unit}` : ''}`;
+  }
   if (r.low == null && r.high == null) return `${label} not determined`;
   return `${label} ${rangeText(r, l.unit, units, l.value).replace('above', '>').replace('below', '<')} (68 %)`;
 }

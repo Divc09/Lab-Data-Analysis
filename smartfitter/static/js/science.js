@@ -1,6 +1,7 @@
 // Scientific helpers for the Analyze inspector: reduced chi-squared, bootstrap errors, NV field from ODMR lines,
 // DEER reference normalisation + resonance helper, and time-trace step / ratio / drift tools.
 // Everything here states its method and assumptions next to the numbers. State lives on f._sci / f.boot / f.deerRatio.
+import { modelName } from './modelinfo.js';
 import { call } from './api.js';
 import { S, emit, detLabel, envelopeFor, recordResult, resultFreshness, sampleSelection, traceSelection, litOnly } from './state.js';
 import { h, input, check, field, select, seg, fmt, fmtPm, num } from './util.js';
@@ -214,7 +215,7 @@ export function bootstrapCard(f, fit, getSpec) {
     const wider = Object.entries(r.params || {}).filter(([, p]) => p.std > 2 * p.analytic_error && p.analytic_error > 0).map(([name]) => name);
     if (b.parentSignature !== fit.analysis?.signature || !resultFreshness(f,r,det).fresh) out.append(warn('Historical bootstrap result; rerun after changing the analysis.'));
     out.append(h('table', { class: 'tbl' }, th('Parameter', 'Fit ± analytic', 'Bootstrap, 16–84 %'), Object.entries(r.params || {}).map(row)));
-    out.append(note(`Method: ${method}. Successful refits: ${r.n_success} / ${r.n_boot}. Model: ${r.model}.`));
+    out.append(note(`Method: ${method}. Successful refits: ${r.n_success} / ${r.n_boot}. Model: ${modelName(r.model)}.`));
     if (r.n_success < 0.8 * r.n_boot) out.append(warn('Many refits failed; bootstrap errors are unreliable.'));
     if (wider.length) out.append(warn(`Bootstrap σ is more than twice the analytic ± for ${wider.join(', ')}. Resampled data can settle on a different solution, so quote the 16–84 % range for ${wider.length > 1 ? 'these' : 'this one'}.`));
     if (r.method === 'iterations' && r.n_iterations < 6) out.append(note(`With only ${r.n_iterations} iterations the bootstrap σ is itself uncertain by about ${Math.round(100 / Math.sqrt(2 * (r.n_iterations - 1)))} %.`));

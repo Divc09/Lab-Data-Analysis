@@ -2,6 +2,7 @@
 import { S, detLabel, plotFile, errorBars } from './state.js';
 import { paletteColors, baseStyle, baseLayout, axisLayout, legendLayout, scatterTrace, resultsAnnotation, userDecorations, friendlyAxis, MODE_LABEL, seriesStyle, autoBoxes } from './plotstyle.js';
 
+import { modelName } from './modelinfo.js';
 import { displaySpace, displaySeries, isNormalizedT1, isDirectT1, toOriginal, toNormalized, normScale } from './fitdisplay.js';
 import { xDisplay, resolveXAxis, prettyUnit } from './unitdisplay.js';
 import { comparisonFiles, filePresentation, legendLabel } from './seriescontrol.js';
@@ -222,7 +223,7 @@ export function figure1D(f, { forExport = false } = {}) {
         fill: 'toself', fillcolor: hexA(s.color, 0.18), line: { width: 0 }, name: s.name, hoverinfo: 'skip', showlegend: s.legend, visible: s.visible === false ? 'legendonly' : true, meta: { key: 'conf' } });
     }
     traces.push(scatterTrace(st, 'fit', { name: primaryName, color: primaryStyle.color, mode: 'lines', dash: primaryStyle.fitDash, width: Math.max(2, st.line + 0.4) }, fx, fy,
-      { visible: primaryStyle.fit, showlegend: primaryStyle.legend && !primaryStyle.data, legendgroup: f.path, hovertemplate: `fit %{x:.6g} ${prettyUnit(xd.unit)},%{y:.6g}<extra>${fit.model}</extra>` }));
+      { visible: primaryStyle.fit, showlegend: primaryStyle.legend && !primaryStyle.data, legendgroup: f.path, hovertemplate: `fit %{x:.6g} ${prettyUnit(xd.unit)},%{y:.6g}<extra>${modelName(fit.model, fit.params)}</extra>` }));
     if (L.envelope && fit.envelope) {
       const s = seriesStyle(st, 'envelope', { name: 'Decay envelope', color: '#7A4FD6', dash: 'dash', width: 1.4 });
       traces.push({ type: 'scatter', mode: 'lines', x: TX(nonNull(fit.envelope.x)), y: TY(nonNull(fit.envelope.upper)), line: { color: s.color, dash: s.dash, width: s.width }, name: s.name, legendgroup: 'env', meta: { key: 'envelope' }, showlegend: s.legend });

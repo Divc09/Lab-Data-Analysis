@@ -13,6 +13,7 @@ import { renderAutoFind, canExportAutoFind, exportAutoFind } from './autofind.js
 import { workspaceActions } from './workspaceactions.js';
 import { matches, settingsText, SEARCH_HELP } from './libsearch.js';
 import { sameParticle } from './places.js';
+import { modelName } from './modelinfo.js';
 import { toolsFor, rank, reveal } from './tools.js';
 import { tagName } from './mapmarks.js';
 
@@ -238,7 +239,7 @@ function fileMatches(p, info) {
 function statusChips(p, info, f, checkpointOf) {
   const chips = [];
   const fit = f?.fit?.[f.detector];
-  if (fit) chips.push(f.fitStale ? ['warn', 'stale fit', 'Settings changed since this fit; refit to update it'] : [{ FAIL: 'bad', WARN: 'warn' }[fit.status] || 'ok', `fit R² ${fmt(fit.r2, 3)}`, `${fit.model} · ${fit.status || 'fitted'}; current with the file's settings`]);
+  if (fit) chips.push(f.fitStale ? ['warn', 'stale fit', 'Settings changed since this fit; refit to update it'] : [{ FAIL: 'bad', WARN: 'warn' }[fit.status] || 'ok', `fit R² ${fmt(fit.r2, 3)}`, `${modelName(fit.model, fit.params)} · ${fit.status || 'fitted'}; current with the file's settings`]);
   const failed = Object.keys(f?.info?.detector_errors || {});
   if (failed.length) chips.push(['bad', `${failed.map((d) => detLabel(f, d)).join(', ')} failed`, Object.values(f.info.detector_errors).join('\n')]);
   const [done, target] = String(info.iterations || '').split('/').map(Number);

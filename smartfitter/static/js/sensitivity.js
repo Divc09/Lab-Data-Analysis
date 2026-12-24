@@ -1,4 +1,5 @@
 // Leave-one-out diagnostics and explicit, recorded iteration exclusions.
+import { modelName } from './modelinfo.js';
 import { call } from './api.js';
 import { S, commit, emit, loadData } from './state.js';
 import { h, mount, field, select, modal, toast, fmt, clone, check } from './util.js';
@@ -169,7 +170,7 @@ export function openSensitivity(f) {
     mount(body,
       h('div', { class: 'row sensitivity-heading' }, h('strong', { class: 'ellip', title: f.path }, `Iteration sensitivity · ${f.info.name} · ${result.detector}`),
         h('span', { class: 'sp' }), h('button', { class: 'btn', onclick: () => m.close() }, 'Close sensitivity')),
-      h('div', { class: 'note' }, `Baseline: ${formatIterationRange(result.selected)} · ${result.baseline.model} · ${result.mode}. Main plot now uses ${formatIterationRange(f.data[f.detector]?.iterations?.selected || []) || 'none'}.${stale ? ' STALE settings: rerun before changing selection here.' : ''}`),
+      h('div', { class: 'note' }, `Baseline: ${formatIterationRange(result.selected)} · ${modelName(result.baseline.model)} · ${result.mode}. Main plot now uses ${formatIterationRange(f.data[f.detector]?.iterations?.selected || []) || 'none'}.${stale ? ' STALE settings: rerun before changing selection here.' : ''}`),
       h('div', { class: 'row wrap' }, field('Parameter', select(names, view.parameter, (p) => { view.parameter = p; draw(); })),
         field('Auto-exclude |change| ≥ (%)', threshold), h('button', { class: 'btn', disabled: busy || stale,
           onclick: () => updateSelection(flaggedIterations(result, view.parameter, view.threshold)) }, 'Apply threshold & refit'),

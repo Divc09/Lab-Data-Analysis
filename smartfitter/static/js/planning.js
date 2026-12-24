@@ -1,4 +1,5 @@
 // Measurement planning beside a fit: convergence with iterations, next scan points, ODMR magnetic sensitivity.
+import { modelName } from './modelinfo.js';
 import { call } from './api.js';
 import { S, emit } from './state.js';
 import { h, mount, field, select, modal, toast, fmt, fmtPm, clone, check, input, num } from './util.js';
@@ -95,7 +96,7 @@ function convergenceSection(f, spec) {
     h('div', { class: 'lbl' }, 'When is it done?'),
     head, auto,
     r ? h('div', { class: 'note', style: old ? 'color:var(--warn)' : '' }, old ? 'STALE: settings or file changed since this check; rerun.'
-      : `${n} iterations fitted in ${r.rows.length} cumulative steps · ${r.model}. ${r.acquisition?.target ? `Run target: ${r.acquisition.target} iterations.` : ''}`) : null,
+      : `${n} iterations fitted in ${r.rows.length} cumulative steps · ${modelName(r.model)}. ${r.acquisition?.target ? `Run target: ${r.acquisition.target} iterations.` : ''}`) : null,
     r ? h('table', { class: 'tbl' }, h('tr', {}, ['Parameter', 'Now', '±', 'Target ±', 'Needs', 'Time left'].map((t) => h('th', {}, t))),
       rows.map((row) => {
         const need = iterationsFor(row, n, v), more = need == null ? null : need - n;

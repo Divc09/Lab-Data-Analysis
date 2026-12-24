@@ -14,6 +14,7 @@ import json
 import math
 import hashlib
 import uuid
+from contextlib import contextmanager
 from copy import deepcopy
 from functools import partial, wraps
 from inspect import signature
@@ -332,6 +333,8 @@ class Workspace:
         self._disk_dirty = False
         self._disk_saved = -1e9
         self._pool = ThreadPoolExecutor(max_workers=4)
+        self._running = threading.Condition()
+        self._calculations = 0
         self.jobs: dict[str, dict] = {}
         self.combined: dict[str, dict] = {}
         self._revisions: dict[str, tuple[tuple, dict]] = {}
@@ -506,8 +509,28 @@ class Workspace:
             self._disk_dirty = True
         return info
 
-    def peek_many(self, paths: list[str]) -> list[dict]:
-        out = list(self._pool.map(self.peek, paths))
+    @contextmanager
+    def calculating(self):
+        """Marks a calculation someone is waiting for; the library scan makes way for it."""
+        with self._running:
+            self._calculations += 1
+        try:
+            yield
+        finally:
+            with self._running:
+                self._calculations -= 1
+                self._running.notify_all()
+
+    def _peek_after(self, path: str) -> dict:
+        # Reading files and fitting share one interpreter: together a fit takes 6-13 times longer. At most 1 s per
+        # file, so that a long batch slows the scan down but does not stop it.
+        with self._running:
+            self._running.wait_for(lambda: not self._calculations, timeout=1.0)
+        return self.peek(path)
+
+    def peek_many(self, paths: list[str], *, make_way: bool = False) -> list[dict]:
+        """``make_way`` is for the library scan only: a calculation that peeks itself would wait for itself."""
+        out = list(self._pool.map(self._peek_after if make_way else self.peek, paths))
         self._flush_peek_cache()
         return out
 

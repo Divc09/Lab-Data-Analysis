@@ -1,4 +1,5 @@
 // Main Analyze comparison controls; presentation belongs to the primary plot, not the source files.
+import { modelName } from './modelinfo.js';
 import { S, emit, commit, detLabel, syncOverlay, removeOverlay, currentResult, plotFile, byAcquisition } from './state.js';
 import { h, field, input, select, check, clone, toast, fmt } from './util.js';
 import { SERIES_SCALES, paletteColors, rampColor, baseStyle, resultLines, openRange } from './plotstyle.js';
@@ -257,7 +258,7 @@ export function seriesPanel(f) {
       h('button', { class: 'btn sm', onclick: () => copyText(comparisonCSV(f, '\t'), 'Comparison results copied') }, 'Copy table')),
     h('div', { class: 'series-rows' }, files.map((o, i) => {
       const cfg = filePresentation(f, o), fit = currentResult(o,seriesDetector(f,o)), plan = fitPlan(f, o);
-      const planTitle = `Fit will use: ${plan.model}\nSettings: ${plan.source}${o === f ? '' : '\nChange under Style & legend → Fit settings'}${fit ? `\nCurrent result: ${fit.model} · ${fit.status}` : ''}`;
+      const planTitle = `Fit will use: ${plan.model}\nSettings: ${plan.source}${o === f ? '' : '\nChange under Style & legend → Fit settings'}${fit ? `\nCurrent result: ${modelName(fit.model, fit.params)} · ${fit.status}` : ''}`;
       // Drag the ⋮⋮ grip onto another row to reorder (same as ↑/↓; legend and draw order follow).
       return h('div', { class: 'file-series', 'data-path': o.path,
         ondragover: (e) => { if (e.dataTransfer.types.includes('application/x-sf-series')) { e.preventDefault(); e.currentTarget.classList.add('drop-row'); } },
