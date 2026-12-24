@@ -1,4 +1,4 @@
-"""A better model for a fit whose residuals are larger than the shot noise of its points."""
+"""A better model for a fit whose residuals are larger than the shot noise of its points, or that misses the top of a peak."""
 
 from __future__ import annotations
 
@@ -20,20 +20,27 @@ def _next_model(fit: dict, spec: dict) -> tuple[str, dict] | None:
             return f"{lines} lines", {"odmr_multi": True, "odmr_auto_peaks": False, "odmr_peaks": lines}
     if model in ("T1Exp", "T1DecayExp"):
         return "a stretched exponential", {"t1_family": "Stretched exponential"}
+    if model == "GaussianPeaks" and (peaks := (len(fit["params"]) - 1) // 3 + 1) <= 4:
+        return f"{peaks} peaks", {"model": "GaussianPeaks", "peaks": peaks}
     return None
+
+
+def _fails(fit: dict) -> bool:
+    return bool(fit["extras"].get("shape_note")) if fit.get("model") == "GaussianPeaks" else exceeds_shot_noise(fit.get("shot_check"))
 
 
 @core.plain_endpoint
 def fit_alternative(ws, path, detector, mode, proc=None, spec=None):
-    """Try the next model when the current fit fails the shot-noise check; None when nothing clearly does better.
+    """Try the next model when the current fit fails its check; None when nothing clearly does better.
 
-    The alternative must bring the residuals to within the check, lower BIC by 10 ("very strong" evidence) and keep
+    The check is the shot noise of a contrast, and for peaks in a line scan the brightest position (counts move with the
+    laser and a focus is never exactly Gaussian). The alternative must pass it, lower BIC by 10 ("very strong" evidence) and keep
     every parameter off its bounds. The accepted fit is not changed."""
     spec = deepcopy(spec or {})
     if spec.get("robust") or spec.get("fit_smoothed") or core._locks(spec):
         return None
     base = core.run_fit(ws, path, detector, mode, proc or {}, spec)
-    if not exceeds_shot_noise(base.get("shot_check")):
+    if not _fails(base):
         return None
     option = _next_model(base, spec)
     if option is None:
@@ -44,9 +51,9 @@ def fit_alternative(ws, path, detector, mode, proc=None, spec=None):
     except ValueError:
         return None
     gain = float(base["bic"]) - float(other["bic"])
-    if not other["success"] or other["bound_hits"] or exceeds_shot_noise(other.get("shot_check")) or gain < BIC_GAIN:
+    if not other["success"] or other["bound_hits"] or _fails(other) or gain < BIC_GAIN:
         return None
-    return core.clean({"label": label, "patch": patch, "ratio": base["shot_check"]["ratio"], "new_ratio": other["shot_check"]["ratio"],
+    return core.clean({"label": label, "patch": patch, "ratio": (base.get("shot_check") or {}).get("ratio"), "new_ratio": (other.get("shot_check") or {}).get("ratio"),
                        "bic_gain": gain, "params": [{k: p.get(k) for k in ("name", "value", "error", "unit")} for p in other["params"]]})
 
 

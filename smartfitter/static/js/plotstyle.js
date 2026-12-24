@@ -96,7 +96,7 @@ export function axisLayout(st, ax, autoTitle, { range, type } = {}) {
     showgrid: !!st.grid && ax !== 'y2', gridcolor: '#ECEEF2', zeroline: false,
     type: a.log ? 'log' : (type || 'linear'), automargin: true,
     tickformat: TICKFORMAT[a.format || 'auto'] || '',
-    exponentformat: 'power', separatethousands: false,
+    exponentformat: /\[[nµ]m\]/.test(autoTitle || '') ? 'none' : 'power', separatethousands: false, // positions in full: 10495.5, not 1.04955×10⁴
   };
   if (a.dtick) lay.dtick = a.dtick;
   if (a.ticks?.length) { lay.tickmode = 'array'; lay.tickvals = a.ticks.map((t) => t.value); lay.ticktext = a.ticks.map((t) => t.text); }
@@ -196,13 +196,18 @@ export function resultLines(fit, info) {
     for (const p of fit.params.filter((p) => p.name === 'A' || p.name === 'y0')) lines.push({ key: `p:${p.name}`, label: `${p.name}${fit.extras?.t1_prep_mode === 'normalized_1_minus_data' ? ' (norm.)' : ''}`, value: p.value, err: p.error, unit: p.unit, defaultOff: true });
   }
   if (fit.model === 'GaussianPeaks' || fit.model === 'TimeTraceDecay' || !lines.length) {
-    // The time constant is what a decay fit is for, so it leads.
-    for (const p of fit.model === 'TimeTraceDecay' ? [...fit.params].sort((a, b) => (b.name === 'tau_s') - (a.name === 'tau_s')) : fit.params) {
+    // What the fit is for leads: the time constant of a decay, the position and width of a peak. The background comes last.
+    const first = { TimeTraceDecay: 'tau_s' }[fit.model], one = fit.params.length === 4;
+    const order = fit.model === 'GaussianPeaks' ? [...fit.params.slice(1), fit.params[0]] : [...fit.params].sort((a, b) => (b.name === first) - (a.name === first));
+    for (const p of order) {
       let label = p.symbol || p.name, value = p.value, err = p.error, unit = p.unit === '-' ? '' : parameterUnit(p, info);
-      if (p.name.startsWith('sigma_')) { label = `FWHM${p.name.slice(5)}`; value = p.value * 2.354820045; err = p.error ? p.error * 2.354820045 : null; }
+      if (p.name.startsWith('center_')) label = one ? 'Centre' : `Centre ${p.name.slice(7)}`;
+      if (p.name.startsWith('sigma_')) { label = one ? 'FWHM' : `FWHM ${p.name.slice(6)}`; value = p.value * 2.354820045; err = p.error ? p.error * 2.354820045 : null; }
       if (p.name.startsWith('amplitude_')) continue;
       lines.push({ key: `p:${p.name}`, label, value, err, unit });
     }
+    const top = fit.extras?.brightest; // measured, whatever the peak shape (nvfit/peak_top.py)
+    if (top && !top.edge) lines.splice(-1, 0, { key: 'brightest', label: 'Brightest at', value: top.position, err: top.error, unit: info.x_unit || '' });
     if (typeof m.drop_percent === 'number') lines.push({ key: 'drop_percent', label: m.off_level != null ? 'Drop above the 488-off level' : 'Drop over the fit', value: m.drop_percent, err: m.drop_percent_err, unit: '%' });
   }
   // Derived metrics often omit errors. Reuse a matching fitted parameter (and exact linear factor), never invent covariance.
@@ -229,8 +234,9 @@ export function resultLines(fit, info) {
     lines.push({ key: `p:${p.name}`, label: width ? `FWHM ${p.name.slice(2)}` : `f0 ${p.name.slice(3)}`, value: p.value * (width ? 2 : 1), err: p.error == null ? null : p.error * (width ? 2 : 1), unit: info.x_unit || 'GHz', defaultOff: false });
   }
   lines.push({ key: 'r2', label: 'R²', value: fit.r2, unit: '', defaultOff: false });
-  // A standard error many orders below the value comes from a degenerate covariance; do not show it.
-  for (const l of lines) if (l.err && Math.abs(l.err) < 1e-6 * Math.abs(l.value)) l.err = null;
+  // A standard error many orders below the value comes from a degenerate covariance; do not show it. The value of a
+  // position (z 10489 µm, 2.87 GHz) is no measure for that; the server compares those with the peak width.
+  for (const l of lines) if (l.err && !/^(p:(center|x0)|center_|brightest)/.test(l.key) && Math.abs(l.err) < 1e-6 * Math.abs(l.value)) l.err = null;
   return lines;
 }
 

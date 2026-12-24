@@ -170,7 +170,7 @@ SETTINGS_DIR = (Path.home() / "Library" / "Application Support" / "SmartFitter" 
 SETTINGS_PATH = SETTINGS_DIR / "settings.json"
 PEEK_CACHE_NAME = "peek_cache.json"
 PEEK_CACHE_MAX = 20000
-PEEK_VERSION = 9  # raise it when a file's description changes, so stored ones are read again
+PEEK_VERSION = 10  # raise it when a file's description changes, so stored ones are read again
 MODES = ("contrast", "signal", "reference", "difference")
 FWHM_PER_SIGMA = 2.0 * math.sqrt(2.0 * math.log(2.0))
 
@@ -288,7 +288,7 @@ TYPE_TAGS = {
 
 def type_tag(tr: ExperimentTrace) -> str:
     """Short label of a scan; stage scans are named after the axes they moved (XY, XZ, Z, ...)."""
-    axes = sorted(str(a).strip().upper() for a in tr.scan_axes or ())
+    axes = sorted(str(a).strip().upper().removeprefix("STAGE ") for a in tr.scan_axes or ())
     if tr.experiment_type in ("Scan2D", "LineScan") and axes and set(axes) <= {"X", "Y", "Z"}:
         return "".join(axes)
     return TYPE_TAGS.get(tr.experiment_type, tr.experiment_type[:4].upper())
@@ -1433,7 +1433,7 @@ def _fit_payload(tr, x, y, exp_type, result, candidates=None, elapsed=0.0, analy
         r2=float(result.r2) if np.isfinite(result.r2) else -1.0, bound_hits=int(sum(result.bound_hits)), profile=profile,
         on_bound=reported_on_bound(result.param_names, result.bound_hits),
         open_ended=undetermined(result.param_names, result.params, result.errors),
-        shot=shot if mode == "contrast" else None,
+        shot=shot if mode == "contrast" else None, shape=(result.extras or {}).get("shape_note", ""),
     )
     if not result.success:
         status, reason = (
@@ -1473,12 +1473,16 @@ def _fit_payload(tr, x, y, exp_type, result, candidates=None, elapsed=0.0, analy
     params = []
     transformed = plot_y is not None or ((tr.metadata or {}).get("fit_provenance") or {}).get("fit_transformed")
     errs = np.asarray(result.errors, float)
+    by_name = dict(zip(result.param_names, (float(v) for v in result.params)))
     for i, name in enumerate(result.param_names):
         meta = param_meta(name)
         err = float(errs[i]) if i < len(errs) else float("nan")
         val = float(result.params[i])
-        # A standard error many orders below the value usually means a degenerate covariance.
-        reliable = math.isfinite(err) and err > 0 and (val == 0 or err / max(abs(val), 1e-300) > 1e-7)
+        # A standard error many orders below the value usually means a degenerate covariance. The size of a position
+        # says nothing (z 10489 um, 2.87 GHz): it is judged against the width of its peak.
+        width = {"center": "sigma", "x0": "w"}.get(name.split("_")[0])
+        scale = by_name.get(width + name[len(name.split("_")[0]):], val) if width else val
+        reliable = math.isfinite(err) and err > 0 and (scale == 0 or err / max(abs(scale), 1e-300) > 1e-7)
         fixed = result.free_mask is not None and not bool(result.free_mask[i])
         unit, desc = meta.units, meta.description
         native_time = (tr.metadata or {}).get("x_unit") or ("s" if tr.experiment_type == "TimeTrace" else "ns")

@@ -221,9 +221,10 @@ def _listed(names) -> str:
     return " and ".join([", ".join(names[:-1]), names[-1]] if len(names) > 1 else names)
 
 
-def classify_status(*, r2: float, bound_hits: int, profile: FitProfile, on_bound=(), open_ended=(), shot=None) -> tuple[str, str]:
+def classify_status(*, r2: float, bound_hits: int, profile: FitProfile, on_bound=(), open_ended=(), shot=None, shape="") -> tuple[str, str]:
     """``on_bound``: names from ``reported_on_bound``; ``open_ended``: names from ``undetermined``; ``shot``:
-    ``photon_noise.fit_check`` of a contrast fit (counts also move with the laser, so they are not judged by it)."""
+    ``photon_noise.fit_check`` of a contrast fit (counts also move with the laser, so they are not judged by it);
+    ``shape``: ``peak_top.compare_with_fit``, what the brightest position says against a peak fit."""
     if r2 < profile.r2_min:
         noisy = f". The points scatter only {shot['ratio']:.3g}x their shot noise around it, so the signal is small rather than the model wrong" if shot and shot["ratio"] <= FIT_RATIO else ""
         return "FAIL", f"The fit explains too little of the data: R² {r2:.2f}, at least {profile.r2_min:.2f} is expected for this experiment{noisy}"
@@ -233,6 +234,8 @@ def classify_status(*, r2: float, bound_hits: int, profile: FitProfile, on_bound
         return "WARN", f"{_listed(on_bound)} stopped at the allowed limit, so the data do not determine it"
     if open_ended:
         return "WARN", f"{_listed(open_ended)} is not determined by these data: it is less than two errors from zero"
+    if shape:
+        return "WARN", shape
     if exceeds_shot_noise(shot):
         return "WARN", f"Points scatter {shot['ratio']:.3g}x their shot noise around the fit: the model misses something"
     return "PASS", "Quality checks passed"

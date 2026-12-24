@@ -43,6 +43,7 @@ from .models import (
     t1_rise_exponential_model,
     t1_rise_stretched_model,
 )
+from .peak_top import brightest_position, compare_with_fit
 from .ramsey import estimate_ramsey_frequency
 from .seeding import nyquist as _nyquist
 from .seeding import scan_damped_oscillation
@@ -173,6 +174,9 @@ def _fit_gaussian_peaks(x, y, count, n_starts, locks=None, weights=None, countin
         counting=counting,
         selection_note=f"{count} Gaussian peak(s) on a constant background; centers and widths in scan axis units",
     )
+    if count > 1 and not locks:
+        # Peak 1 is the one at the lowest position, so that the same peak keeps its number from file to file.
+        result = _sort_peaks(result, centre=2)
     result.extras["peak_fwhm"] = {f"peak_{i}": float(2.354820045 * result.params[3 * i]) for i in range(1, count + 1)}
     return result
 
@@ -1569,12 +1573,13 @@ def _fit_odmr_multi(
         )
     result = _rescale_odmr_result(result, y_scale, extras={"odmr_polarity": polarity})
     # Line numbers follow the user's ranges or parameter controls when given; otherwise frequency.
-    return result if center_ranges is not None or controls else _sort_odmr_lines(result)
+    return result if center_ranges is not None or controls else _sort_peaks(result, centre=3)
 
 
-def _sort_odmr_lines(result: FitResult) -> FitResult:
-    """Number the lines by increasing centre frequency (the optimizer can return them in any order)."""
-    centres = np.asarray(result.params, dtype=float)[3::3]
+def _sort_peaks(result: FitResult, centre: int) -> FitResult:
+    """Number the peaks by increasing centre (the optimizer can return them in any order). Parameters are a background
+    and three per peak; ``centre`` is the index of the first centre."""
+    centres = np.asarray(result.params, dtype=float)[centre::3]
     order = np.concatenate([[0], *(np.arange(1 + 3 * i, 4 + 3 * i) for i in np.argsort(centres, kind="stable"))]).astype(int)
     result.params = np.asarray(result.params)[order]
     result.errors = np.asarray(result.errors)[order]
@@ -1717,7 +1722,12 @@ def _fit_non_ramsey_impl(
     if exp_type == "GaussianPeaks":
         counted = getattr(trace, "mode", "") in ("signal", "reference")
         counting = float((trace.metadata or {}).get("fly_smoothing") or 1.0) if counted else None
-        return _fit_gaussian_peaks(x, y, cfg.gaussian_peak_count, cfg.multistart, locks, w_sem, counting)
+        result = _fit_gaussian_peaks(x, y, cfg.gaussian_peak_count, cfg.multistart, locks, w_sem, counting)
+        shot = getattr(trace, "y_shot", None)
+        top = brightest_position(x, y, shot if shot is not None and len(shot) == len(x) else None)
+        unit = str((getattr(trace, "metadata", None) or {}).get("x_unit") or "").replace("um", "µm")
+        result.extras.update(brightest=top, shape_note=compare_with_fit(top, result.params, result.errors, unit))
+        return result
     requested_exp_type = exp_type
     if exp_type == "DEERFrequency":
         exp_type = "ODMR"

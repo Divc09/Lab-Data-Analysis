@@ -440,6 +440,7 @@ def _fit_status(result: FitResult, profile, model_note: str = "", shot: dict | N
         on_bound=reported_on_bound(result.param_names, result.bound_hits),
         open_ended=undetermined(result.param_names, result.params, result.errors),
         shot=shot,
+        shape=(result.extras or {}).get("shape_note", ""),
     )
     if not np.isfinite(result.r2) or not np.isfinite(result.rmse):
         quality, reason = "FAIL", "Nonfinite fit metrics"
