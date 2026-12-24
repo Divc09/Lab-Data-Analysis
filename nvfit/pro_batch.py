@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+import re
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -699,11 +700,19 @@ def _write_origin_bundle(out_dir: Path, stem: str, x: np.ndarray, y: np.ndarray,
         json.dump(meta, f, indent=2)
 
 
-def _discover_mat_files(input_dir: Path, *, recursive: bool, skip_checkpoints: bool) -> list[Path]:
+_CHECKPOINT = re.compile(r"__?checkpoint\d*$", re.IGNORECASE)  # X__checkpoint.mat (older code) or X_checkpoint.mat
+
+
+def _discover_mat_files(input_dir: Path, *, recursive: bool, skip_checkpoints: bool | str) -> list[Path]:
+    """``skip_checkpoints``: True leaves out every checkpoint; "finished" only those whose finished run X.mat is in the
+    same folder, since that file holds the checkpoint's iterations as well."""
     pattern = "**/*.mat" if recursive else "*.mat"
     files = sorted(input_dir.glob(pattern))
-    if skip_checkpoints:
-        files = [p for p in files if "__checkpoint" not in p.stem.lower()]
+    if skip_checkpoints == "finished":
+        names = {str(p).lower() for p in files}
+        files = [p for p in files if not (_CHECKPOINT.search(p.stem) and str(p.with_name(_CHECKPOINT.sub("", p.stem) + p.suffix)).lower() in names)]
+    elif skip_checkpoints:
+        files = [p for p in files if not _CHECKPOINT.search(p.stem)]
     return files
 
 
@@ -771,7 +780,7 @@ def _run_batch_locked(
     dpi: int = 180,
     write_origin_bundles: bool = True,
     recursive: bool = False,
-    skip_checkpoints: bool = False,
+    skip_checkpoints: bool | str = False,
     detector: str = "all",
     detector_labels: dict[str, str] | None = None,
     progress_callback=None,
@@ -1633,7 +1642,8 @@ def main():
         action="store_true",
         help="Find .mat files recursively under --input-dir and use collision-safe output names.",
     )
-    parser.add_argument("--skip-checkpoints", action="store_true", help="Skip files whose stem contains __checkpoint.")
+    parser.add_argument("--skip-checkpoints", nargs="?", const="all", choices=("all", "finished"), default=None,
+                        help="Skip checkpoint files: all of them, or with 'finished' only those whose finished run is in the same folder.")
     parser.add_argument(
         "--manifest", type=Path, help="Replay recorded sources and options; other fit flags are ignored."
     )
@@ -1667,7 +1677,7 @@ def main():
             dpi=args.dpi,
             write_origin_bundles=not args.no_origin_bundle,
             recursive=args.recursive,
-            skip_checkpoints=args.skip_checkpoints,
+            skip_checkpoints="finished" if args.skip_checkpoints == "finished" else bool(args.skip_checkpoints),
             progress_callback=_cli_progress,
         )
     print(

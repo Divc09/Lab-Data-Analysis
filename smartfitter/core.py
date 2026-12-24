@@ -1860,7 +1860,7 @@ def batch_start(ws: Workspace, opts: dict) -> str:
                     dpi=int(opts.get("dpi", 180)),
                     write_origin_bundles=bool(opts.get("origin", True)),
                     recursive=bool(opts.get("recursive")),
-                    skip_checkpoints=bool(opts.get("skip_checkpoints")),
+                    skip_checkpoints="finished" if opts.get("skip_checkpoints") == "finished" else bool(opts.get("skip_checkpoints")),
                     detector=opts.get("detector", "all"),
                     detector_labels=opts.get("detector_labels"),
                     ui_options=opts,
@@ -2052,10 +2052,11 @@ def batch_cli(opts: dict) -> str:
         ("--robust", "robust"),
         ("--odmr-multipeak", "odmr_multi"),
         ("--recursive", "recursive"),
-        ("--skip-checkpoints", "skip_checkpoints"),
     ):
         if opts.get(key):
             args.append(flag)
+    if opts.get("skip_checkpoints"):
+        args += ["--skip-checkpoints", "finished" if opts["skip_checkpoints"] == "finished" else "all"]
     if not opts.get("origin", True):
         args.append("--no-origin-bundle")
     return subprocess.list2cmdline(args)

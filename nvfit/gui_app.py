@@ -3781,7 +3781,7 @@ class SmartFitterMainWindow(QMainWindow):
         iterator = folder.rglob("*.mat") if self.batch_recursive_chk.isChecked() else folder.glob("*.mat")
         files = list(iterator)
         if self.batch_skip_checkpoints_chk.isChecked():
-            files = [path for path in files if "__checkpoint" not in path.name]
+            files = [path for path in files if not re.search(r"__?checkpoint\d*$", path.stem, re.IGNORECASE)]
         self.batch_progress_lbl.setText(f"{len(files)} MAT file{'s' if len(files) != 1 else ''} ready")
 
     def _open_batch_output_dir(self) -> None:

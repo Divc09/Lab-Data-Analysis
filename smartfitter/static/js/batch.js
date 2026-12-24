@@ -23,7 +23,7 @@ export const whole = (v, lo, hi, fallback) => Math.min(hi, Math.max(lo, Math.rou
 
 function defaults() {
   const folder = S.library.folder || '';
-  return { input_dir: folder, output_dir: folder ? `${folder}\\SmartFitter batch` : '', recursive: false, skip_checkpoints: false, detector: 'all', model: '', mode: 'contrast',
+  return { input_dir: folder, output_dir: folder ? `${folder}\\SmartFitter batch` : '', recursive: false, skip_checkpoints: 'finished', detector: 'all', model: '', mode: 'contrast',
     bin: 1, smooth: 1, multistart: 12, robust: false, odmr_multi: false, dpi: 180, origin: true, detector_labels: { detector1: 'Detector 1', detector2: 'Detector 2' } };
 }
 
@@ -60,7 +60,7 @@ export function renderBatch(root) {
   const browse = async (key, kind) => { const p = await call('dialog', { kind: 'open_folder', directory: o[key] || S.library.folder || '' }); if (p) set({ [key]: p, ...(key === 'input_dir' && !o.output_dir ? { output_dir: `${p}\\SmartFitter batch` } : {}) }); };
   const left = h('aside', { class: 'library', style: 'flex-basis:320px;width:320px;padding:14px;gap:12px;overflow:auto' },
     field('Input folder', h('div', { class: 'row' }, input(o.input_dir, (v) => set({ input_dir: v })), h('button', { class: 'btn sm', onclick: () => browse('input_dir') }, 'Browse'))),
-    check('Include subfolders', o.recursive, (v) => set({ recursive: v })), check('Skip __checkpoint files', o.skip_checkpoints, (v) => set({ skip_checkpoints: v })),
+    h('div', { class: 'g2' }, h('div', { style: 'align-self:end;padding-bottom:6px' }, check('Subfolders too', o.recursive, (v) => set({ recursive: v }), { title: 'Include subfolders' })), field('Checkpoint files', select([['finished', 'Skip if finished'], ['none', 'Fit all'], ['all', 'Skip all']], o.skip_checkpoints === 'finished' ? 'finished' : o.skip_checkpoints ? 'all' : 'none', (v) => set({ skip_checkpoints: v === 'finished' ? v : v === 'all' }), { title: 'A finished run holds the iterations of its checkpoints, so fitting both lists the same data twice' }))),
     field('Output folder', h('div', { class: 'row' }, input(o.output_dir, (v) => set({ output_dir: v })), h('button', { class: 'btn sm', onclick: () => browse('output_dir') }, 'Browse'))),
     field('Detectors', seg([['all', 'Both'], ['detector1', 'Detector 1'], ['detector2', 'Detector 2']], o.detector, (v) => set({ detector: v }))),
     field('Model', select([['', 'Auto per experiment type'], 'Rabi', 'Ramsey', 'SpinEcho', 'DynamicDecoupling', 'T1', 'ODMR', 'DEERFrequency', 'DEERDuration', 'DEERDecay', 'DEERPosition', 'TimeTraceDecay', ['GaussianPeaks', 'Gaussian peak']], o.model, (v) => set({ model: v }))),
