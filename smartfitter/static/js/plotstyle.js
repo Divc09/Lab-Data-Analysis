@@ -317,21 +317,26 @@ export function lopsided(range, value) {
 }
 
 // User-added shapes/annotations (Plot editor "Add to plot").
-export function userDecorations(st) {
+// `at` names the axes to draw on: maps repeat the items on every panel, above the image.
+export function userDecorations(st, at = {}) {
+  const { x = 'x', y = 'y', across = 'paper', up = 'paper', layer = 'below', shade = 0.12 } = at;
   const shapes = [], annotations = [];
   (st.shapes || []).forEach((d, i) => {
     const color = d.color || '#7A4FD6';
     if (d.kind === 'vline') {
-      shapes.push({ type: 'line', xref: 'x', yref: 'paper', x0: d.x, x1: d.x, y0: 0, y1: 1, line: { color, width: d.width || 1.4, dash: d.dash || 'dash' }, name: `u${i}` });
-      if (d.text) annotations.push({ x: d.x, xref: 'x', y: 0.02, yref: 'paper', text: d.text, showarrow: false, xanchor: 'left', xshift: 4, font: { color, size: Math.round(st.base * 0.8) }, name: `u${i}` });
+      shapes.push({ type: 'line', xref: x, yref: up, x0: d.x, x1: d.x, y0: 0, y1: 1, line: { color, width: d.width || 1.4, dash: d.dash || 'dash' }, name: `u${i}` });
+      if (d.text) annotations.push({ x: d.x, xref: x, y: 0.02, yref: up, text: d.text, showarrow: false, xanchor: 'left', xshift: 4, font: { color, size: Math.round(st.base * 0.8) }, name: `u${i}` });
     } else if (d.kind === 'hline') {
-      shapes.push({ type: 'line', xref: 'paper', yref: 'y', x0: 0, x1: 1, y0: d.y, y1: d.y, line: { color, width: d.width || 1.4, dash: d.dash || 'dash' }, name: `u${i}` });
-      if (d.text) annotations.push({ x: 0.99, xref: 'paper', y: d.y, yref: 'y', text: d.text, showarrow: false, xanchor: 'right', yanchor: 'bottom', font: { color, size: Math.round(st.base * 0.8) }, name: `u${i}` });
+      shapes.push({ type: 'line', xref: across, yref: y, x0: 0, x1: 1, y0: d.y, y1: d.y, line: { color, width: d.width || 1.4, dash: d.dash || 'dash' }, name: `u${i}` });
+      if (d.text) annotations.push({ x: 0.99, xref: across, y: d.y, yref: y, text: d.text, showarrow: false, xanchor: 'right', yanchor: 'bottom', font: { color, size: Math.round(st.base * 0.8) }, name: `u${i}` });
     } else if (d.kind === 'region') {
-      shapes.push({ type: 'rect', xref: 'x', yref: 'paper', x0: d.x0, x1: d.x1, y0: 0, y1: 1, fillcolor: color, opacity: d.opacity ?? 0.12, line: { width: 0 }, layer: 'below', name: `u${i}` });
-      if (d.text) annotations.push({ x: (d.x0 + d.x1) / 2, xref: 'x', y: 0.98, yref: 'paper', text: d.text, showarrow: false, yanchor: 'top', font: { color, size: Math.round(st.base * 0.8) }, name: `u${i}` });
+      shapes.push({ type: 'rect', xref: x, yref: up, x0: d.x0, x1: d.x1, y0: 0, y1: 1, fillcolor: color, opacity: d.opacity ?? shade, line: { width: 0 }, layer, name: `u${i}` });
+      if (d.text) annotations.push({ x: (d.x0 + d.x1) / 2, xref: x, y: 0.98, yref: up, text: d.text, showarrow: false, yanchor: 'top', font: { color, size: Math.round(st.base * 0.8) }, name: `u${i}` });
+    } else if (d.kind === 'hregion') {
+      shapes.push({ type: 'rect', xref: across, yref: y, x0: 0, x1: 1, y0: d.y0, y1: d.y1, fillcolor: color, opacity: d.opacity ?? shade, line: { width: 0 }, layer, name: `u${i}` });
+      if (d.text) annotations.push({ x: 0.99, xref: across, y: (d.y0 + d.y1) / 2, yref: y, text: d.text, showarrow: false, xanchor: 'right', font: { color, size: Math.round(st.base * 0.8) }, name: `u${i}` });
     } else if (d.kind === 'text' || d.kind === 'arrow') {
-      annotations.push({ x: d.x, y: d.y, xref: 'x', yref: 'y', text: d.text || 'Text', showarrow: d.kind === 'arrow', ax: d.ax ?? -40, ay: d.ay ?? -40,
+      annotations.push({ x: d.x, y: d.y, xref: x, yref: y, text: d.text || 'Text', showarrow: d.kind === 'arrow', ax: d.ax ?? -40, ay: d.ay ?? -40,
         arrowhead: 2, arrowcolor: color, font: { color: d.kind === 'arrow' ? color : (d.color || '#1D2330'), size: d.size || st.base }, name: `u${i}` });
     }
   });

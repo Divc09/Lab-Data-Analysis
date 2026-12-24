@@ -1,7 +1,7 @@
 import { finiteExtent } from './numeric.js';
 // 2D map figures: per-detector maps with colorbars, RGB overlay panel, spot shapes, cursor.
 import { S, detLabel } from './state.js';
-import { baseStyle, baseLayout, friendlyAxis, ITER_SCALES, rampColor } from './plotstyle.js';
+import { baseStyle, baseLayout, axisLayout, userDecorations, friendlyAxis, ITER_SCALES, rampColor } from './plotstyle.js';
 import { measuredHere, markerTrace } from './mapmarks.js';
 export { ITER_SCALES };
 
@@ -169,6 +169,31 @@ export function placePanels(fig, width) {
   return fig;
 }
 
+// Length for a scale bar: the largest 1, 2 or 5 × 10ⁿ within a quarter of the shown width.
+export function niceLength(span) {
+  const target = span / 4, p = 10 ** Math.floor(Math.log10(target));
+  return [5, 2, 1].map((k) => k * p).find((v) => v <= target * (1 + 1e-9)) ?? p;
+}
+const unitOf = (label) => (label || '').match(/\[([^\]]+)\]/)?.[1] || '';
+
+// One edge of the shown range (null = the map's own edge). False when the edges would cross.
+export function setViewBound(f, ax, i, v) {
+  const M = f.map, d = displayMap(f.data[f.detector].map, M.swap), full = { x: axisExtent(d.x), y: axisExtent(d.y) };
+  const next = { x: M.bounds?.x ? [...M.bounds.x] : full.x, y: M.bounds?.y ? [...M.bounds.y] : full.y };
+  next[ax] = next[ax].map((o, k) => (k === i ? v ?? full[ax][i] : o ?? full[ax][k]));
+  if (!(next[ax][0] < next[ax][1])) return false;
+  M.bounds = ['x', 'y'].every((a) => next[a].every((e, k) => e === full[a][k])) ? null : next;
+  return true;
+}
+
+// Swapping the axes takes the axis settings and the added items along.
+export function swapStyle(style) {
+  const KIND = { vline: 'hline', hline: 'vline', region: 'hregion', hregion: 'region' };
+  const next = { ...style, x: style.y || {}, y: style.x || {} };
+  if (style.shapes) next.shapes = style.shapes.map(({ x, y, x0, x1, y0, y1, ...d }) => Object.fromEntries(Object.entries({ ...d, kind: KIND[d.kind] || d.kind, x: y, y: x, x0: y0, x1: y1, y0: x0, y1: x1 }).filter(([, v]) => v !== undefined)));
+  return next;
+}
+
 export function figureMaps(f, overlay) {
   const st = baseStyle(f.style);
   const M = f.map;
@@ -176,7 +201,9 @@ export function figureMaps(f, overlay) {
   const n = panels.length;
   const panelRoom = panels.map(() => ({ before: 0, after: 16 }));
   const traces = [], shapes = [], annotations = [], images = [];
-  const layout = baseLayout(st, { showlegend: false, margin: { l: 64, r: 16, t: 34, b: 52 }, uirevision: f.path + M.layout + M.swap, separators: '.' });
+  const axes = M.axes !== false, bar = M.bar || {};
+  const ticksFor = (ax) => Object.fromEntries(Object.entries(axisLayout(st, ax, '')).filter(([k]) => ['ticks', 'tickformat', 'dtick', 'tickmode', 'tickvals', 'ticktext', 'tick0', 'minor'].includes(k)));
+  const layout = baseLayout(st, { showlegend: false, margin: { l: axes ? 64 : 16, r: 16, t: 34 + (st.title ? Math.round(1.7 * st.base) : 0), b: axes ? 52 : 16 }, uirevision: f.path + M.layout + M.swap, separators: '.' });
   let shared = null, yShown = null;
   // Shared limits only pool maps that show the same quantity in the same unit; others keep their own limits.
   const sameQuantity = (p) => mapValueLabel(sourceFile(f, p)) === mapValueLabel(f);
@@ -211,9 +238,10 @@ export function figureMaps(f, overlay) {
       traces.push({
         type: 'heatmap', x: disp.x, y: disp.y, z, zmin, zmax, colorscale: cs, reversescale: !!(M.reverse ^ !!NEEDS_FLIP[M.cmap]),
         xaxis: `x${ax}`, yaxis: `y${ax}`, zsmooth: false, hoverongaps: false,
+        showscale: bar.show !== false,
         colorbar: { x: dom[1] + 0.012, len: 0.9, thickness: 12, outlinewidth: 1, outlinecolor: '#2A2F3A', tickfont: { size: Math.round(st.base * 0.75) },
           // Neighbouring maps of the same quantity: name it once, on the last colour bar.
-          title: { text: panels[i + 1]?.kind === 'map' && mapValueLabel(sourceFile(f, panels[i + 1])) === vlabel ? '' : vlabel, side: 'right', font: { size: Math.round(st.base * 0.72) } }, tickvals, ticktext, exponentformat: 'SI' },
+          title: { text: panels[i + 1]?.kind === 'map' && mapValueLabel(sourceFile(f, panels[i + 1])) === vlabel ? '' : bar.title || vlabel, side: 'right', font: { size: Math.round(st.base * 0.72) } }, tickvals, ticktext, exponentformat: 'SI' },
         ...(M.log ? { customdata: raw } : {}),
         hovertemplate: `${disp.xl} %{x:.6g}<br>${disp.yl} %{y:.6g}<br>${zText}<extra>${title}</extra>`, meta: { det: p.det, path: p.path },
       });
@@ -242,7 +270,7 @@ export function figureMaps(f, overlay) {
       const [c1, c2] = { 'Pink / teal': ['#FF0099', '#00CC99'], 'Green / magenta': ['#00C000', '#E000E0'], 'Red / cyan': ['#E00000', '#00C8C8'] }[M.palette] || ['#FF0099', '#00CC99'];
       const others = M.compareWith && M.compareWith.path !== f.path ? sourceLabel(f, { path: M.compareWith.path, det: M.compareWith.detector }) : detLabel(f, f.info.detectors.find((d) => d !== f.detector) || f.detector);
       title = `<span style="color:${c1}">■</span> ${detLabel(f, f.detector)}  <span style="color:${c2}">■</span> ${others}`;
-      annotations.push({ name: 'blend-note', xref: `x${ax} domain`, yref: `y${ax} domain`, x: 0.5, y: 0, yshift: -Math.round(14 + 2.7 * st.base), yanchor: "top", showarrow: false, font: { size: Math.round(st.base * 0.72), color: "#4A5262" }, text: `${M.overlayScale} scale · ${M.background}% background removed` });
+      annotations.push({ name: 'blend-note', xref: `x${ax} domain`, yref: `y${ax} domain`, x: 0.5, y: 0, yshift: -Math.round(axes ? 14 + 2.7 * st.base : 6), yanchor: "top", showarrow: false, font: { size: Math.round(st.base * 0.72), color: "#4A5262" }, text: `${M.overlayScale} scale · ${M.background}% background removed` });
     }
     const xs = disp.x, ys = disp.y;
     const dx = xs.length > 1 ? Math.abs(xs[1] - xs[0]) : 1, dy = ys.length > 1 ? Math.abs(ys[1] - ys[0]) : 1;
@@ -250,9 +278,9 @@ export function figureMaps(f, overlay) {
     if (i === 0) yShown = extent;
     // Linked panels share y values: label them once (otherwise panel 2's ticks collide with panel 1's colour bar).
     const shareY = i > 0 && M.link !== false && !!yShown && (panels[0].kind === p.kind || extent.every((v, k) => Math.abs(v - yShown[k]) < 1e-6 * (yShown[1] - yShown[0])));
-    const barTitle = p.kind === 'map' && traces.some((t) => t.xaxis === `x${ax}` && t.colorbar?.title.text);
-    panelRoom[i] = { before: i > 0 && !shareY ? Math.max(0, yLabelMargin(extent, st.base) - 1.4 * st.base) : 0,
-      after: i === n - 1 && p.kind !== 'map' ? 0 : p.kind === 'map' ? 24 + 2.5 * st.base * 0.75 + (barTitle ? 1.2 * st.base : 0) + (i === n - 1 ? 0 : 10) : 16 };
+    const barTitle = p.kind === 'map' && bar.show !== false && traces.some((t) => t.xaxis === `x${ax}` && t.colorbar?.title.text);
+    panelRoom[i] = { before: i > 0 && !shareY && axes ? Math.max(0, yLabelMargin(extent, st.base) - 1.4 * st.base) : 0,
+      after: i === n - 1 && (p.kind !== 'map' || bar.show === false) ? 0 : p.kind === 'map' && bar.show !== false ? 24 + 2.5 * st.base * 0.75 + (barTitle ? 1.2 * st.base : 0) + (i === n - 1 ? 0 : 10) : 16 };
     // Never stretch: equal data units (physical) or equal pixel sizes (square).
     const ratio = M.geometry === 'square' ? dx / dy : 1;
     // Zoom linking goes through M.bounds (set from any panel's relayout), not Plotly `matches`: matching axes merges
@@ -261,17 +289,28 @@ export function figureMaps(f, overlay) {
     const own = M.bounds && (i === 0 || M.link !== false) ? M.bounds : null;
     const bounds = own || (p.kind === 'overlay' ? { x: [xs[0], xs[xs.length - 1]], y: [ys[0], ys[ys.length - 1]] } : {});
     const okRange = (r) => Array.isArray(r) && r.length === 2 && r.every(Number.isFinite) && r[0] !== r[1];
-    layout[`xaxis${ax}`] = { domain: dom, anchor: `y${ax}`, title: { text: friendlyAxis(disp.xl), standoff: 6 }, showline: true, mirror: true, linecolor: '#2A2F3A', ticks: 'outside', tickangle: 0, nticks: 4, showgrid: false, zeroline: false, constrain: 'domain',
+    layout[`xaxis${ax}`] = { domain: dom, anchor: `y${ax}`, title: { text: axes ? st.x.title || friendlyAxis(disp.xl) : '', standoff: 6 }, showline: true, mirror: true, linecolor: '#2A2F3A', tickangle: 0, nticks: 4, showgrid: false, zeroline: false, constrain: 'domain', ...ticksFor('x'), ...(axes ? {} : { ticks: '', showticklabels: false }),
       range: okRange(bounds.x) ? bounds.x : undefined, autorange: !okRange(bounds.x) };
     // explicit full domain: otherwise uirevision keeps a domain the equal-scale constraint shrank on an earlier view
-    layout[`yaxis${ax}`] = { domain: [0, 1], anchor: `x${ax}`, scaleanchor: `x${ax}`, scaleratio: ratio, title: { text: i === 0 ? friendlyAxis(disp.yl) : '', standoff: 6 }, showline: true, mirror: true, linecolor: '#2A2F3A', ticks: 'outside', showgrid: false, zeroline: false, constrain: 'domain',
+    layout[`yaxis${ax}`] = { domain: [0, 1], anchor: `x${ax}`, scaleanchor: `x${ax}`, scaleratio: ratio, title: { text: i === 0 && axes ? st.y.title || friendlyAxis(disp.yl) : '', standoff: 6 }, showline: true, mirror: true, linecolor: '#2A2F3A', showgrid: false, zeroline: false, constrain: 'domain', ...ticksFor('y'), ...(axes ? {} : { ticks: '', showticklabels: false }),
       range: okRange(bounds.y) ? bounds.y : undefined, autorange: !okRange(bounds.y),
       ...(shareY ? { showticklabels: false } : {}) };
-    annotations.push({ name: 'panel-title', xref: `x${ax} domain`, yref: `y${ax} domain`, x: 0.5, y: 1.02, yanchor: 'bottom', text: `<b>${title}</b>`, showarrow: false, font: { size: Math.round(st.base * 0.9) } });
+    // The user's own marks go on every panel, in the shown coordinates.
+    const deco = userDecorations(st, { x: `x${ax}`, y: `y${ax}`, across: `x${ax} domain`, up: `y${ax} domain`, layer: 'above', shade: 0.25 });
+    shapes.push(...deco.shapes); annotations.push(...deco.annotations);
+    // Scale bar: only where a length on the screen is one length on the stage (equal units, physical pixels).
+    const unit = unitOf(friendlyAxis(disp.xl));
+    if (M.scaleBar?.show && unit && unit === unitOf(friendlyAxis(disp.yl)) && ratio === 1) {
+      const [xr, yr] = [[bounds.x, xs], [bounds.y, ys]].map(([r, v]) => (okRange(r) ? r : p.kind === 'map' ? axisExtent(v) : v));
+      const len = M.scaleBar.length || niceLength(xr[1] - xr[0]), color = M.scaleBar.color || '#FFFFFF', x1 = xr[1] - 0.05 * (xr[1] - xr[0]), y0 = yr[0] + 0.06 * (yr[1] - yr[0]);
+      shapes.push({ type: 'line', xref: `x${ax}`, yref: `y${ax}`, x0: x1 - len, x1, y0, y1: y0, line: { color, width: Math.max(3, Math.round(st.base * 0.28)) } });
+      annotations.push({ name: 'scale-bar', xref: `x${ax}`, yref: `y${ax}`, x: x1 - len / 2, y: y0, yanchor: 'bottom', yshift: 1, showarrow: false, text: `${len} ${unit}`, font: { size: Math.round(st.base * 0.9), color } });
+    }
+    if (M.titles !== false) annotations.push({ name: 'panel-title', xref: `x${ax} domain`, yref: `y${ax} domain`, x: 0.5, y: 1.02, yanchor: 'bottom', text: `<b>${title}</b>`, showarrow: false, font: { size: Math.round(st.base * 0.9) } });
     if (M.cursor && p.kind === 'map') {
       const [cx, cy] = M.cursor;
-      if (M.linecut === 'h' || M.linecut === 'cross') shapes.push({ type: 'line', xref: `x${ax}`, yref: `y${ax}`, x0: xs[0], x1: xs[xs.length - 1], y0: cy, y1: cy, line: { color: '#E0A400', width: 1.2, dash: 'dot' } });
-      if (M.linecut === 'v' || M.linecut === 'cross') shapes.push({ type: 'line', xref: `x${ax}`, yref: `y${ax}`, x0: cx, x1: cx, y0: ys[0], y1: ys[ys.length - 1], line: { color: '#E0A400', width: 1.2, dash: 'dot' } });
+      if (M.linecut === 'h' || M.linecut === 'cross') shapes.push({ name: 'cut-h', type: 'line', xref: `x${ax}`, yref: `y${ax}`, x0: xs[0], x1: xs[xs.length - 1], y0: cy, y1: cy, line: { color: '#E0A400', width: 1.2, dash: 'dot' } });
+      if (M.linecut === 'v' || M.linecut === 'cross') shapes.push({ name: 'cut-v', type: 'line', xref: `x${ax}`, yref: `y${ax}`, x0: cx, x1: cx, y0: ys[0], y1: ys[ys.length - 1], line: { color: '#E0A400', width: 1.2, dash: 'dot' } });
       traces.push({ type: 'scatter', mode: 'markers', x: [cx], y: [cy], xaxis: `x${ax}`, yaxis: `y${ax}`, marker: { symbol: 'circle-open', size: 12, line: { color: '#E0A400', width: 2 } }, hoverinfo: 'skip', showlegend: false });
     }
     if (M.linecut === 'line' && M.line?.length) {
@@ -279,9 +318,10 @@ export function figureMaps(f, overlay) {
       traces.push({ type: 'scatter', mode: 'markers', x: M.line.map((q) => q[0]), y: M.line.map((q) => q[1]), xaxis: `x${ax}`, yaxis: `y${ax}`, marker: { symbol: 'circle-open', size: 10, line: { color: '#E0A400', width: 2 } }, hoverinfo: 'skip', showlegend: false });
     }
   });
-  layout.margin.l = Math.max(layout.margin.l, yLabelMargin(layout.yaxis?.range || yShown, st.base));
-  if (panels.some((p) => p.kind === 'overlay')) layout.margin.b = Math.max(layout.margin.b, Math.round(24 + 4.4 * st.base));
-  layout.meta = { ...(layout.meta || {}), panelRoom, base: st.base };
+  if (axes) layout.margin.l = Math.max(layout.margin.l, yLabelMargin(layout.yaxis?.range || yShown, st.base));
+  if (panels.some((p) => p.kind === 'overlay')) layout.margin.b = Math.max(layout.margin.b, Math.round(axes ? 24 + 4.4 * st.base : 12 + 2 * st.base));
+  layout.meta = { ...(layout.meta || {}), panelRoom, base: st.base, axes };
+  if (layout.title) Object.assign(layout.title, { yref: 'container', y: 1, yanchor: 'top', pad: { t: 8 } });
   layout.shapes = shapes; layout.annotations = annotations; layout.images = images;
   return placePanels({ data: traces, layout, panels }, 900);
 }
@@ -373,6 +413,11 @@ export function peakCell(f, det, dip = false) {
   let best = dip ? Infinity : -Infinity, at = null;
   d.z.forEach((r, iy) => r.forEach((v, ix) => { if (Number.isFinite(v) && (dip ? v < best : v > best)) { best = v; at = [d.x[ix], d.y[iy]]; } }));
   return at;
+}
+
+// Plotly carries the ranges of the previous equal-scale draw over a redraw and puts them back over new limits.
+export function forgetConstraints(gd) {
+  for (const [k, ax] of Object.entries(gd._fullLayout || {})) if (/^[xy]axis\d*$/.test(k)) { delete ax._inputRange; delete ax._inputDomain; }
 }
 
 // Remember each map panel's drawn ranges; mapRelayoutView needs the pre-zoom view of a one-axis zoom.

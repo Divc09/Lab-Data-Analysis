@@ -96,8 +96,11 @@ function panelFigure(p, fontPx, w, hgt) {
   if (L.meta?.panelRoom) { // maps: the room beside each one was measured for the full plot's font
     const k = fontPx / (L.meta.base || fontPx);
     L.meta = { ...L.meta, base: fontPx, panelRoom: L.meta.panelRoom.map((r) => ({ before: r.before * k, after: r.after * k })) };
+    const axes = L.meta.axes !== false;
+    if (!axes) { L.margin.l = Math.round(fontPx * 1.2); L.margin.b = Math.round(fontPx * 0.8); }
     const note = (L.annotations || []).find((a) => a.name === 'blend-note');
-    if (note) { note.yshift = -Math.round(14 + 2.7 * fontPx); L.margin.b = Math.max(L.margin.b, Math.round(24 + 4.4 * fontPx)); }
+    if (note) { note.yshift = -Math.round(axes ? 14 + 2.7 * fontPx : 6); L.margin.b = Math.max(L.margin.b, Math.round(axes ? 24 + 4.4 * fontPx : 12 + 2 * fontPx)); }
+    if (L.title?.text) L.margin.t = Math.round(fontPx * 3.4);
     return placePanels(fig, w);
   }
   return autoPlace(fig, w, hgt);

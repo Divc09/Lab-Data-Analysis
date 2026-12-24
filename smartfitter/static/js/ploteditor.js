@@ -6,6 +6,7 @@ import { PALETTE_OPTIONS, paletteColors, PRESETS, baseStyle, seriesStyle, result
 import { currentFigure, plotDiv, kindOf, uncertaintyFields } from './analyze.js';
 import { seriesOptions, filePresentation, updateFilePresentation, comparisonFiles, seriesDetector, defaultLegendKeys, updateAllPresentations } from './seriescontrol.js';
 import { unitOptions, xDisplay, displayValue } from './unitdisplay.js';
+import { setViewBound } from './plot2d.js';
 
 // Colour field: a picker for quick choices beside the text box, which still takes any CSS colour
 // (e.g. a translucent rgba background the picker cannot express).
@@ -118,6 +119,7 @@ export function applyPlotlyEdit(f, ev, el, kind = 'relayout') {
         if (d?.kind === 'vline' && m[2] === 'x0') d.x = v;
         if (d?.kind === 'hline' && m[2] === 'y0') d.y = v;
         if (d?.kind === 'region' && (m[2] === 'x0' || m[2] === 'x1')) d[m[2]] = v;
+        if (d?.kind === 'hregion' && (m[2] === 'y0' || m[2] === 'y1')) d[m[2]] = v;
       }
       handled = true;
     }
@@ -128,7 +130,7 @@ export function applyPlotlyEdit(f, ev, el, kind = 'relayout') {
 // Double-click edits stay anchored to the element; Escape cancels, Enter/blur applies once.
 export function inlinePlotEditor(el, getFile, beforeEdit = () => {}) {
   const start = (e) => {
-    const target = e.target.closest('.xtitle,.ytitle,.y2title,.y9title,.gtitle,.legendtext') || e.target.closest('.legend .traces')?.querySelector('.legendtext');
+    const target = e.target.closest('.xtitle,.x2title,.x3title,.x4title,.ytitle,.y2title,.y9title,.gtitle,.legendtext') || e.target.closest('.legend .traces')?.querySelector('.legendtext');
     const f = getFile(); if (!target || !f) return;
     if (document.querySelector('.plot-inline-edit')) return;
     beforeEdit(); e.preventDefault(); e.stopImmediatePropagation();
@@ -142,7 +144,7 @@ export function inlinePlotEditor(el, getFile, beforeEdit = () => {}) {
       if (o) { value = filePresentation(f, o).label; apply = (label) => updateFilePresentation(f, o, { label }); }
       else if (key) apply = (name) => updSeries(f, key, { name });
     } else {
-      const key = target.matches('.gtitle') ? 'title.text' : target.matches('.xtitle') ? 'xaxis.title.text' : target.matches('.y2title') ? 'yaxis2.title.text' : target.matches('.y9title') ? 'yaxis9.title.text' : 'yaxis.title.text';
+      const key = target.matches('.gtitle') ? 'title.text' : target.matches('.xtitle,.x2title,.x3title,.x4title') ? 'xaxis.title.text' : target.matches('.y2title') ? 'yaxis2.title.text' : target.matches('.y9title') ? 'yaxis9.title.text' : 'yaxis.title.text';
       apply = (text) => { applyPlotlyEdit(f, { [key]: text }, el); emit(); };
     }
     if (!apply) return;
@@ -215,9 +217,12 @@ export function styleTools(f) {
 }
 
 // ------------------------------------------------------------ editor drawer
+// Maps have no curves, legend or results box, so those sections are not offered for them.
+export const editorTabs = (f) => (kindOf(f) === '2d' ? [['axes', 'Axes & colour bar'], ['text', 'Text & marks'], ['style', 'Layout & style']]
+  : [['series', 'Series'], ['legend', 'Legend'], ['axes', 'Axes & ticks'], ['text', 'Text & results'], ...(kindOf(f) === '1d' ? [['inset', 'Inset & breaks']] : []), ['style', 'Layout & style']]);
+
 export function editorPanel(f) {
-  const tab = S.editor.tab;
-  const tabs = [['series', 'Series'], ['legend', 'Legend'], ['axes', 'Axes & ticks'], ['text', 'Text & results'], ...(kindOf(f) === '1d' ? [['inset', 'Inset & breaks']] : []), ['style', 'Layout & style']];
+  const tabs = editorTabs(f), tab = tabs.some(([k]) => k === S.editor.tab) ? S.editor.tab : tabs[0][0];
   const body = h('div', { class: 'insp-body' });
   body.append(({ series: seriesTab, legend: legendTab, axes: axesTab, text: textTab, inset: insetTab, style: styleTab }[tab] || seriesTab)(f));
   return h('frag', {},
@@ -225,7 +230,7 @@ export function editorPanel(f) {
       h('button', { class: 'btn sm', title: 'Undo (Ctrl+Z)', onclick: () => import('./state.js').then((m) => m.undo()) }, icon('undo', 13)),
       h('button', { class: 'btn sm primary', onclick: () => { S.editor.open = false; emit(); } }, 'Done')),
     h('div', { class: 'row wrap', style: 'padding:8px 12px 0;gap:4px' }, h('span', { class: 'lbl' }, 'Add'),
-      ['Text', 'Arrow', 'V line', 'H line', 'Region', 'Fit value', ...(kindOf(f) === '1d' ? ['Inset'] : [])].map((k) => h('button', { class: 'btn sm', onclick: (e) => addDecoration(f, k, e) }, k))),
+      ['Text', 'Arrow', 'V line', 'H line', 'Region', 'Y region', ...(kindOf(f) === '2d' ? [] : ['Fit value']), ...(kindOf(f) === '1d' ? ['Inset'] : [])].map((k) => h('button', { class: 'btn sm', onclick: (e) => addDecoration(f, k, e) }, k))),
     h('div', { class: 'etabs', role: 'tablist' }, tabs.map(([k, l]) => h('button', { class: tab === k ? 'on' : '', onclick: () => { S.editor.tab = k; emit('insp'); } }, l))),
     body,
     h('div', { class: 'row wrap', style: 'padding:10px 12px;border-top:1px solid var(--line)' },
@@ -266,7 +271,8 @@ function addDecoration(f, kind, ev) {
     toast('Inset added. Edit its range and corner in Inset & breaks.');
     return;
   }
-  const pinX = f.pins?.[0]?.x;
+  const map = kindOf(f) === '2d', at = map && f.map.cursor; // on a map, start at the pinned cell
+  const pinX = map ? at?.[0] : f.pins?.[0]?.x, pinY = map ? at?.[1] : f.pins?.[0]?.y;
   if (kind === 'Fit value') {
     const fit = f.fit[f.detector];
     if (!fit) { toast('Run a fit first.'); return; }
@@ -280,14 +286,18 @@ function addDecoration(f, kind, ev) {
   }
   commit('add to plot');
   const add = {
-    Text: { kind: 'text', x: cx, y: cy, text: 'Text' }, Arrow: { kind: 'arrow', x: cx, y: cy, text: 'Note', ax: -50, ay: -40 },
-    'V line': { kind: 'vline', x: pinX ?? cx, text: '' }, 'H line': { kind: 'hline', y: f.pins?.[0]?.y ?? cy, text: '' },
+    Text: { kind: 'text', x: at?.[0] ?? cx, y: at?.[1] ?? cy, text: 'Text' }, Arrow: { kind: 'arrow', x: at?.[0] ?? cx, y: at?.[1] ?? cy, text: 'Note', ax: -50, ay: -40 },
+    'V line': { kind: 'vline', x: pinX ?? cx, text: '' }, 'H line': { kind: 'hline', y: pinY ?? cy, text: '' },
     Region: { kind: 'region', x0: xa[0] + (xa[1] - xa[0]) / 3, x1: xa[0] + 2 * (xa[1] - xa[0]) / 3, text: '' },
+    'Y region': { kind: 'hregion', y0: ya[0] + (ya[1] - ya[0]) / 3, y1: ya[0] + 2 * (ya[1] - ya[0]) / 3, text: '' },
   }[kind];
-  f.style.shapes.push({ color: '#7A4FD6', ...add });
+  // Three digits below the shown range are plenty for a position that is dragged or typed next.
+  const tidy = (v, [lo, hi]) => { const d = 3 - Math.ceil(Math.log10(Math.abs(hi - lo) || 1)); return d >= 0 && d < 15 ? Number(v.toFixed(d)) : v; };
+  for (const [keys, r] of [[['x', 'x0', 'x1'], xa], [['y', 'y0', 'y1'], ya]]) for (const k of keys) if (Number.isFinite(add[k])) add[k] = tidy(add[k], r);
+  f.style.shapes.push({ color: map ? '#FFFFFF' : '#7A4FD6', ...add });
   S.editor.tab = 'text';
   emit();
-  toast('Added. Drag it on the plot, or edit it in Text & results.');
+  toast(`Added. Drag it on the plot, or edit it in ${map ? 'Text & marks' : 'Text & results'}.`);
 }
 
 // What a trace is, so that data and fit rows with the same long file name can be told apart.
@@ -384,14 +394,16 @@ export function parseTickTable(text) {
 }
 
 function axisCard(f, ax, label) {
-  const a = f.style[ax] || {};
+  const a = f.style[ax] || {}, map = kindOf(f) === '2d', view = map && f.map.bounds?.[ax];
+  const bound = (i) => (v) => { commit('map view'); if (setViewBound(f, ax, i, num(v))) emit(); else { toast('Min must be below max.', 'err'); emit('insp'); } };
   const set = (patch) => { commit('axis'); f.style[ax] = { ...(f.style[ax] || {}), ...patch }; if ('min' in patch || 'max' in patch) { if (ax === 'x') f.xrange = null; if (ax === 'y') f.yrange = null; } emit(); };
   const ticks = h('textarea', { class: 'field', rows: 4, 'aria-label': `${label} explicit tick table`, placeholder: '0, zero\n1.5, label' }, (a.ticks || []).map((t) => `${t.value}, ${t.text}`).join('\n'));
   ticks.addEventListener('keydown', (e) => e.stopPropagation());
   ticks.addEventListener('change', () => { try { set({ ticks: parseTickTable(ticks.value) }); } catch (e) { toast(e.message, 'err'); } });
   return h('div', { class: 'card pad', style: 'display:flex;flex-direction:column;gap:8px' }, h('span', { style: 'font-weight:600' }, label),
     field('Label', input(a.title ?? '', (v) => set({ title: v === '' ? null : v }), { placeholder: 'automatic' })),
-    h('div', { class: 'g3' }, field('Min', input(a.min ?? '', (v) => set({ min: num(v) }), { numeric: true, placeholder: 'auto' })), field('Max', input(a.max ?? '', (v) => set({ max: num(v) }), { numeric: true, placeholder: 'auto' })),
+    map ? h('div', { class: 'g2' }, field('Min', input(view?.[0] ?? '', bound(0), { numeric: true, placeholder: 'auto' })), field('Max', input(view?.[1] ?? '', bound(1), { numeric: true, placeholder: 'auto' })))
+    : h('div', { class: 'g3' }, field('Min', input(a.min ?? '', (v) => set({ min: num(v) }), { numeric: true, placeholder: 'auto' })), field('Max', input(a.max ?? '', (v) => set({ max: num(v) }), { numeric: true, placeholder: 'auto' })),
       field('Scale', select([['', 'Linear'], ['log', 'Log']], a.log ? 'log' : '', (v) => set({ log: v === 'log' })))),
     h('div', { class: 'g3' }, field('Major every', input(a.dtick ?? '', (v) => set({ dtick: num(v) }), { numeric: true, placeholder: 'auto' })), field('Minor per major', input(a.minor ?? '', (v) => set({ minor: num(v) }), { numeric: true, placeholder: 'off' })),
       field('Format', select([['auto', 'Auto'], ['fixed1', '0.0'], ['fixed2', '0.00'], ['fixed3', '0.000'], ['sci', 'Scientific'], ['eng', 'Engineering (k, M)'], ['percent', 'Percent']], a.format || 'auto', (v) => set({ format: v })))),
@@ -400,8 +412,24 @@ function axisCard(f, ax, label) {
       h('button', { class: 'btn sm', onclick: () => set({ ticks: [] }) }, 'Clear tick table')));
 }
 
+// Maps: what surrounds the image. A scale bar needs equal lengths on both axes, so it follows physical pixels only.
+function mapFrameCard(f) {
+  const M = f.map, bar = M.bar || {}, sb = M.scaleBar || {};
+  const set = (key, patch) => { commit('map frame'); M[key] = typeof patch === 'object' ? { ...(M[key] || {}), ...patch } : patch; emit(); };
+  return h('div', { class: 'card pad', style: 'display:flex;flex-direction:column;gap:8px' }, h('span', { style: 'font-weight:600' }, 'Colour bar and frame'),
+    h('div', { class: 'row wrap' }, check('Colour bar', bar.show !== false, (show) => set('bar', { show })), check('Axis labels and ticks', M.axes !== false, (v) => set('axes', v)), check('Panel headings', M.titles !== false, (v) => set('titles', v)),
+      check('Scale bar', !!sb.show, (show) => set('scaleBar', { show }), { disabled: M.geometry === 'square' })),
+    bar.show !== false ? field('Colour bar label', input(bar.title || '', (title) => set('bar', { title: title.trim() || null }), { placeholder: 'automatic' })) : null,
+    M.geometry === 'square' ? h('div', { class: 'note' }, 'The scale bar needs physical pixels: with square pixels the two axes have different scales.') : null,
+    sb.show && M.geometry !== 'square' ? h('div', { class: 'g2' }, field('Scale bar length', input(sb.length || '', (v) => set('scaleBar', { length: num(v) > 0 ? num(v) : null }), { numeric: true, placeholder: 'auto', title: 'In the unit of the axes' })), field('Scale bar colour', colorInput(sb.color || '#FFFFFF', (color) => set('scaleBar', { color })))) : null);
+}
+
 function axesTab(f) {
   const st = baseStyle(f.style);
+  if (kindOf(f) === '2d') return h('div', { style: 'display:flex;flex-direction:column;gap:10px' },
+    field('Title', input(f.style.title || '', (v) => { commit('title'); f.style.title = v; emit(); }, { placeholder: 'None' })), mapFrameCard(f),
+    axisCard(f, 'x', 'Horizontal axis'), axisCard(f, 'y', 'Vertical axis'),
+    field('Ticks', seg([['outside', 'Outside'], ['inside', 'Inside'], ['none', 'None']], st.ticks, (v) => { commit('ticks'); f.style.ticks = v; emit(); })));
   return h('div', { style: 'display:flex;flex-direction:column;gap:10px' },
     field('Title', input(f.style.title || '', (v) => { commit('title'); f.style.title = v; emit(); }, { placeholder: 'None' })),
     kindOf(f) === '1d' ? field('X display unit', select(unitOptions(f.info.x_unit), f.display.xunit || 'auto', (xunit) => { commit('x display units'); f.display.xunit = xunit; emit(); })) : null,
@@ -437,6 +465,7 @@ function insetTab(f) {
 }
 
 function textTab(f) {
+  if (kindOf(f) === '2d') return h('div', { style: 'display:flex;flex-direction:column;gap:10px' }, addedItems(f));
   const st = baseStyle(f.style);
   const fit = f.fit[f.detector];
   const lines = fit ? resultLines(fit, f.info) : [];
@@ -480,19 +509,28 @@ function textTab(f) {
         field('Background', colorInput(cfg.bg || 'rgba(255,255,255,0.92)', (bg) => setCfg({ bg }))),
         field('Border colour', colorInput(cfg.edge || '#D9DDE4', (edge) => setCfg({ edge }))),
         h('div', { class: 'g2' }, field('Padding (px)', input(cfg.padding ?? 6, (v) => setCfg({ padding: num(v) ?? 6 }), { numeric: true })), check('Frame', cfg.frame !== false, (frame) => setCfg({ frame }))))));
-  out.append(h('span', { class: 'lbl', style: 'margin-top:6px' }, 'Added items'));
+  out.append(addedItems(f));
+  return out;
+}
+
+function addedItems(f) {
+  const map = kindOf(f) === '2d', out = h('div', { style: 'display:flex;flex-direction:column;gap:10px' }, h('span', { class: 'lbl', style: 'margin-top:6px' }, 'Added items'));
   const shapes = f.style.shapes || [];
-  if (!shapes.length) out.append(h('div', { class: 'note' }, 'Use Add above for text, arrows, reference lines, shaded regions and fit-value lines.'));
+  if (!shapes.length) out.append(h('div', { class: 'note' }, map ? 'Use Add above for text, arrows, lines and shaded regions. They are drawn on every map of the figure, at the pinned cell if there is one.' : 'Use Add above for text, arrows, reference lines, shaded regions and fit-value lines.'));
   shapes.forEach((d, i) => {
     const upd = (patch) => { commit('edit item'); Object.assign(d, patch); emit(); };
     const pos = d.kind === 'vline' ? [field('x', input(d.x, (v) => upd({ x: num(v) }), { numeric: true }))] : d.kind === 'hline' ? [field('y', input(d.y, (v) => upd({ y: num(v) }), { numeric: true }))]
       : d.kind === 'region' ? [field('from x', input(d.x0, (v) => upd({ x0: num(v) }), { numeric: true })), field('to x', input(d.x1, (v) => upd({ x1: num(v) }), { numeric: true }))]
+        : d.kind === 'hregion' ? [field('from y', input(d.y0, (v) => upd({ y0: num(v) }), { numeric: true })), field('to y', input(d.y1, (v) => upd({ y1: num(v) }), { numeric: true }))]
         : [field('x', input(d.x, (v) => upd({ x: num(v) }), { numeric: true })), field('y', input(d.y, (v) => upd({ y: num(v) }), { numeric: true }))];
     out.append(h('div', { class: 'card pad', style: 'display:flex;flex-direction:column;gap:6px' },
-      h('div', { class: 'row' }, h('span', { class: 'lbl' }, { vline: 'Vertical line', hline: 'Horizontal line', region: 'Shaded region', text: 'Text', arrow: 'Arrow' }[d.kind]), h('span', { class: 'sp' }),
+      h('div', { class: 'row' }, h('span', { class: 'lbl' }, { vline: 'Vertical line', hline: 'Horizontal line', region: 'Shaded region', hregion: 'Shaded region (y)', text: 'Text', arrow: 'Arrow' }[d.kind]), h('span', { class: 'sp' }),
         h('input', { type: 'color', value: d.color || '#7a4fd6', oninput: (e) => upd({ color: e.target.value }) }),
         h('button', { class: 'ibtn', title: 'Delete', onclick: () => { commit('delete item'); shapes.splice(i, 1); emit(); } }, icon('trash', 14))),
-      field('Text', input(d.text || '', (v) => upd({ text: v }))), h('div', { class: 'g2' }, pos)));
+      field('Text', input(d.text || '', (v) => upd({ text: v }))), h('div', { class: 'g2' }, pos),
+      h('div', { class: 'g2' }, /line$/.test(d.kind) ? [field('Line width (px)', input(d.width || 1.4, (v) => upd({ width: num(v) > 0 ? num(v) : undefined }), { numeric: true })), field('Line', seg(DASH, d.dash || 'dash', (dash) => upd({ dash })))]
+        : /region$/.test(d.kind) ? field('Opacity (0–1)', input(d.opacity ?? (map ? 0.25 : 0.12), (v) => upd({ opacity: num(v) === null ? undefined : Math.min(1, Math.max(0, num(v))) }), { numeric: true }))
+          : field('Text size (px)', input(d.size || '', (v) => upd({ size: num(v) > 0 ? num(v) : undefined }), { numeric: true, placeholder: 'auto' })))));
   });
   return out;
 }

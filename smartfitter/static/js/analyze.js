@@ -8,13 +8,13 @@ import { modelName, modelEquation, equationTerms } from './modelinfo.js';
 import { isNormalizedT1, isDirectT1, t1Normalization, displaySpace, displayProvenance } from './fitdisplay.js';
 import { h, mount, icon, seg, select, input, check, field, fmt, fmtPm, fmtCounts, num, toast, clone, tag, typeName, basename, dirname, stem, contextMenu } from './util.js';
 import { figure1D, figureTT, xTitle, yTitle, fftAvailability } from './plot1d.js';
-import { figureMaps, linecuts, CMAP_GRADIENT, visibleSpots, peakCell, displayMap, mapPanels, nearest, fitColorbars, lineLength, mapAxes, placePanels, reportPair, reportAngle, mapRelayoutView, rememberMapRanges, mapValueLabel } from './plot2d.js';
+import { figureMaps, linecuts, CMAP_GRADIENT, visibleSpots, peakCell, displayMap, mapPanels, nearest, fitColorbars, lineLength, mapAxes, placePanels, forgetConstraints, setViewBound, swapStyle, reportPair, reportAngle, mapRelayoutView, rememberMapRanges, mapValueLabel } from './plot2d.js';
 // Readout suffix for map values: contrast of the selected observable is dimensionless; raw sources keep their unit.
 const mapUnitSuffix = (f) => ((f.map?.source || 'value') === 'value' && f.mode === 'contrast' ? '' : f.info.unit ? ` ${f.info.unit}` : '');
 import { plotConfig, resultLines, baseStyle, MODE_LABEL, friendlyAxis, rangeText, lopsided, openRange, unevenError } from './plotstyle.js';
 import { renderImage, copyImage, copyText } from './export.js';
 import { autoPlace } from './placement.js';
-import { openSeriesEditor, editorPanel, applyPlotlyEdit, inlinePlotEditor, styleTools as styleToolsBox } from './ploteditor.js';
+import { openSeriesEditor, editorPanel, editorTabs, applyPlotlyEdit, inlinePlotEditor, styleTools as styleToolsBox } from './ploteditor.js';
 import * as sci from './science.js';
 import { seriesPanel, comparisonRows, comparisonCSV, comparisonFiles, filePresentation, fileKeys, setFileVisible, fitSeries, fitAllSeries, fitFamily, fitPlan, freezeFollowers } from './seriescontrol.js';
 import { xDisplay, displayValue, displayUnit, unitOptions, parameterUnit, unitScale, prettyUnit } from './unitdisplay.js';
@@ -394,7 +394,7 @@ function toolbar(f) {
     h('button', { class: `btn ${S.editor.open ? 'on' : ''}`, title: 'Open the plot editor (series, legend, axes, text, style). Tip: double-click titles/legend on the plot to edit in place.', onclick: () => { S.editor.open = !S.editor.open; emit(); } }, icon('edit', 14), S.editor.open ? 'Close editor' : 'Edit plot'),
     !tt ? h('button', { class: 'btn sm', title: 'Jump to an editor section', 'aria-label': 'Editor sections', onclick: (e) => {
       const r = e.currentTarget.getBoundingClientRect();
-      contextMenu(r.left, r.bottom + 4, [['series', 'Series'], ['legend', 'Legend'], ['axes', 'Axes & ticks'], ['text', 'Annotations & results'], ['inset', 'Inset & breaks'], ['style', 'Layout & style']]
+      contextMenu(r.left, r.bottom + 4, editorTabs(f)
         .map(([tab, label]) => ({ label, run: () => { S.editor.open = true; S.editor.tab = tab; emit(); } })));
     } }, '▾') : null,
     h('button', { class: 'ibtn', title: 'Copy figure to the clipboard (Ctrl+Shift+C)', 'aria-label': 'Copy figure', onclick: () => copyFigure(f) }, icon('copy', 15)));
@@ -460,9 +460,9 @@ function drawPlot(f) {
       return;
     }
     plotPending = false;
-    if (k !== '2d') autoPlace(fig, el.clientWidth, el.clientHeight); else placePanels(fig, el.clientWidth);
-    // The 1D double-click editor owns text; native single-click editing steals its second click.
-    Plotly.react(el, fig.data, fig.layout, plotConfig({ edits: { ...plotConfig().edits, titleText: k !== '1d' && !!f.style.title, axisTitleText: k !== '1d', legendText: k !== '1d' } }));
+    if (k !== '2d') autoPlace(fig, el.clientWidth, el.clientHeight); else { placePanels(fig, el.clientWidth); forgetConstraints(el); }
+    // The double-click editor owns all text: native editing steals its second click and prints hints on empty titles.
+    Plotly.react(el, fig.data, fig.layout, plotConfig({ edits: { ...plotConfig().edits, titleText: false, axisTitleText: false, legendText: false } }));
     bindPlot(el);
     if (k === '2d') { fitColorbars(el).then(() => rememberMapRanges(el)); drawCuts(f); }
   };
@@ -496,10 +496,29 @@ function drawCuts(f) {
   Plotly.react(cutEl, data, layout, { displayModeBar: false, responsive: true });
 }
 
+// A cut line dragged on a map: the cut follows, on the nearest row or column.
+function dragCut(f, el, ev) {
+  const key = Object.keys(ev).find((k) => /^shapes\[\d+\]\.x0$/.test(k)), i = key && Number(key.match(/\d+/)[0]), name = key && el.layout.shapes?.[i]?.name;
+  if (name !== 'cut-h' && name !== 'cut-v') return false;
+  const d = displayMap(f.data[f.detector].map, f.map.swap), [cx, cy] = f.map.cursor;
+  f.map.cursor = name === 'cut-h' ? [cx, d.y[nearest(d.y, ev[`shapes[${i}].y0`])]] : [d.x[nearest(d.x, ev[key])], cy];
+  emit();
+  return true;
+}
+
 function bindPlot(el) {
   if (plotBound) return;
   plotBound = true;
   inlinePlotEditor(el, active, () => clearTimeout(legendTimer));
+  // On a map only the user's marks and the cut lines can be dragged. The rest (fitted ellipses, headings, scale bar)
+  // must let the pointer through to the pixels below.
+  el.on('plotly_afterplot', () => {
+    const f = active();
+    if (!f || kindOf(f) !== '2d') return;
+    const own = (name) => /^(u\d+|cut-[hv])$/.test(name || '');
+    (el.layout.shapes || []).forEach((s, i) => { if (!own(s.name)) el.querySelectorAll(`.shapelayer [data-index="${i}"]`).forEach((n) => { n.style.pointerEvents = 'none'; }); });
+    (el.layout.annotations || []).forEach((a, i) => { if (!own(a.name)) el.querySelectorAll(`.annotation[data-index="${i}"], .annotation[data-index="${i}"] *`).forEach((n) => { n.style.pointerEvents = 'none'; }); });
+  });
   let mapClickTimer = null;
   const cancelMapClick = () => { if (mapClickTimer !== null) { clearTimeout(mapClickTimer); mapClickTimer = null; } };
   el.on('plotly_click', (ev) => {
@@ -581,6 +600,7 @@ function bindPlot(el) {
   el.on('plotly_relayout', (ev) => {
     const f = active();
     if (!f) return;
+    if (kindOf(f) === '2d' && dragCut(f, el, ev)) return;
     if (applyPlotlyEdit(f, ev)) return;
     if (kindOf(f) === '2d') {
       // Zoom/pan/reset on any panel -> one shared view (linked panels follow on re-render; one-axis zooms made uniform).
@@ -820,7 +840,7 @@ function mapToolbar(f) {
         input(M.phi, (v) => set({ phi: num(v) ?? 99.5, limits: 'robust' }), { numeric: true, style: 'width:58px;height:26px', title: 'High percentile' }), h('span', { class: 'dim' }, '%')),
       seg([['independent', 'Independent'], ['shared', 'Shared']], M.scale, (v) => set({ scale: v })),
       seg([['physical', 'Physical pixels'], ['square', 'Square']], M.geometry, (v) => { set({ geometry: v }); call('settings_set', { patch: { pixel_geometry: v } }, { quiet: true }); }),
-      h('button', { class: `btn ${M.swap ? '' : ''}`, onclick: () => { commit('swap axes'); M.swap = !M.swap; M.bounds = null; M.cursor = M.cursor ? [M.cursor[1], M.cursor[0]] : null; if (M.line) M.line = M.line.map((q) => [q[1], q[0]]); if (overlayCache[f.path]) ensureOverlay(f).then(emit); emit(); } }, `Swap ${swapLabel(f)}`))));
+      h('button', { class: `btn ${M.swap ? '' : ''}`, onclick: () => { commit('swap axes'); M.swap = !M.swap; M.bounds = null; f.style = swapStyle(f.style); M.cursor = M.cursor ? [M.cursor[1], M.cursor[0]] : null; if (M.line) M.line = M.line.map((q) => [q[1], q[0]]); if (overlayCache[f.path]) ensureOverlay(f).then(emit); emit(); } }, `Swap ${swapLabel(f)}`))));
 }
 
 const swapLabel = (f) => { const m = f.data[f.detector]?.map; return m ? `${friendlyAxis(m.x_label).split(' [')[0]} / ${friendlyAxis(m.y_label).split(' [')[0]}` : 'axes'; };
@@ -1789,6 +1809,7 @@ async function showPeriodogram(f) {
 function mapTab(f) {
   const M = f.map;
   const set = (patch) => { Object.assign(M, patch); emit(); };
+  const bound = (ax, i) => (v) => { if (!setViewBound(f, ax, i, num(v))) toast('Min must be below max.', 'err'); emit(); };
   const m = f.data[f.detector]?.map;
   // The view bounds are those of the drawn axes, which may be swapped.
   const names = [m?.x_label, m?.y_label].map((l, i) => friendlyAxis(l || '').replace(/^Stage |\s*\[.*$/g, '') || ['X', 'Y'][i]), shownAxis = M.swap ? [names[1], names[0]] : names;
@@ -1805,15 +1826,15 @@ function mapTab(f) {
         input(M.manual[det]?.[0] ?? '', (v) => { M.manual[det] = [num(v), M.manual[det]?.[1] ?? null]; emit(); }, { numeric: true }), input(M.manual[det]?.[1] ?? '', (v) => { M.manual[det] = [M.manual[det]?.[0] ?? null, num(v)]; emit(); }, { numeric: true })])) : null,
     h('div', { class: 'f' }, h('span', { class: 'lbl' }, 'View bounds'),
       h('div', { style: 'display:grid;grid-template-columns:auto minmax(0,1fr) minmax(0,1fr);gap:6px 8px;align-items:center' },
-        h('span', { class: 'muted' }, shownAxis[0]), input(M.bounds?.x?.[0] ?? '', (v) => set({ bounds: { ...(M.bounds || {}), x: [num(v), M.bounds?.x?.[1] ?? null] } }), { numeric: true, placeholder: 'auto' }), input(M.bounds?.x?.[1] ?? '', (v) => set({ bounds: { ...(M.bounds || {}), x: [M.bounds?.x?.[0] ?? null, num(v)] } }), { numeric: true, placeholder: 'auto' }),
-        h('span', { class: 'muted' }, shownAxis[1]), input(M.bounds?.y?.[0] ?? '', (v) => set({ bounds: { ...(M.bounds || {}), y: [num(v), M.bounds?.y?.[1] ?? null] } }), { numeric: true, placeholder: 'auto' }), input(M.bounds?.y?.[1] ?? '', (v) => set({ bounds: { ...(M.bounds || {}), y: [M.bounds?.y?.[0] ?? null, num(v)] } }), { numeric: true, placeholder: 'auto' }))),
+        h('span', { class: 'muted' }, shownAxis[0]), input(M.bounds?.x?.[0] ?? '', bound('x', 0), { numeric: true, placeholder: 'auto' }), input(M.bounds?.x?.[1] ?? '', bound('x', 1), { numeric: true, placeholder: 'auto' }),
+        h('span', { class: 'muted' }, shownAxis[1]), input(M.bounds?.y?.[0] ?? '', bound('y', 0), { numeric: true, placeholder: 'auto' }), input(M.bounds?.y?.[1] ?? '', bound('y', 1), { numeric: true, placeholder: 'auto' }))),
     field('Pixels', seg([['physical', 'Physical size'], ['square', 'Square']], M.geometry, (v) => set({ geometry: v }))),
     h('div', { class: 'note' }, 'Maps are never stretched: physical keeps equal data units on both axes; square keeps every pixel square. Swapping axes keeps the geometry.'),
     h('div', { class: 'g2' }, field('Linecut', select([['none', 'None'], ['h', 'Horizontal'], ['v', 'Vertical'], ['cross', 'Both'], ['line', 'Line (two clicks)']], M.linecut, (v) => setCut(f, v))),
       field('Linecut source', select(sources, M.cutSource || M.source || 'value', (v) => set({ cutSource: v })))),
     check('Link zoom across maps', M.link !== false, (v) => set({ link: v })),
     check('Normalize linecuts per detector', M.cutNorm !== false, (v) => set({ cutNorm: v })),
-    h('button', { class: 'btn block', onclick: () => { S.editor.open = true; emit(); } }, 'Edit titles, axes, fonts'));
+    h('button', { class: 'btn block', onclick: () => { S.editor.open = true; emit(); } }, 'Titles, axes, scale bar, marks'));
 }
 
 // ---- 2D: Spots tab
