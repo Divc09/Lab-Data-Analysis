@@ -1,7 +1,7 @@
-// Day workspace: everything acquired in the current library folder, grouped by experiment type in
-// acquisition (file modification) order, with batch fitting and a summary table.
+// Day workspace: everything acquired in the current library folder, grouped by experiment type in order of
+// acquisition start (from the file name when it carries a time, else the save time), with batch fitting and a summary.
 import { call } from './api.js';
-import { S, emit, openFile, detLabel } from './state.js';
+import { S, emit, openFile, acquisitionTime, byAcquisition } from './state.js';
 import { h, mount, fmt, fmtPm, fmtDate, fmtTime, toast, basename, tag, TAG_COLORS } from './util.js';
 import { displayValue } from './unitdisplay.js';
 import { resultLines } from './plotstyle.js';
@@ -16,19 +16,33 @@ export const saveDaySummary = () => saveCsv(daySummaryRows());
 export const copyDaySummary = () => copyText(tableText(daySummaryRows()), 'Day summary copied');
 let stripEl;
 
+// Seconds. `fromName` tells whether this is the acquisition start or only the save time.
+function startOf(m) {
+  const t = acquisitionTime({ mtime: m.mtime }, m.path) / 1000;
+  return { t: Number.isFinite(t) ? t : m.mtime, fromName: Number.isFinite(t) && t !== m.mtime };
+}
+const dayKey = (t) => new Date(t * 1000).toDateString();
+// "Oct 27 04:13 PM – 10:16 PM"; the second date appears only when it differs.
+function rangeText(a, b, always = false) {
+  const same = dayKey(a) === dayKey(b);
+  const first = `${always || !same ? `${fmtDate(a)} ` : ''}${fmtTime(a)}`;
+  return a === b ? first : `${first} – ${same ? '' : `${fmtDate(b)} `}${fmtTime(b)}`;
+}
+
 function dayFiles() {
   const lst = S.library.listing;
   if (!lst) return [];
   // Rehone_* run scans (listed under their parent folder in the Library) belong to the same day's timeline.
   const runs = S.library.mergeRehone === false ? [] : (lst.groups || []).flatMap((g) => g.files);
-  return [...lst.files, ...runs].sort((a, b) => a.mtime - b.mtime).map((m) => ({ ...m, info: S.library.peeks[m.path] || S.files[m.path]?.info || null }));
+  return byAcquisition([...lst.files, ...runs], (m) => m, (m) => m.path ?? m)
+    .map((m) => ({ ...m, start: startOf(m), info: S.library.peeks[m.path] || S.files[m.path]?.info || null }));
 }
 
 // Main fitted quantity for a file (first non-R² result line of its current detector's fit).
 function summaryOf(row) {
   const f = S.files[row.path];
   const info = row.info || {};
-  const out = { time: row.mtime, path: row.path, name: basename(row.path), type: info.type || '…', tag: info.tag, qty: '', value: null, err: null, unit: '', r2: null, status: '', lines: [] };
+  const out = { time: row.start.t, saved: row.mtime, fromName: row.start.fromName, path: row.path, name: basename(row.path), type: info.type || '…', tag: info.tag, qty: '', value: null, err: null, unit: '', r2: null, status: '', lines: [] };
   if (info.error) { out.status = 'unreadable'; return out; }
   if (info.dim === 'scan2d') { out.status = '2D map (not fitted here)'; return out; }
   const fit = f?.fit?.[f.detector];
@@ -42,6 +56,7 @@ function summaryOf(row) {
 }
 
 // Readable value in an auto-scaled display unit (e.g. 160 ± 750 µs); CSV keeps native units.
+const timeTitle = (s) => (s.fromName ? `Started ${fmtDate(s.time)} ${fmtTime(s.time)} (file name) · saved ${fmtDate(s.saved)} ${fmtTime(s.saved)}` : `Saved ${fmtDate(s.saved)} ${fmtTime(s.saved)}; the file name carries no start time`);
 const valText = (v, e, u) => (v === null || v === undefined ? '–' : displayValue(v, e ?? null, u || '').withUnit);
 const qtyText = (s) => (s.qty ? `${s.qty} ${valText(s.value, s.err, s.unit)}` : '');
 // Compact status chip; the full status stays in the tooltip.
@@ -56,8 +71,8 @@ function tableText(rows, sep = '\t') {
     const s = v === null || v === undefined ? '' : String(v);
     return sep === ',' && /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
   };
-  const head = ['time', 'file', 'type', 'quantity', 'value', 'error', 'unit', 'R2', 'status'];
-  return [head.join(sep), ...rows.map((s) => [new Date(s.time * 1000).toLocaleString(), s.name, s.type, s.qty, s.value, s.err, s.unit, s.r2, s.status].map(q).join(sep))].join('\n');
+  const head = ['time', 'time_source', 'file', 'type', 'quantity', 'value', 'error', 'unit', 'R2', 'status'];
+  return [head.join(sep), ...rows.map((s) => [new Date(s.time * 1000).toLocaleString(), s.fromName ? 'file name (start)' : 'save time', s.name, s.type, s.qty, s.value, s.err, s.unit, s.r2, s.status].map(q).join(sep))].join('\n');
 }
 
 async function saveCsv(rows) {
@@ -117,6 +132,9 @@ export function renderDay(root) {
   const peeked = files.filter((r) => r.info).length;
   const fitted = sums.filter((s) => s.status !== '' && s.value !== null);
   const nFit = files.filter(fittable).length;
+  const unnamed = files.filter((r) => !r.start.fromName).length;
+  const multiDay = new Set(files.map((r) => dayKey(r.start.t))).size > 1;
+  const when = (s) => `${s.fromName ? '' : '≈'}${multiDay ? `${fmtDate(s.time)} ` : ''}${fmtTime(s.time)}`;
 
   const groups = [];
   sums.forEach((s) => {
@@ -127,15 +145,15 @@ export function renderDay(root) {
 
   const left = h('aside', { class: 'library', style: 'padding:12px;gap:10px' },
     h('span', { class: 'lbl' }, 'Day'),
-    lst ? h('div', { class: 'card pad' }, h('div', { style: 'font-weight:600' }, lst.name), h('div', { class: 'note', title: lst.path }, lst.path),
+    lst ? h('div', { class: 'card pad', style: 'min-width:0' }, h('div', { style: 'font-weight:600;overflow-wrap:anywhere' }, lst.name), h('div', { class: 'note ellip path-tail', title: lst.path }, h('bdi', {}, lst.path)),
       h('div', { class: 'note' }, `${files.length} .mat files · ${groups.length} experiment types${peeked < files.length ? ` · scanning ${peeked}/${files.length}` : ''}`),
-      files.length ? h('div', { class: 'note' }, `${fmtDate(files[0].mtime)} ${fmtTime(files[0].mtime)} – ${fmtDate(files[files.length - 1].mtime)} ${fmtTime(files[files.length - 1].mtime)} (file modification time)`) : null)
+      files.length ? h('div', { class: 'note' }, rangeText(files[0].start.t, files[files.length - 1].start.t, true)) : null)
       : h('div', { class: 'note' }, 'Open a data folder (Analyze view, Library) to see its timeline.'),
     h('button', { class: 'btn primary block', disabled: !nFit || !!D.fitting, onclick: () => fitAll(files) }, D.fitting ? `Fitting ${D.fitting}` : `Fit all fittable files (${nFit})`),
     h('div', { class: 'note' }, 'Each file is opened in the background and fitted with its current Fit settings (Auto model for its experiment type). 2D maps and plot-only scans are skipped.'),
     h('button', { class: 'btn block', disabled: !fitted.length || D.adding, onclick: () => addAllPlots(fitted) }, D.adding ? 'Adding…' : `Add all fitted plots to Figure composer (${fitted.length})`),
     h('label', { class: 'ck' }, h('input', { type: 'checkbox', checked: D.onlyFitted, onchange: (e) => { D.onlyFitted = e.target.checked; emit(); } }), 'Show fitted files only'),
-    h('div', { class: 'note' }, 'Order is by file modification time, which is the save time (for checkpointed runs, the last checkpoint), not the acquisition start.'));
+    h('div', { class: 'note' }, unnamed ? `Times are the acquisition start from the file name. ${unnamed} file${unnamed === 1 ? ' has' : 's have'} no time in the name, so ${unnamed === 1 ? 'its' : 'their'} save time is used (marked ≈).` : 'Times are the acquisition start from the file name.'));
 
   stripEl = stripEl || h('div', { class: 'plot' });
   const main = h('main', { class: 'main' },
@@ -147,9 +165,9 @@ export function renderDay(root) {
       if (!rows.length) return null;
       const [bg, fg] = TAG_COLORS[g.tag] || ['#2A2F3A', '#C9D1DD'];
       return h('section', { class: 'card', style: 'padding:10px 12px;display:flex;flex-direction:column;gap:4px;flex:none' },
-        h('div', { class: 'row' }, tag(g.tag), h('span', { style: 'font-weight:600' }, g.type), h('span', { class: 'note' }, `${rows.length} file${rows.length === 1 ? '' : 's'} · ${fmtTime(g.rows[0].time)} – ${fmtTime(g.rows[g.rows.length - 1].time)}`)),
+        h('div', { class: 'row' }, tag(g.tag), h('span', { style: 'font-weight:600' }, g.type), h('span', { class: 'note' }, `${rows.length} file${rows.length === 1 ? '' : 's'} · ${rangeText(g.rows[0].time, g.rows[g.rows.length - 1].time)}`)),
         rows.map((s) => h('div', { class: 'frow', style: `border-left:3px solid ${fg}`, title: s.path, onclick: () => openFile(s.path).catch(() => {}) },
-          h('span', { class: 'mono dim', style: 'flex:none;white-space:nowrap;min-width:64px' }, fmtTime(s.time)),
+          h('span', { class: 'mono dim', style: 'flex:none;white-space:nowrap;min-width:64px', title: timeTitle(s) }, when(s)),
           h('div', { style: 'min-width:0;flex:1' }, h('div', { class: 'fname ellip' }, s.name.replace(/\.mat$/i, '')),
             h('div', { class: 'sub' }, s.lines.length ? s.lines.map((l) => `${l.label} ${valText(l.value, l.err, l.unit)}`).join(' · ') : s.status)),
           s.r2 !== null ? h('span', { class: 'mono dim' }, `R² ${fmt(s.r2, 3)}`) : null,
@@ -162,7 +180,7 @@ export function renderDay(root) {
       h('button', { class: 'btn sm', disabled: !rows.length, onclick: () => copyText(tableText(rows), 'Day summary copied') }, 'Copy'),
       h('button', { class: 'btn sm', disabled: !rows.length, onclick: () => saveCsv(rows).catch(() => {}) }, 'Save CSV')),
     rows.length ? h('div', { class: 'day-sum' }, rows.map((s) => h('div', { class: 'day-sum-row', title: `${s.path}\n${s.status}`, onclick: () => openFile(s.path).catch(() => {}) },
-      h('div', { class: 'row', style: 'gap:6px' }, h('span', { class: 'mono dim' }, fmtTime(s.time)), h('span', { class: 'fname ellip', style: 'flex:1;min-width:0' }, s.name.replace(/\.mat$/i, '')), statusChip(s)),
+      h('div', { class: 'row', style: 'gap:6px' }, h('span', { class: 'mono dim', title: timeTitle(s) }, when(s)), h('span', { class: 'fname ellip', style: 'flex:1;min-width:0' }, s.name.replace(/\.mat$/i, '')), statusChip(s)),
       h('div', { class: 'sub ellip' }, `${s.tag || s.type}${s.qty ? ` · ${qtyText(s)}` : ''}${s.r2 === null ? '' : ` · R² ${fmt(s.r2, 3)}`}`))))
       : h('div', { class: 'note' }, 'Nothing to summarize yet.')));
 
@@ -176,10 +194,14 @@ function drawStrip(sums) {
   const trace = { type: 'scatter', mode: 'markers', x: sums.map((s) => new Date(s.time * 1000)), y: sums.map((s) => s.type), customdata: sums.map((s) => s.path),
     text: sums.map((s) => `${s.name}<br>${s.status}${s.qty ? '<br>' + qtyText(s) : ''}`), hovertemplate: '%{text}<br>%{x|%H:%M:%S}<extra></extra>',
     marker: { size: 11, color: sums.map((s) => (s.value !== null ? '#2E8B57' : '#FFFFFF')), line: { color: sums.map((s) => (TAG_COLORS[s.tag] || ['', '#555'])[1]), width: 2 } } };
+  // Start to last save, when that is a plausible run length (a copied file can carry a much later save time).
+  const runs = sums.filter((s) => s.fromName && s.saved > s.time && s.saved - s.time < 43200);
+  const bars = { type: 'scatter', mode: 'lines', hoverinfo: 'skip', line: { color: '#B9C2D0', width: 5 },
+    x: runs.flatMap((s) => [new Date(s.time * 1000), new Date(s.saved * 1000), null]), y: runs.flatMap((s) => [s.type, s.type, null]) };
   const layout = { separators: '.', margin: { l: 120, r: 16, t: 8, b: 40 }, font: { family: 'Arial', size: 12, color: '#1D2330' }, showlegend: false, paper_bgcolor: '#fff', plot_bgcolor: '#fff',
-    xaxis: { automargin: true, title: { text: 'file modification time (green fill = fitted)' }, showline: true, mirror: true, ticks: 'outside', gridcolor: '#ECEEF2' },
+    xaxis: { automargin: true, title: { text: 'Acquisition start (green = fitted; grey bar = until last save)' }, showline: true, mirror: true, ticks: 'outside', gridcolor: '#ECEEF2' },
     yaxis: { categoryorder: 'array', categoryarray: types.slice().reverse(), showline: true, mirror: true, gridcolor: '#ECEEF2', automargin: true } };
-  Plotly.react(stripEl, [trace], layout, { responsive: true, displayModeBar: false });
+  Plotly.react(stripEl, [bars, trace], layout, { responsive: true, displayModeBar: false });
   setTimeout(() => stripEl.isConnected && Plotly.Plots.resize(stripEl), 60);
   if (!stripEl._bound) {
     stripEl._bound = true;

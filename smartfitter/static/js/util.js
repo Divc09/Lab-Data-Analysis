@@ -263,13 +263,29 @@ export function download(name, dataUrlOrText, mime = 'text/plain') {
   a.click();
 }
 
-export function linreg(xs, ys) {
-  const n = xs.length; if (n < 2) return null;
-  const mx = xs.reduce((a, b) => a + b, 0) / n, my = ys.reduce((a, b) => a + b, 0) / n;
-  let sxy = 0, sxx = 0; for (let i = 0; i < n; i++) { sxy += (xs[i] - mx) * (ys[i] - my); sxx += (xs[i] - mx) ** 2; }
-  if (!sxx) return null; // identical x values define no slope (not a zero drift)
-  const slope = sxy / sxx; const icpt = my - slope * mx;
-  let ss = 0; for (let i = 0; i < n; i++) ss += (ys[i] - (icpt + slope * xs[i])) ** 2;
-  const se = n > 2 && sxx ? Math.sqrt(ss / (n - 2) / sxx) : null;
-  return { slope, intercept: icpt, slope_err: se };
+// Straight line and constant through (x, y ± e). With an error bar on every point both are weighted by 1/e² and
+// chi2r says how well each describes the points; without them the line is ordinary least squares.
+export function trendStats(xs, ys, es = [], weighted = true) {
+  const n = xs.length;
+  const usable = weighted && n > 0 && ys.every((_, i) => Number.isFinite(es[i]) && es[i] > 0);
+  const w = ys.map((_, i) => (usable ? 1 / es[i] ** 2 : 1));
+  const W = w.reduce((a, b) => a + b, 0);
+  const mean = (v) => v.reduce((s, q, i) => s + w[i] * q, 0) / W;
+  const my = mean(ys), mx = mean(xs);
+  const chi2 = (f) => ys.reduce((s, y, i) => s + w[i] * (y - f(xs[i])) ** 2, 0);
+  const out = { n, weighted: usable, mean: my, mean_err: null, mean_chi2r: null, slope: null, slope_err: null, intercept: null, chi2r: null };
+  if (n > 1) {
+    const c = chi2(() => my) / (n - 1);
+    // Error bars that are too small for the actual scatter are widened by sqrt(chi2r), never narrowed.
+    out.mean_err = Math.sqrt((usable ? Math.max(1, c) : c) / W);
+    if (usable) out.mean_chi2r = c;
+  }
+  const sxx = xs.reduce((s, x, i) => s + w[i] * (x - mx) ** 2, 0);
+  if (n < 2 || !(sxx > 0)) return out;
+  out.slope = xs.reduce((s, x, i) => s + w[i] * (x - mx) * (ys[i] - my), 0) / sxx;
+  out.intercept = my - out.slope * mx;
+  const c = n > 2 ? chi2((x) => out.intercept + out.slope * x) / (n - 2) : null;
+  if (usable) { out.chi2r = c; out.slope_err = Math.sqrt(Math.max(1, c ?? 1) / sxx); }
+  else if (n > 2) out.slope_err = Math.sqrt(c / sxx);
+  return out;
 }

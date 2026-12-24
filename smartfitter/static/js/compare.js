@@ -4,7 +4,7 @@ import { call } from './api.js';
 import { S, emit, openFile, detLabel, compareFile, addCompareItem, refreshCompareItems, resultFreshness, recordResult, envelopeFor, reloadCompareItem, active, commit, removeOverlay, currentResult, acquisitionTime } from './state.js';
 import { comparisonFiles, seriesDetector, filePresentation, fitAllSeries } from './seriescontrol.js';
 import { openOverlayPicker } from './overlaypicker.js';
-import { h, mount, seg, select, input, field, fmt, fmtPm, toast, modal, basename, tag, num, linreg, fmtTime, clone } from './util.js';
+import { h, mount, seg, select, input, field, fmt, fmtPm, toast, modal, basename, tag, num, trendStats, fmtTime, fmtDate, clone } from './util.js';
 import { PALETTES, baseStyle, friendlyAxis, MODE_LABEL } from './plotstyle.js';
 import { copyText, renderImage, copyImage } from './export.js';
 import { resultLines } from './plotstyle.js';
@@ -184,6 +184,30 @@ function setSource(source) {
   emit();
 }
 
+const labelled = (text, control) => h('span', { class: 'row labelled' }, h('span', { class: 'lbl' }, text), control);
+
+// Time unit in which a drift over `ms` milliseconds reads naturally.
+const slopeTimeUnit = (ms) => (ms > 3 * 86400000 ? ['day', 86400000] : ms > 3 * 3600000 ? ['hour', 3600000] : ['min', 60000]);
+
+function trendCard(stats, sel) {
+  const c = C(), isTime = c.against === 'time', xs = sel.map((q) => q.x);
+  const [per, scale] = isTime ? slopeTimeUnit(Math.max(...xs) - Math.min(...xs)) : ['step', 1];
+  const unit = c.trendUnit && c.trendUnit !== 'dimensionless' ? c.trendUnit : '';
+  const pm = (v, e) => displayValue(v, e, '').text;
+  const line = (label, text, note) => h('div', { class: 'trend-stat' }, h('span', { class: 'note' }, label), h('span', { class: 'mono' }, text), note ? h('span', { class: 'note' }, note) : null);
+  const sigma = stats.slope_err > 0 ? Math.abs(stats.slope) / stats.slope_err : null;
+  const chi = (v) => (Number.isFinite(v) ? `χ²ᵣ ${fmt(v, 3)}` : '');
+  return h('div', { class: 'card pad', style: 'display:flex;flex-direction:column;gap:8px' },
+    h('div', { class: 'row' }, h('span', { style: 'font-weight:600' }, `${c.param} across ${stats.n} files`)),
+    line(stats.weighted ? 'Weighted mean' : 'Mean', `${pm(stats.mean, stats.mean_err)} ${unit}`, chi(stats.mean_chi2r)),
+    stats.slope === null ? null : line('Linear change', `${pm(stats.slope * scale, stats.slope_err === null ? null : stats.slope_err * scale)} ${unit} per ${per}`, chi(stats.chi2r)),
+    sigma === null ? null : h('div', { class: 'note' }, sigma < 2 ? `The change is ${fmt(sigma, 2)}σ: no clear trend in these files.` : `The change is ${fmt(sigma, 2)}σ from zero.`),
+    h('label', { class: 'ck' }, h('input', { type: 'checkbox', checked: c.trendWeighted !== false, onchange: (e) => { c.trendWeighted = e.target.checked; emit(); } }), 'Weight points by their error bars'),
+    h('div', { class: 'note' }, stats.weighted ? 'Weights are 1/error². Errors are widened by √χ²ᵣ when the points scatter more than their error bars.'
+      : c.trendWeighted === false ? 'Every point counts equally; errors come from the scatter.' : 'Some points have no error bar, so every point counts equally; errors come from the scatter.'),
+    h('div', { class: 'note' }, 'Click rows or points to choose which files count.'));
+}
+
 export function renderCompare(root) {
   if (following()) syncFromAnalyze();
   refreshCompareItems();
@@ -227,13 +251,13 @@ export function renderCompare(root) {
       const tv = trendValues(p)[c.param];
       const sh = c.align === 'none' ? null : alignShift(p);
       const shTxt = sh === null ? '' : ` · shift ${sh < 0 ? '−' : '+'}${fmt(Math.abs(sh), 6)}`;
-      return h('div', { class: 'compare-analysis-row' },h('label', { class: 'row compare-analysis-title' },
+      return h('div', { class: `compare-analysis-row ${follow ? 'inline' : ''}` },h('label', { class: 'row compare-analysis-title' },
         h('input', { type: 'checkbox', checked: !c.hidden.includes(p), onchange: (e) => { c.hidden = e.target.checked ? c.hidden.filter((q) => q !== p) : [...c.hidden, p]; emit(); } }),
         h('span', { style: `width:12px;height:12px;border-radius:3px;flex:none;background:${c.hidden.includes(p) ? '#3A4250' : colorOf(p, i)}` }),
         h('div', { style: 'min-width:0;flex:1' }, h('div', { class: 'fname ellip', title: itemPath(p) }, itemLabel(p)),
           h('div', { class: 'sub ellip' }, r ? `${c.param}: ${tv ? displayValue(tv.v, tv.e, trendNativeUnit([p], c.param)).withUnit : '–'} · R² ${fmt(r.r2, 3)}${r.status !== 'PASS' ? ' · ' + r.status : ''}${shTxt}` : `${c.results[p] ? 'STALE — refit · ' : ''}${detLabel(f,f.detector)} · ${MODE_LABEL[f.mode]}${shTxt}`))),
-        follow ? h('div', { class: 'row wrap compare-analysis-actions' },
-          f.path === mainFile?.path ? h('span', { class: 'note', title: 'Main file on the Analyze plot' }, 'Main')
+        follow ? h('div', { class: 'compare-analysis-actions' },
+          f.path === mainFile?.path ? h('span', { class: 'pill', title: 'Main file on the Analyze plot' }, 'Main')
             : h('button', { class: 'ibtn', title: 'Remove from the comparison (also from the Analyze plot)', onclick: (e) => { e.preventDefault(); commit('remove comparison'); removeOverlay(f.path); } }, '×'))
         : h('div',{class:'row wrap compare-analysis-actions'},h('button', { class: 'btn sm', disabled: f.info.detectors.length < 2, title: 'Add the other detector independently', onclick: (e) => { e.preventDefault(); const other=f.info.detectors.find(d=>d!==f.detector); if(other)addCompareItem(S.files[f.path],{detector:other}); emit(); } }, '+ detector'),
         h('button', { class: 'btn sm', title: 'Keep this processing variant independently of Analyze', onclick: async(e)=>{e.preventDefault(); const item=c.items[p];item.linked=false;item.proc=clone(f.proc);item.spec=clone(f.fitSpec);item.mode=f.mode; item.data={}; const result=await call('load',{path:f.path,detector:f.detector,mode:f.mode,proc:f.proc}); item.data[f.detector]=result; emit();} }, c.items[p]?.linked === false ? 'Captured' : 'Capture'),
@@ -253,16 +277,16 @@ export function renderCompare(root) {
   const view = c.view || 'split', showOverlay = view !== 'trend', showTrend = view !== 'overlay';
   const shown = (on) => (on ? '' : 'display:none');
   const main = h('main', { class: 'main' },
-    h('div', { class: 'row wrap' }, h('span', { class: 'lbl' }, 'View'),
-      seg([['split', 'Split'], ['overlay', 'Overlay'], ['trend', 'Trend']], view, (v) => { c.view = v; emit(); })),
-    h('div', { class: 'row wrap', style: shown(showOverlay) }, h('h1', { style: 'margin:0;font-size:17px;font-weight:600;margin-right:auto' }, 'Overlay'),
-      h('span', { class: 'lbl' }, 'Normalize'), seg([['none', 'None'], ['max', 'To max'], ['minmax', 'Min–max'], ['area', 'Area']], c.norm, (v) => { c.norm = v; emit(); }),
-      h('span', { class: 'lbl' }, 'Align'), seg([['none', 'None'], ['peak', 'Peak'], ['fit', 'Fit center']], c.align, (v) => { c.align = v; emit(); }),
-      h('span', { class: 'lbl' }, 'Layout'), seg([['overlaid', 'Overlaid'], ['waterfall', 'Waterfall'], ['grid', 'Grid']], c.layout, (v) => { c.layout = v; emit(); }),
+    h('div', { class: 'row wrap' }, h('h1', { style: 'margin:0;font-size:17px;font-weight:600;margin-right:auto' }, showOverlay ? 'Overlay' : 'Trend across files'),
+      labelled('Show', seg([['split', 'Both'], ['overlay', 'Overlay'], ['trend', 'Trend']], view, (v) => { c.view = v; emit(); }))),
+    h('div', { class: 'row wrap', style: shown(showOverlay) },
+      labelled('Normalize', seg([['none', 'None'], ['max', 'To max'], ['minmax', 'Min–max'], ['area', 'Area']], c.norm, (v) => { c.norm = v; emit(); })),
+      labelled('Align', seg([['none', 'None'], ['peak', 'Peak'], ['fit', 'Fit center']], c.align, (v) => { c.align = v; emit(); })),
+      labelled('Layout', seg([['overlaid', 'Overlaid'], ['waterfall', 'Waterfall'], ['grid', 'Grid']], c.layout, (v) => { c.layout = v; emit(); })),
       h('button', { class: 'btn', onclick: () => renderImage({ data: overlayEl.data, layout: overlayEl.layout }, { width_in: 8.5, height_in: 5, dpi: 300 }).then(copyImage) }, 'Copy')),
     h('section', { class: 'plotcard', style: `flex:1.2;min-height:300px;${shown(showOverlay)}` }, overlayEl),
     alignNoteEl, // also carries trend-unit warnings, so it stays visible in every view
-    h('div', { class: 'row wrap', style: shown(showTrend) }, h('h2', { style: 'margin:0;font-size:15px;font-weight:600;margin-right:auto' }, 'Trend across files'),
+    h('div', { class: 'row wrap', style: shown(showTrend) }, h('h2', { style: 'margin:0;font-size:15px;font-weight:600;margin-right:auto' }, showOverlay ? 'Trend across files' : ''),
       h('span', { class: 'lbl' }, 'Plot'), select(keys.length ? keys : [['', 'Fit files first']], c.param, (v) => { c.param = v; c.sel = null; emit(); }, { style: 'width:190px' }),
       h('span', { class: 'lbl' }, 'Against'), select([['time', 'Time (file name / save time)'], ['order', 'File order'], ['name', 'Number in file name'], ['meta', 'Saved parameter']], c.against, (v) => { c.against = v; emit(); }, { style: 'width:170px' }),
       c.against === 'name' ? input(c.namePrefix || '', (v) => { c.namePrefix = v; emit(); }, { placeholder: 'prefix, e.g. Z', style: 'width:110px' }) : null,
@@ -279,8 +303,9 @@ export function renderCompare(root) {
   c.trendUnit = prettyUnit(tdu.unit);
   const pts = rawPts.map((q) => ({ ...q, v: q.v * tdu.scale, e: Number.isFinite(q.e) ? q.e * tdu.scale : q.e }));
   const sel = c.sel ? pts.filter((q) => c.sel.includes(q.p)) : pts;
-  const reg = sel.length >= 2 ? linreg(sel.map((q) => q.x), sel.map((q) => q.v)) : null;
-  const perUnit = c.against === 'time' ? 60000 : 1;
+  const stats = sel.length >= 2 ? trendStats(sel.map((q) => q.x), sel.map((q) => q.v), sel.map((q) => q.e), c.trendWeighted !== false) : null;
+  const reg = stats && stats.slope !== null ? stats : null;
+  const multiDay = c.against === 'time' && new Set(pts.map((q) => new Date(q.x).toDateString())).size > 1;
   const right = h('aside', { class: 'inspector' }, h('div', { class: 'insp-body' },
     h('span', { class: 'lbl' }, 'Fitting the set'),
     follow ? h('div', { class: 'card pad', style: 'display:flex;flex-direction:column;gap:8px' },
@@ -296,12 +321,9 @@ export function renderCompare(root) {
     globalCard(),
     h('div', { class: 'card pad' }, h('div', { class: 'row' }, h('span', { style: 'font-weight:600' }, 'Trend table'), h('span', { class: 'sp' }), h('button', { class: 'btn sm', disabled: !pts.length, onclick: () => copyText(trendTable(pts), 'Trend table copied') }, 'Copy'), h('button', { class: 'btn sm', disabled: !pts.length, onclick: () => saveCsv(pts) }, 'Save CSV')),
       pts.length ? h('table', { class: 'tbl', style: 'margin-top:6px' }, h('tr', {}, h('th', {}, 'File'), h('th', {}, trendLabel()), h('th', {}, '±')),
-        pts.map((q) => h('tr', { class: `click ${c.sel?.includes(q.p) ? 'sel' : ''}`, onclick: () => toggleSel(q.p, pts) }, h('td', { class: 'txt ellip', style: 'max-width:140px', title: q.p }, c.against === 'time' ? fmtTime(q.x / 1000) : itemLabel(q.p)), ...(() => { const [v, e] = displayValue(q.v, q.e, '').text.split(' ± '); return [h('td', {}, v), h('td', {}, e ?? '–')]; })())))
+        pts.map((q) => h('tr', { class: `click ${c.sel?.includes(q.p) ? 'sel' : ''}`, onclick: () => toggleSel(q.p, pts) }, h('td', { class: 'txt ellip', style: 'max-width:140px', title: q.p }, c.against === 'time' ? `${multiDay ? `${fmtDate(q.x / 1000)} ` : ''}${fmtTime(q.x / 1000)}` : itemLabel(q.p)), ...(() => { const [v, e] = displayValue(q.v, q.e, '').text.split(' ± '); return [h('td', {}, v), h('td', {}, e ?? '–')]; })())))
         : h('div', { class: 'note' }, 'Run Fit all to fill the table.')),
-    reg ? h('div', { class: 'card pad', style: 'display:flex;flex-direction:column;gap:6px' }, h('span', { style: 'font-weight:600' }, `Linear trend · ${sel.length} points`),
-      h('div', { class: 'mono', style: 'font-size:18px' }, `${fmt(reg.slope * perUnit, 4)}`, h('small', { class: 'muted', style: 'font-size:12px' }, ` ${c.param} per ${c.against === 'time' ? 'min' : 'unit'}`)),
-      reg.slope_err ? h('div', { class: 'note' }, `± ${fmt(reg.slope_err * perUnit, 2)} (standard error, unweighted)`) : null,
-      h('div', { class: 'note' }, 'Click rows (or points) to choose which files define the trend.')) : null));
+    stats ? trendCard(stats, sel) : null));
   mount(root, left, main, right);
   drawOverlay(set);
   drawTrend(pts, reg);
@@ -392,7 +414,7 @@ function drawOverlay(set) {
   const c = C();
   const vis = set.filter((p) => !c.hidden.includes(p));
   const data = [];
-  const layout = { separators: '.', margin: { l: 64, r: 16, t: 64, b: 50 }, font: { family: 'Arial', size: 12, color: '#1D2330' }, showlegend: true, legend: { orientation:'h',x:0,xanchor:'left',y:1.02,yanchor:'bottom',font:{size:10},bgcolor:'rgba(255,255,255,.9)' }, hovermode: 'closest' };
+  const layout = { separators: '.', margin: { l: 64, r: 16, t: 44, b: 50 }, font: { family: 'Arial', size: 12, color: '#1D2330' }, showlegend: true, legend: { orientation:'h',x:0,xanchor:'left',y:1.02,yanchor:'bottom',font:{size:10},bgcolor:'rgba(255,255,255,.9)' }, hovermode: 'closest' };
   let xLabel = '';
   const incompatible = [], unaligned = [], unmapped = [], yLabels = new Set();
   const n = vis.length;

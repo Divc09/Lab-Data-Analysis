@@ -346,6 +346,13 @@ body.resizing { cursor: col-resize; user-select: none; }
 .compare-analysis-title { cursor: pointer; gap: 7px; min-width: 0; align-items: flex-start; }
 .compare-analysis-title .fname, .compare-analysis-title .sub { white-space: normal; overflow-wrap: anywhere; }
 .compare-analysis-actions { margin: 7px 0 0 22px; gap: 6px; }
+.compare-analysis-row.inline { display: flex; align-items: flex-start; gap: 6px; }
+.compare-analysis-row.inline .compare-analysis-title { flex: 1; }
+.compare-analysis-row.inline .compare-analysis-actions { margin: 0; flex: none; }
+.row.labelled { flex: none; gap: 8px; }
+.trend-stat { display: grid; grid-template-columns: 1fr auto; gap: 0 8px; align-items: baseline; }
+.trend-stat .mono { grid-column: 1 / -1; font-size: 15px; }
+.trend-stat .note:last-child:not(:first-child) { grid-row: 1; grid-column: 2; }
 
 /* Number fields that could not be parsed keep the typed text and show it is not applied. */
 .field.invalid { border-color: var(--bad); box-shadow: 0 0 0 1px var(--bad) inset; }
@@ -379,3 +386,4 @@ body.resizing { cursor: col-resize; user-select: none; }
 /* Plot editor: column headings over the series rows; checkboxes centred under them. */
 .srow-head { border-top: none; padding-bottom: 2px; font-size: 10.5px; color: var(--text3); text-transform: uppercase; letter-spacing: .04em; }
 .srow > input[type=checkbox] { justify-self: center; }
+.ellip.path-tail { direction: rtl; text-align: left; } /* long paths: keep the end, which names the folder */
