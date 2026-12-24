@@ -1210,7 +1210,8 @@ function rangesCard(f, fit, lines) {
 // stretched exponential). It is offered here only when it clearly does better; the accepted fit is never replaced.
 const alternatives = new WeakMap(); // fit -> null while asking, then { found }
 function alternativeNote(f, fit) {
-  if (!sci.failsShotNoise(fit) || !/^(ODMR|T1)/.test(fit.model) || fit.analysis?.settings?.robust) return null;
+  const peaks = fit.model === 'GaussianPeaks';
+  if (!(peaks ? fit.extras?.shape_note : sci.failsShotNoise(fit) && /^(ODMR|T1)/.test(fit.model)) || fit.analysis?.settings?.robust) return null;
   if (!alternatives.has(fit)) {
     alternatives.set(fit, null);
     call('fit_alternative', { path: f.path, detector: f.detector, mode: f.mode, proc: f.proc, spec: fit.analysis?.settings || f.fitSpec }, { quiet: true })
@@ -1219,7 +1220,8 @@ function alternativeNote(f, fit) {
   const a = alternatives.get(fit)?.found;
   if (!a) return null;
   return h('div', { class: 'card pad', style: 'display:flex;flex-direction:column;gap:6px' },
-    h('div', { class: 'note', style: 'color:var(--text)' }, `With ${a.label} the residuals drop to ${fmt(a.new_ratio, 3)}× shot noise (BIC lower by ${fmt(a.bic_gain, 3)}).`),
+    h('div', { class: 'note', style: 'color:var(--text)' }, peaks ? `With ${a.label} the fit follows the measured shape (BIC lower by ${fmt(a.bic_gain, 3)}). Along z a second peak often comes from the optics, not from a second particle.`
+      : `With ${a.label} the residuals drop to ${fmt(a.new_ratio, 3)}× shot noise (BIC lower by ${fmt(a.bic_gain, 3)}).`),
     h('div', { class: 'row' }, h('button', { class: 'btn sm', disabled: !!f.fitting, onclick: () => { commit('fit settings'); Object.assign(f.fitSpec, a.patch); runFit(f); } }, `Fit ${a.label}`)));
 }
 
@@ -1697,6 +1699,7 @@ function statsTab(f) {
   const dt = d?.time?.dt || {};
   const st = tt.stats || {}, hasOff = f.info.detectors.some((det) => st[det]?.off);
   const share = (v) => (v != null ? `${(100 * v).toFixed(1)} %` : '–');
+  const change = (v) => (v >= 10 ? `×${fmt(1 + v, 3)}` : share(v)); // over ten times reads better as a factor: ×111, not 10980.0 %
   const statRow = (name, value, hint = '') => h('tr', { title: hint }, h('td', { class: 'txt' }, name), f.info.detectors.map((det) => h('td', {}, value(st[det] || {}) ?? '–')));
   return h('div', { style: 'display:flex;flex-direction:column;gap:12px' },
     h('div', { class: 'g2' }, h('div', { class: 'f' }, h('span', { class: 'lbl' }, 'Window A (s)'), h('div', { class: 'row' }, wIn('a', 0), '–', wIn('a', 1))),
@@ -1705,9 +1708,9 @@ function statsTab(f) {
       h('button', { class: 'btn sm', onclick: () => { if (f.xrange) { commit('window'); tt.windows.b = [...f.xrange].map((v) => v * (tt.unit === 'min' ? 60 : 1)); emit(); } else toast('Zoom the plot to the range you want first.'); } }, 'B = current view')),
     h('div', { class: 'card pad' }, h('table', { class: 'tbl' }, h('tr', {}, h('th', {}, ''), f.info.detectors.map((det) => h('th', {}, detLabel(f, det)))),
       statRow('Mean', (r) => fmtCounts(r.mean)), statRow('SD', (r) => fmtCounts(r.sd)), statRow('CV', (r) => share(r.cv), 'SD divided by the mean'),
-      statRow('Mean in A', (r) => fmtCounts(r.a_mean)), statRow('Mean in B', (r) => fmtCounts(r.b_mean)), statRow('A→B', (r) => share(r.change)),
+      statRow('Mean in A', (r) => fmtCounts(r.a_mean)), statRow('Mean in B', (r) => fmtCounts(r.b_mean)), statRow('A→B', (r) => change(r.change)),
       hasOff ? statRow('488 off', (r) => fmtCounts(r.off?.mean), 'Mean with the 488 off, measured in this trace') : null,
-      hasOff ? statRow('A→B above 488 off', (r) => share(r.net_change), 'The same change after subtracting the level with the 488 off') : null),
+      hasOff ? statRow('A→B above 488 off', (r) => change(r.net_change), 'The same change after subtracting the level with the 488 off') : null),
     h('div', { class: 'note', style: 'margin-top:6px' }, picked ? 'Without the samples you excluded or left out of the data range. A→B compares window means.' : selection.lit_only ? 'Only while the 488 was on. A→B compares window means.' : 'Whole trace; A→B compares window means.',
       ['a', 'b'].filter((k) => Object.values(st).some((r) => r?.[`${k}_n`] === 0)).map((k) => ` Window ${k.toUpperCase()} holds no samples${picked ? ' of this selection' : ''}.`)),
     h('button', { class: 'btn sm', style: 'margin-top:6px', onclick: () => copyText([`Detector\tMean\tSD\tCV\tA mean\tB mean\tA→B${hasOff ? '\t488 off\tA→B net' : ''}`].concat(f.info.detectors.map((det) => { const r = st[det] || {}; return [detLabel(f, det), r.mean, r.sd, r.cv, r.a_mean, r.b_mean, r.change, ...(hasOff ? [r.off?.mean, r.net_change] : [])].join('\t'); })).join('\n'), 'Stats copied') }, 'Copy table')),

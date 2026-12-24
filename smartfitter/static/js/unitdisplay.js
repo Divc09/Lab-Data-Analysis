@@ -29,7 +29,9 @@ export function displayUnit(value, native, override = 'auto') {
   }
   const base = Math.abs(value) * GROUPS[g][u];
   if (!Number.isFinite(base) || base === 0) return { unit: native, scale: 1 };
-  const choices = Object.entries(GROUPS[g]);
+  // Stage positions stay in µm, as they are set and noted down: z 10495.3 µm, not 10.4953 mm.
+  const most = g === 'length' ? Math.max(GROUPS[g][u], 1e-6) : Infinity;
+  const choices = Object.entries(GROUPS[g]).filter(([, factor]) => factor <= most);
   const choice = [...choices].reverse().find(([, factor]) => base >= factor) || choices[0];
   return { unit: choice[0], scale: GROUPS[g][u] / choice[1] };
 }

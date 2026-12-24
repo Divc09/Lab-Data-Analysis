@@ -661,7 +661,9 @@ function renderLibList() {
 
 // ------------------------------------------------------------------ rehone runs
 const rehoneLabel = (g) => g.name.replace(/^rehone_?/i, '').replace(/_?\d{4}_\d{4}$/, '');
-const isZ = (name) => /_Z\d*[a-z]*\.mat$/i.test(name), isXY = (name) => /_XY\d*[a-z]*\.mat$/i.test(name);
+// By the recorded scan axes; by name until the file has been read.
+const scanTag = (f) => S.library.peeks[f.path]?.tag || (/_XY\d*[a-z]*\.mat$/i.test(f.name) ? 'XY' : /_Z\d*[a-z]*\.mat$/i.test(f.name) ? 'Z' : '');
+const isZ = (f) => scanTag(f) === 'Z', isXY = (f) => scanTag(f) === 'XY';
 const um = (v) => `(${v.map((x) => `${x >= 0 ? '+' : '−'}${Math.abs(x).toFixed(2)}`).join(', ')}) µm`;
 // A rehone that found no particle has no final position (NaN in the log, null here).
 const xyz = (v) => Array.isArray(v) && v.length === 3 && v.every(Number.isFinite);
@@ -670,7 +672,7 @@ function rehoneRow(g, kids) {
   const lib = S.library;
   const open = !!lib.rehoneOpen?.[g.path];
   const toggle = () => { lib.rehoneOpen = { ...(lib.rehoneOpen || {}), [g.path]: !open }; renderLibList(); };
-  const nXY = g.files.filter((f) => isXY(f.name)).length, nZ = g.files.filter((f) => isZ(f.name)).length;
+  const nXY = g.files.filter(isXY).length, nZ = g.files.filter(isZ).length;
   const r = g.result;
   const [from, to] = [fmtTime(Math.min(...g.files.map(rowTime))), fmtTime(g.end)];
   const sub = [from === to ? from : `${from}–${to}`, `${nXY} XY + ${nZ} Z`, r?.why === 'converged' ? r.why : null, xyz(r?.moved) ? `moved ${um(r.moved)}` : null].filter(Boolean).join(' · ');
@@ -698,7 +700,7 @@ function rehoneRow(g, kids) {
 
 // Final XY map and final Z scan of a rehone run, side by side (both stay open as normal files).
 async function openRehone(g) {
-  const last = (pred) => [...g.files].reverse().find((f) => pred(f.name));
+  const last = (pred) => [...g.files].reverse().find(pred);
   const picks = [last(isXY), last(isZ)].filter(Boolean);
   if (!picks.length) { openPath(g.files[g.files.length - 1].path); return; }
   const loaded = [];

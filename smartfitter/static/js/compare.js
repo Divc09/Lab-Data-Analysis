@@ -4,7 +4,7 @@ import { call } from './api.js';
 import { S, emit, openFile, detLabel, compareFile, addCompareItem, refreshCompareItems, resultFreshness, recordResult, envelopeFor, reloadCompareItem, active, commit, removeOverlay, addOverlay, currentResult, acquisitionTime } from './state.js';
 import { comparisonFiles, seriesDetector, filePresentation, fitAllSeries } from './seriescontrol.js';
 import { openOverlayPicker } from './overlaypicker.js';
-import { h, mount, seg, select, input, field, fmt, toast, modal, basename, tag, num, trendStats, fmtTime, fmtDate, clone, shortNames, typeName, fitToCard } from './util.js';
+import { h, mount, seg, select, input, field, fmt, toast, modal, basename, tag, num, trendStats, fmtTime, fmtDate, clone, shortNames, typeName, fitToCard, runKey } from './util.js';
 import { PALETTES, baseStyle, friendlyAxis, MODE_LABEL } from './plotstyle.js';
 import { copyText, renderImage, copyImage } from './export.js';
 import { varyingSettings, settingValue, settingName, settingTitle } from './trendsettings.js';
@@ -374,7 +374,7 @@ export function renderCompare(root) {
   drawTrend(pts, reg);
   if(incompatibleTrend.length) alignNoteEl.textContent += ` · Trend units incompatible: ${incompatibleTrend.join(', ')}`;
   // A checkpoint holds its final run's first iterations: both in one trend would count that run twice.
-  const family = (p) => basename(itemPath(p)).replace(/\.mat$/i, '').replace(/__?checkpoint\d*$/i, '').toLowerCase();
+  const family = (p) => runKey(itemPath(p), S.files[itemPath(p)]?.info);
   const sameRun = pts.filter((q, i) => pts.some((o, j) => j !== i && family(o.p) === family(q.p) && itemPath(o.p) !== itemPath(q.p)));
   if (sameRun.length) alignNoteEl.textContent += ` · Same run twice (checkpoint and final): ${[...new Set(sameRun.map((q) => basename(itemPath(q.p))))].join(', ')}`;
 }

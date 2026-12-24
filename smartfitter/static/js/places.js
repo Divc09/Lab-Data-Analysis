@@ -1,7 +1,7 @@
 // Which scans were taken at the same place of the sample, i.e. on the same particle, from the recorded stage positions.
 // Same rule as nvfit/light_dose.py: the place is followed from run to run, because re-centring on a drifting particle
 // moves the stage by up to a micrometre over a few hours.
-import { isCheckpoint, runFamily } from './util.js';
+import { isCheckpoint, runKey } from './util.js';
 import { POINT_TAGS } from './mapmarks.js';
 
 export const REACH_UM = 1;
@@ -24,6 +24,6 @@ export function followPlaces(files) {
 export function sameParticle(path, infos) {
   const all = Object.entries(infos).map(([p, info]) => ({ path: p, info })), tag = infos[path]?.tag;
   const paths = (followPlaces(all).get(path)?.paths || []).filter((p) => infos[p].tag === tag);
-  const finished = new Set(paths.filter((p) => !isCheckpoint(p)).map(runFamily));
-  return paths.filter((p) => !(isCheckpoint(p) && finished.has(runFamily(p))));
+  const finished = new Set(paths.filter((p) => !isCheckpoint(p)).map((p) => runKey(p, infos[p])));
+  return paths.filter((p) => !(isCheckpoint(p) && finished.has(runKey(p, infos[p]))));
 }

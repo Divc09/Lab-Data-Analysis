@@ -272,6 +272,8 @@ export function startPanel(title, purpose, steps, ...actions) {
 
 // Run families: "X__checkpoint.mat", "X__checkpoint2.mat" and the final "X.mat" are one acquisition run.
 export const isCheckpoint = (name) => /__?checkpoint\d*(\.mat)?$/i.test(name);
+// One key per run: a checkpoint carries the start time of its finished run (same in all 29 December pairs); older files go by name.
+export const runKey = (path, info) => (Number.isFinite(info?.started) ? `@${Math.round(info.started)}` : runFamily(path));
 export const runFamily = (name) => basename(name).replace(/\.mat$/i, '').replace(/__?checkpoint\d*$/i, '').toLowerCase();
 
 export const TAG_COLORS = {
