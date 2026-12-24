@@ -21,9 +21,17 @@ def without_call_stacks(text: str) -> str:
     return "\n".join(line for line in text.split("\n") if not _STACK.match(line))
 
 
-def stop_reason(text: str) -> str:
-    """Why a run that did not complete stopped, in words; empty when the log does not say. The last cause counts."""
-    found = ""
+def stop_reason(text: str, status: str = "", error: str = "") -> str:
+    """Why a run that did not complete stopped, in words; empty when the file does not say.
+
+    A saved MATLAB error wins, then the last cause in the console output, then what the saved status alone means.
+    """
+    if status in ("completed", "checkpoint"):
+        return ""
+    if error:
+        first = re.split(r"\.\s", " ".join(clean(error).split()), maxsplit=1)[0].rstrip(".")
+        return f"MATLAB error: {first[:157] + '...' if len(first) > 160 else first}"
+    found = {"interrupted": "interrupted in MATLAB", "stopped": "not continued after an iteration", "error": "MATLAB error, no message saved"}.get(status, "")
     for line in clean(text).split("\n"):
         if m := re.match(r"Scan ended early by stopCheck after (\d+) points", line):
             found = f"ended by its own stop check after {m[1]} points"

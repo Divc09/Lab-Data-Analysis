@@ -1025,8 +1025,6 @@ def _extract_snapshot_metadata(raw: dict[str, Any]) -> dict[str, object]:
             metadata["save_type"] = save_type
         if run_status:
             metadata["run_status"] = run_status
-        if run_status and run_status != "completed" and (reason := stop_reason(_safe_text_attr(meta, "consoleLog"))):
-            metadata["run_stopped"] = reason
         if scan_notes:
             metadata["scan_notes"] = scan_notes
         if base_save_path:
@@ -1048,6 +1046,8 @@ def _extract_snapshot_metadata(raw: dict[str, Any]) -> dict[str, object]:
             metadata["acquisition_error_identifier"] = error_identifier
         if error_message:
             metadata["acquisition_error_message"] = error_message
+        if run_status and (reason := stop_reason(_safe_text_attr(meta, "consoleLog"), run_status, error_message)):
+            metadata["run_stopped"] = reason
 
     if progress is not None:
         progress_status = _safe_text_attr(progress, "status")
@@ -1459,7 +1459,7 @@ def _load_snapshot_run(
         error_identifier = str(metadata.get("acquisition_error_identifier") or "")
         error_message = str(metadata.get("acquisition_error_message") or "")
         raise MatDataError(
-            "No 2D cells were acquired; saved analysis arrays are not treated as measurements.",
+            "No 2D cells were acquired before this scan ended, so there is no map to show.",
             detector_id=detector_id,
             run_status=run_status,
             error_identifier=error_identifier,
@@ -1894,18 +1894,11 @@ def _detector_failure(
     error_message = str(getattr(exc, "error_message", "") or metadata.get("acquisition_error_message") or "")
     label = DETECTOR_LABELS.get(detector_id, detector_id)
     detail = str(exc).strip() or type(exc).__name__
-    context: list[str] = []
-    if run_status:
-        context.append(f"run_status={run_status}")
-    if metadata.get("run_stopped"):
-        context.append(str(metadata["run_stopped"]))
-    if error_identifier:
-        context.append(error_identifier)
-    if error_message:
-        context.append(error_message)
     message = f"{label}: {detail}"
-    if context:
-        message += " Acquisition details: " + " | ".join(context)
+    if error_message:
+        message += f" MATLAB stopped with this error: {error_message}" + (f" [{error_identifier}]" if error_identifier else "")
+    elif why := metadata.get("run_stopped") or error_identifier or (run_status if run_status != "completed" else ""):
+        message += f" Run status: {why}."
     return DetectorLoadFailure(
         detector_id=detector_id,
         detector_label=label,

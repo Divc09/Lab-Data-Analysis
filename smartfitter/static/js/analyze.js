@@ -251,7 +251,7 @@ function header(f) {
   }
   if (meta.save_type === 'checkpoint' || meta.run_status === 'checkpoint') bits.push(`Checkpoint, ${meta.completed_iterations}/${meta.target_iterations} iterations`);
   else if (meta.target_iterations && !(i.type === 'TimeTrace' && meta.target_iterations === 1)) bits.push(`${meta.completed_iterations}/${meta.target_iterations} iterations`);
-  if (meta.run_status === 'aborted') bits.unshift(h('span', { style: 'color:var(--warn)', title: 'From the console output saved with the run' }, meta.run_stopped ? `Stopped early: ${meta.run_stopped}` : 'Stopped early'));
+  if (meta.run_stopped || meta.run_status === 'aborted') bits.unshift(h('span', { style: 'color:var(--warn)', title: meta.acquisition_error_message || 'From the status and console output saved with the run' }, `Stopped early${meta.run_stopped ? `: ${meta.run_stopped}` : ''}`));
   if (i.type === 'CustomSequence' && scanNote(i)) bits.push(h('span', { title: 'Notes saved with the scan' }, scanNote(i)));
   // Where the stage stood when the run started; an axis this scan moved is left out.
   const moved = new Set((i.axes || []).map((a) => String(a).trim().toLowerCase()));
