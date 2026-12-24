@@ -47,7 +47,8 @@ export function displayValue(value, error, unit, { units = 'auto', precision = 2
       else if (places < 0 && Math.max(Math.abs(v), rounded) < 1e5) {
         // e.g. 156.2 ± 745.2 -> "160 ± 750": round both to the error's last significant digit, no exponent for small numbers
         const q = 10 ** -places;
-        text = `${(Math.round(v / q) * q).toFixed(0)} ± ${(Math.round(rounded / q) * q).toFixed(0)}`;
+        // A value far below its own error keeps two digits (2.5 ± 230): rounded like the error it would read 0.
+        text = `${v !== 0 && Math.abs(v) < 10 * q ? Number(v.toPrecision(2)) : (Math.round(v / q) * q).toFixed(0)} ± ${(Math.round(rounded / q) * q).toFixed(0)}`;
       } else {
         const power = Math.floor(Math.log10(Math.max(Math.abs(v), e)));
         const decimals = Math.max(0, Math.min(10, places + power));

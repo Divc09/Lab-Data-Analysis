@@ -176,6 +176,9 @@ details[open] > summary::before { content: '▾ '; }
 .bigtbl th { text-align: left; padding: 8px 10px; position: sticky; top: 0; background: var(--bar); border-bottom: 1px solid var(--line); }
 .bigtbl td { padding: 7px 10px; text-align: left; border-top: 0; border-bottom: 1px solid #1E222B; white-space: nowrap; }
 .bigtbl td.num { text-align: right; }
+/* The buttons at the end of a wide row stay in view while the table scrolls sideways. */
+.act-last tr > :last-child { position: sticky; right: 0; background: var(--panel); box-shadow: -8px 0 8px -8px rgba(0,0,0,.5); }
+.act-last th:last-child { background: var(--bar); z-index: 1; }
 .metric { background: #111419; border-radius: 8px; padding: 8px 10px; min-width: 0; }
 .metric .val { font-family: var(--mono); font-size: 18px; margin-top: 2px; }
 .metric .val small { font-size: 12px; color: var(--text2); }

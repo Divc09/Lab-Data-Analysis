@@ -13,6 +13,7 @@ from .diagnostics import aic, bic, durbin_watson, r_squared, residual_warning, r
 from .analysis_tools import process_series
 from .fit_engine import FitResult, fit_model_multistart
 from .fit_workflows import FitWorkflowConfig, fit_non_ramsey
+from .headline import COLUMNS as HEADLINE_COLUMNS, headline
 from .io_mat import DETECTOR_LABELS, ExperimentTrace, is_stage_scan, load_experiment_dataset
 from .models import (
     MODEL_REGISTRY,
@@ -20,6 +21,7 @@ from .models import (
     spin_echo_model,
 )
 from .preprocess import smooth_trace
+from .profile_interval import lifetime_intervals
 from .profiles import PROFILES, classify_status, reported_on_bound, undetermined
 from .prepared_fit import PreparedFit
 from .batch_manifest import (
@@ -465,6 +467,7 @@ def _build_result_row(
     relative_path: str = "",
     scan_dim: str = "",
     fit_allowed: bool = True,
+    smoothed: bool = False,
 ) -> tuple[dict, dict, dict]:
     """Build (result_json, summary_row, validation_row) triple."""
     stem = mat_file.stem
@@ -486,6 +489,8 @@ def _build_result_row(
 
     if result is not None:
         nv = _extract_nv_metrics(exp_type, result, trace_metadata)
+        intervals = {} if smoothed else lifetime_intervals(result)
+        head = headline(exp_type, result, nv, trace_metadata.get("x_unit") or "", intervals)
         result_json = {
             "file": mat_file.name,
             "relative_path": relative_path,
@@ -513,6 +518,8 @@ def _build_result_row(
             "free_mask": result.free_mask,
             "uncertainty": result.uncertainty,
             "residual_check": result.residual_check,
+            "intervals": intervals,
+            "headline": head,
             "errors": {n: float(e) for n, e in zip(result.param_names, result.errors)},
             "bound_hits": {n: bool(h) for n, h in zip(result.param_names, result.bound_hits)},
             "fit_extras": dict(result.extras) if isinstance(result.extras, dict) else {},
@@ -533,6 +540,7 @@ def _build_result_row(
             "fit_allowed": fit_allowed,
             "profile": profile.name,
             "model": result.model_name,
+            **head,
             "r2": result.r2,
             "rmse": result.rmse,
             "aic": result.aic,
@@ -607,6 +615,7 @@ def _build_result_row(
             "fit_allowed": fit_allowed,
             "profile": profile.name,
             "model": "none",
+            **dict.fromkeys(HEADLINE_COLUMNS, ""),
             "r2": "",
             "rmse": "",
             "aic": "",
@@ -1407,6 +1416,7 @@ def _run_batch_locked(
                 relative_path=relative_path,
                 scan_dim=trace.scan_dim,
                 fit_allowed=trace.fit_allowed,
+                smoothed=smooth_window > 1,
             )
             with (output_dir / f"{stem}_result.json").open("w", encoding="utf-8") as f:
                 json.dump(rj, f, indent=2, default=_json_default)
@@ -1490,6 +1500,7 @@ def _write_reports(output_dir, summary_rows, validation_rows):
         "fit_allowed",
         "profile",
         "model",
+        *HEADLINE_COLUMNS,
         "r2",
         "rmse",
         "aic",

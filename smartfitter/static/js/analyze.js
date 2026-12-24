@@ -1144,6 +1144,7 @@ function rangesCard(f, fit, lines) {
       rows.map((l) => h('tr', {}, h('td', { class: 'txt' }, l.label), l.ranges.map((r) => h('td', {}, rangeText(r, l.unit, units, l.value)))))) : null,
     failed.map(([name, r]) => h('div', { class: 'note', style: 'color:var(--warn)' }, `${name}: ${r.error}`)),
     rows.filter((l) => outside(l.ranges[0], l.value)).map((l) => h('div', { class: 'note', style: 'color:var(--warn)' }, `The fitted ${l.label} lies outside its own range: another parameter stopped at the fit's search limit and held it there. Trust the range, not the value.`)),
+    Object.entries(fit.intervals || {}).filter(([, r]) => Object.keys(r.held || {}).length).map(([name, r]) => h('div', { class: 'note', style: 'color:var(--warn)' }, `${name}: ${Object.entries(r.held).map(([k, v]) => `${k} stopped at its limit of ${fmt(v, 3)}`).join(', ')}. The range holds only within that limit; without it, it would be wider.`)),
     h('div', { class: 'note' }, 'Each value is moved away from the best one while the other parameters are refitted, until the fit is worse than noise allows (profile likelihood). A side without a limit means these data cannot rule out any larger (or smaller) value. Like the ± errors, this assumes the model is right and the noise independent from point to point.'));
 }
 

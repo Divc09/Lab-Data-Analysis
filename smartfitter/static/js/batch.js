@@ -3,7 +3,9 @@ import { call } from './api.js';
 import { S, emit, openFile, loadData, addCompareItem, useCustomCompare } from './state.js';
 import { h, mount, seg, select, input, field, check, toast, fmt, num, basename, clone, startPanel } from './util.js';
 import { copyText } from './export.js';
-import { BATCH_STATUSES, comparableBatchRow, needsBatchRetry, batchTableText } from './batchstatus.js';
+import { BATCH_STATUSES, comparableBatchRow, needsBatchRetry, batchTableText, batchResult } from './batchstatus.js';
+import { displayValue } from './unitdisplay.js';
+import { openRange, rangeText } from './plotstyle.js';
 
 let timer = null;
 const STATUS_LABELS = { PASS: 'Fit pass', WARN: 'Fit check', FAIL: 'Fail', PLOT_ONLY: 'Plot only', UNCONVERGED: 'Unconverged', FALLBACK: 'Fallback', EXCLUDED: 'Excluded' };
@@ -78,6 +80,18 @@ export function renderBatch(root) {
   const words = (B.text || '').toLowerCase().split(/\s+/).filter(Boolean);
   const shown = rows.filter((r) => (B.filter === 'all' || (B.filter === 'other' ? !statuses.includes(r.status) : r.status === B.filter)) && words.every((w) => Object.values(r).join(' ').toLowerCase().includes(w)));
   const st = B.status;
+  // Sorting is a view of the table only; a second click reverses it, a third restores the run order.
+  const resultOf = (r) => batchResult(r, (v, e, u) => displayValue(v, e, u).withUnit, openRange);
+  const SORT = { File: (r) => r.file, Type: (r) => r.experiment_type, Status: (r) => statuses.indexOf(r.status), 'R²': (r) => (r.r2 === '' || r.r2 == null ? null : Number(r.r2)),
+    Result: (r) => { const v = resultOf(r); return v.value === null ? null : [r.result, r.unit, v.value]; } };
+  const order = (a, b) => { if (Array.isArray(a)) { const i = a.findIndex((v, k) => v !== b[k]); return i < 0 ? 0 : order(a[i], b[i]); } return typeof a === 'string' ? a.localeCompare(b, undefined, { numeric: true }) : a - b; };
+  if (B.sort) shown.sort((p, q) => { const a = SORT[B.sort.col](p), b = SORT[B.sort.col](q); return a === null || b === null ? (a === null) - (b === null) : B.sort.dir * order(a, b); });
+  const sortBy = (col) => { B.sort = B.sort?.col !== col ? { col, dir: 1 } : B.sort.dir > 0 ? { col, dir: -1 } : null; emit(); };
+  const head = (t) => h('th', { style: `${t === 'R²' ? 'text-align:right;' : ''}${SORT[t] ? 'cursor:pointer;user-select:none' : ''}`, ...(SORT[t] ? { title: 'Click to sort', 'aria-sort': B.sort?.col === t ? (B.sort.dir > 0 ? 'ascending' : 'descending') : 'none', onclick: () => sortBy(t) } : {}) }, t, B.sort?.col === t ? (B.sort.dir > 0 ? ' ▲' : ' ▼') : '');
+  const resultCell = (r) => {
+    const { text, line } = resultOf(r), range = line?.ranges && line.ranges.map((x, i) => `${i ? '95' : '68'} %: ${rangeText(x, line.unit, 'auto', line.value)}`).join('\n');
+    return h('td', { class: 'txt', title: [text, range].filter(Boolean).join('\n'), style: r.status === 'FAIL' ? 'color:var(--text3)' : '' }, text);
+  };
   const pathOf = (r) => r.source_path || `${B.ranInput || o.input_dir}\\${r.relative_path || r.file}`;
   const filterEl = input(B.text || '', (v) => { B.text = v; emit(); }, { placeholder: 'Filter rows', style: 'width:220px' });
   const loadPrevious = async () => {
@@ -102,11 +116,11 @@ export function renderBatch(root) {
     h('div', { class: 'row wrap', style: 'gap:6px' }, [['all', 'All'], ...Object.entries(STATUS_LABELS), ['other', 'Other']].filter(([k]) => k === 'all' || counts[k] || B.filter === k).map(([k, l]) => h('button', { class: `chip ${B.filter === k ? 'on' : ''}`, onclick: () => { B.filter = k; emit(); } }, `${l} ${counts[k]}`)),
       h('span', { class: 'sp' }), filterEl),
     h('div', { class: 'card', style: 'flex:1;overflow:auto;min-height:200px' },
-      rows.length ? h('table', { class: 'tbl bigtbl' }, h('tr', {}, ['File', 'Detector', 'Type', 'Status', 'Model', 'R²', 'Reason', ''].map((t) => h('th', { style: t === 'R²' ? 'text-align:right' : '' }, t))),
+      rows.length ? h('table', { class: 'tbl bigtbl act-last' }, h('tr', {}, ['File', 'Detector', 'Type', 'Status', 'Result', 'R²', 'Model', 'Reason', ''].map(head)),
         shown.map((r) => h('tr', {},
           h('td', { class: 'txt', title: r.relative_path }, r.file), h('td', { class: 'txt' }, r.detector_label), h('td', { class: 'txt' }, r.experiment_type),
-          h('td', { class: 'txt' }, h('span', { class: `pill ${r.status}`, title: r.status }, STATUS_LABELS[r.status] || r.status)), h('td', { class: 'txt' }, r.model), h('td', { class: 'num' }, r.r2 ? fmt(Number(r.r2), 4) : ''),
-          h('td', { class: 'txt ellip', style: 'max-width:340px', title: r.status_reason }, r.status_reason),
+          h('td', { class: 'txt' }, h('span', { class: `pill ${r.status}`, title: r.status }, STATUS_LABELS[r.status] || r.status)), resultCell(r), h('td', { class: 'num' }, r.r2 ? fmt(Number(r.r2), 4) : ''), h('td', { class: 'txt' }, r.model === 'none' ? '' : r.model),
+          h('td', { class: 'txt ellip', style: `max-width:340px${r.status === 'PASS' ? ';color:var(--text3)' : ''}`, title: r.status_reason }, r.status_reason),
           h('td', { class: 'txt' }, h('button', { class: 'btn sm', onclick: () => openFile(pathOf(r)).then((f) => { if (r.detector_id && f.info.detectors.includes(r.detector_id)) f.detector = r.detector_id; emit(); }) }, 'Open'), ' ', h('button', { class: 'btn sm', onclick: () => openFigure(r) }, 'Figure')))))
         : h('div', { class: 'empty', style: 'padding:40px' }, running ? 'Running…' : 'No rows. Check that the input folder holds .mat files, or see the log below.')),
     st?.log?.length ? h('details', { class: 'card pad' }, h('summary', {}, `Log (${st.log.length} lines)`), h('pre', { class: 'mono', style: 'font-size:11px;max-height:200px;overflow:auto;white-space:pre-wrap' }, st.log.slice(-300).join('\n'))) : null,

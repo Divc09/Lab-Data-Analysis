@@ -8,6 +8,17 @@ export function comparableBatchRow(row) {
     && !String(row.model_note || '').startsWith('fallback_after_error:');
 }
 
+// The fit's headline number for a table cell, from the summary's result columns (absent in older summaries).
+export function batchResult(row, show, limit) {
+  const n = (v) => (v === '' || v == null || !Number.isFinite(Number(v)) ? null : Number(v));
+  const value = n(row.value);
+  if (!row.result || value === null) return { text: '', value: null };
+  const [low, high, low95, high95] = [row.low_68, row.high_68, row.low_95, row.high_95].map(n);
+  const ranges = low === null && high === null ? null : [{ low, high }, { low: low95, high: high95 }];
+  const line = { label: row.result, value, err: n(row.error), unit: row.unit, ranges };
+  return { value, line, text: limit(line) || `${row.result} = ${show(value, line.err, row.unit)}` };
+}
+
 export function batchTableText(rows, sep = ',') {
   const keys = [...new Set(rows.flatMap((r) => Object.keys(r)))];
   const quote = (v) => {

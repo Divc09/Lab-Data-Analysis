@@ -132,6 +132,9 @@ def profile_interval(result, name: str, levels=LEVELS, keep_limits=()) -> dict:
         if other in keep_limits:
             lift[order[k]] = False
     lift[j] = False
+    # A stretch exponent or frequency stopped by its search limit keeps that limit: the range then holds only under it.
+    held = {n: float(result.params[k]) for k, n in enumerate(names)
+            if result.bound_hits[k] and k != i and not lift[order[k]] and free[order[k]] and not n.startswith("phi")}
     problem = replace(problem, lower=np.where(lift, -np.inf, problem.lower), upper=np.where(lift, np.inf, problem.upper))
     cost = _Cost(problem, j)
     reported = float(problem.params[j])
@@ -205,4 +208,17 @@ def profile_interval(result, name: str, levels=LEVELS, keep_limits=()) -> dict:
                                              for side, sign in (("low", down), ("high", up))}} for level, target in zip(levels, targets)]
     return {"name": name, "value": reported * scale, "best": back(best) * scale, "error": error * abs(scale) if math.isfinite(error) else None,
             "dof": dof, "levels": rows, "curve": {"value": [back(v) * scale for v, _ in curve], "rise": [z * z for _, z in curve]},
-            "loss": problem.loss}
+            "loss": problem.loss, "held": held}
+
+
+def lifetime_intervals(result, keep_limits=()) -> dict:
+    """Ranges of every decay time in a converged fit of unsmoothed data: {name: {"levels", "best", "held"} or {"error"}}."""
+    out = {}
+    for name in result.param_names if result.success else ():
+        if name in ("T1", "T2", "T2_star", "tau", "tau_s"):
+            try:
+                found = profile_interval(result, name, keep_limits=keep_limits)
+                out[name] = {key: found[key] for key in ("levels", "best", "held")}
+            except Exception as exc:
+                out[name] = {"error": str(exc)}
+    return out
