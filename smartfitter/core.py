@@ -2122,16 +2122,19 @@ def batch_start(ws: Workspace, opts: dict) -> str:
     return job_id
 
 
-def batch_import(ws, manifest_path, row_key):
+def batch_import(ws, manifest_path, row_key, look=False):
+    """The saved fit of one row. look: only to show it, so any verdict will do and only its own source has to be unchanged."""
     from nvfit.batch_manifest import load_manifest, fingerprint
 
-    manifest = load_manifest(manifest_path)
+    manifest = load_manifest(manifest_path, validate_sources=not look)
     row = next((r for r in manifest["rows"] if r["row_id"] == row_key), None)
-    if not row or not row.get("summary") or row["summary"]["status"] not in ("PASS", "WARN"):
+    if not row or not row.get("summary") or (not look and row["summary"]["status"] not in ("PASS", "WARN")):
         raise ValueError("This row has no ordinary converged fit to import.")
     output = next((o for o in row.get("outputs", []) if o["path"].endswith("_result.json")), None)
     if not output or fingerprint(output["path"])["sha256"] != output["revision"]["sha256"]:
         raise ValueError("The stored result is missing or changed.")
+    if look and fingerprint(row["source_path"])["sha256"] != row["summary"].get("source_sha256"):
+        raise ValueError("The file changed after this fit was made.")
     saved = json.loads(Path(output["path"]).read_text(encoding="utf-8"))
     series = saved.get("series")
     if not series:

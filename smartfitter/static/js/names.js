@@ -14,6 +14,7 @@ export function readable(text) {
 const NAMES = /^(?:Rabi|Ramsey|Hahn|Di)$/;
 const calm = (s) => s.replace(/(?<=\S )[A-Z][a-z]{2,}(?= |$)/g, (w) => (NAMES.test(w) ? w : w.toLowerCase())); // "Initial Search" -> "Initial search"
 
+const SAYS = { Map: /\b(?:2D|[XYZ]{1,2}) ?scan\b/i, LineScan: /\b[XYZ] ?scan\b/i, Rabi: /\bRabi\b/i, Ramsey: /\bRamsey\b/i, ODMR: /\bODMR\b/i, SpinEcho: /\b(?:spin )?echo\b/i };
 export function runKind(info = {}) {
   const axes = (info.axes || []).map((a) => String(a).trim().toLowerCase()), size = info.extent && axes.length === 2 && axes.every((a) => /^[xyz]$/.test(a));
   if (info.dim === 'scan2d') {
@@ -30,7 +31,10 @@ export function runName(file, info = {}) {
   own = own.replace(/_?\d+iter(?:ations?|s(?=_|$))?(?:sequencetime\d+)?/ig, '').replace(/_?sequencetime\d+/ig, '');
   if (kind) own = own.replace(/(?:^|_)(?:2D_?Scan|[XYZ]{1,2}_?Scan|LineScan|TimeTrace|SpinEcho|T1|Rabi|Ramsey|ODMR|DEER(?:Frequency|Duration|Decay|Position)?)(?=_|$)/i, '_').replace(/TimeTrace/i, '_');
   if (Number.isFinite(info.power_mw)) own = own.replace(new RegExp(`_?${info.power_mw}mW(?=_|$)`, 'i'), '');
-  own = calm(readable(own));
+  own = readable(own);
+  // What the kind says already is not said again: "1740_RoughRabi" is "Rabi · Rough", "1720_ZScanFineRef" is "Z scan · Fine ref".
+  const again = SAYS[info.dim === 'scan2d' ? 'Map' : info.type]; if (kind && again) own = own.replace(again, ' ').replace(/\s+/g, ' ').trim();
+  own = calm(own); if (kind) own = own.charAt(0).toUpperCase() + own.slice(1);
   return kind ? (own ? `${kind} · ${own}` : kind) : own || stem;
 }
 export const folderName = (name) => calm(readable(name)) || name;

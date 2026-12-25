@@ -373,7 +373,7 @@ export const TAG_COLORS = {
 // Type names as shown; the others read well as they are.
 // Experiment types in words; the code names stay in files and settings.
 const TYPE_NAMES = { CustomSequence: 'Custom sequence', Scan2D: '2D map', LineScan: 'Line scan', TimeTrace: 'Time trace', SpinEcho: 'Spin echo', DynamicDecoupling: 'Dynamical decoupling',
-  DEERFrequency: 'DEER frequency', DEERDuration: 'DEER duration', DEERDecay: 'DEER decay', DEERPosition: 'DEER position', Unreadable: 'No readable data' };
+  DEERFrequency: 'DEER frequency', DEERDuration: 'DEER duration', DEERDecay: 'DEER decay', DEERPosition: 'DEER position', Unreadable: 'No readable data', GaussianPeaks: 'Peak' };
 // "5 × 5 µm · 26 × 26 px" of a map, x before y whichever way it was scanned.
 export function mapSize(info) {
   if (!info?.grid) return '';

@@ -60,9 +60,8 @@ function buildShell() {
   els.inspHandle = edge('of-tools', 'Drag to resize', (e) => pullSide(e, 'inspector'), () => setWidth('inspector', 0, true));
   els.dockHandle = edge('of-dock', 'Drag to resize, all the way to hide', pullDock, () => { const share = { ...S.ui.share }; delete share[`h:${S.view}`]; setUi(FRAMED[S.view] ? { share } : { dockH: 218 }); });
   els.center = h('div', { class: 'center' }, els.main, els.dockHandle, els.dock);
-  els.full = h('div', { class: 'full' });
   els.status = h('footer', { class: 'statusline status' });
-  els.body = h('div', { class: 'body' }, els.lib, els.libEdge, els.center, els.inspHandle, els.insp, els.full);
+  els.body = h('div', { class: 'body' }, els.lib, els.libEdge, els.center, els.inspHandle, els.insp);
   mount(app, els.top, els.body, els.status, popLayer());
   onBusy(renderStatus);
   subscribe((what) => (what === 'insp' ? renderInspectorOnly() : what === 'runs' ? redrawRuns() : render()));
@@ -72,7 +71,7 @@ function buildShell() {
 }
 
 // ------------------------------------------------------------------ drawing
-const FRAMED = { compare: renderCompare, figure: renderFigure, day: renderDay, stack: renderStack, autofind: renderAutoFind }; // pages that stand in the same frame as Analyze: { main, side, dock }
+const FRAMED = { compare: renderCompare, figure: renderFigure, day: renderDay, stack: renderStack, autofind: renderAutoFind, batch: renderBatch }; // pages that stand in the same frame as Analyze: { main, side, dock }
 let queued = false, runsQueued = false, shownView = null;
 function redrawRuns() { if (runsQueued || queued) return; runsQueued = true; requestAnimationFrame(() => { runsQueued = false; if (!queued) { renderRuns(els.lib); updateTop(); } }); }
 function render() {
@@ -84,19 +83,17 @@ function render() {
     performance.mark('sf:render');
     rememberMarks(); applyUi(app, els.body); renderRuns(els.lib);
     performance.measure('sf:library', 'sf:render'); performance.mark('sf:view');
-    const v = S.view, framed = FRAMED[v], middle = v === 'analyze' || v === 'home' || !!framed, work = (v === 'analyze' && !!active()) || !!framed;
-    app.dataset.page = framed ? v : work ? 'analyze' : middle ? 'home' : v;
-    els.center.classList.toggle('hidden', !middle); els.full.classList.toggle('hidden', middle);
+    const v = S.view, framed = FRAMED[v], work = (v === 'analyze' && !!active()) || !!framed;
+    app.dataset.page = framed ? v : work ? 'analyze' : 'home';
     els.center.classList.toggle('no-dock', !S.ui.showDock || !work);
     for (const e of [els.insp, els.inspHandle]) e.classList.toggle('hidden', !work);
     if (framed) framed({ main: els.main, side: els.insp, dock: els.dock });
-    else if (middle && !work) { renderHome(els.main); mount(els.insp); }
-    else if (work) renderAnalyze(els.main, els.insp);
-    else if (v === 'batch') renderBatch(els.full);
+    else if (!work) { renderHome(els.main); mount(els.insp); }
+    else renderAnalyze(els.main, els.insp);
     performance.measure('sf:view', 'sf:view'); performance.mark('sf:chrome');
     if (framed) { const bare = (e) => !e.childElementCount; els.center.classList.toggle('no-dock', !S.ui.showDock || bare(els.dock)); for (const e of [els.insp, els.inspHandle]) e.classList.toggle('hidden', bare(els.insp)); } else renderDock(els.dock);
     renderPops(); refreshViews(); updateTop(); applyWidths(); renderStatus(); slideMarks();
-    if (shownView !== v) { if (shownView !== null) comeIn(middle ? els.center : els.full); shownView = v; app.dataset.framed = String(!!framed); }
+    if (shownView !== v) { if (shownView !== null) comeIn(els.center); shownView = v; app.dataset.framed = String(!!framed); }
     performance.measure('sf:chrome', 'sf:chrome');
   });
 }

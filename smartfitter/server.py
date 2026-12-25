@@ -211,8 +211,8 @@ class Api:
         return core.batch_start(self.ws, opts)
 
     @core.plain_endpoint
-    def batch_import(self, manifest_path: str, row_id: str) -> dict:
-        return core.batch_import(self.ws, manifest_path, row_id)
+    def batch_import(self, manifest_path: str, row_id: str, look: bool = False) -> dict:
+        return core.batch_import(self.ws, manifest_path, row_id, look)
 
     @core.plain_endpoint
     def batch_rerun(self, manifest_path: str, rows: list[str]) -> str:
