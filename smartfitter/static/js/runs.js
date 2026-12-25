@@ -1,7 +1,7 @@
 // The runs of the open folder: a picture, a readable name and the one fact that matters. Everything else about a run is in
 // the card that comes up beside it; everything about the folder is behind its name, everything about the list behind Filter.
 import { call } from './api.js';
-import { byAcquisition, S, emit, active, comparable } from './state.js';
+import { byAcquisition, S, emit, active, comparable, subtractable } from './state.js';
 import { filePresentation, makePrimary } from './seriescontrol.js';
 import { h, mount, icon, fmtTime, fmtDate, basename, dirname, typeName, mapSize } from './util.js';
 import { btn, iconBtn, pick, list, switchLine, line, over, facts, row, gap, pop, closePop, menuAt } from './ui.js';
@@ -113,7 +113,7 @@ export function runMenu(e, p) {
     fits ? { label: over ? 'Take off the plot' : 'Compare on this plot', ic: over ? 'minus' : 'plus', run: () => lib.setCompared(p, !over) } : undefined,
     same.length ? { label: `Compare all ${same.length} ${tagName(i.tag)} runs of this particle`, ic: 'compare', run: () => lib.compareRuns(same) } : undefined,
     { label: 'Add to the Compare page', ic: 'layers', run: () => lib.toCompareSet(p) },
-    main && main.path !== p ? { label: 'Subtract from the open run', title: 'As its baseline, point by point', ic: 'process', run: () => lib.asBaseline(p) } : undefined,
+    fits && (!f || subtractable(f, main)) ? { label: 'Subtract from the open run', title: 'As its baseline, point by point', ic: 'process', run: () => lib.asBaseline(p) } : undefined,
     null,
     { label: 'Show in its folder', ic: 'folder', run: () => call('reveal', { path: p }) },
     { label: 'Copy path', ic: 'copy', run: () => copyText(p, 'Path copied') },

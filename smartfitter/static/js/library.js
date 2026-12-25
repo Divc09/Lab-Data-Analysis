@@ -1,6 +1,6 @@
 // The open folder and the files in it: reading, sorting, searching, opening, closing, sessions. What it looks like is in runs.js.
 import { call } from './api.js';
-import { S, emit, active, comparable, openFile, sessionDoc, applySession, addOverlay, removeOverlay, acquisitionTime, isDirty, markClean, commit, useCustomCompare, addCompareItem, byAcquisition } from './state.js';
+import { S, emit, active, comparable, openFile, sessionDoc, applySession, addOverlay, removeOverlay, acquisitionTime, isDirty, markClean, commit, useCustomCompare, addCompareItem, byAcquisition, subtractable } from './state.js';
 import { ask } from './dialogs.js';
 import { toast, fmtDate, basename, dirname, debounce, isCheckpoint, runFamily, typeName } from './util.js';
 import { matches } from './libsearch.js';
@@ -174,7 +174,9 @@ export function onSameParticle(p) {
   return runs.length > 1 ? runs : [];
 }
 export async function toCompareSet(p) { const f = await openFile(p, { primary: false }); useCustomCompare(); addCompareItem(f); toast('Added to the custom Compare set.', 'ok'); emit(); }
-export async function asBaseline(p) { await openFile(p, { primary: false }); const f = active(), { setProc } = await import('./fitting.js'); setProc(f, { baseline: { path: p, detector: f.detector } }, 'baseline file'); }
+export async function asBaseline(p) { await openFile(p, { primary: false }); const f = active(), { setProc } = await import('./fitting.js');
+  if (!subtractable(S.files[p], f)) { toast('This run cannot be subtracted: it is measured along something else or shows another kind of value.', 'err'); return; }
+  setProc(f, { baseline: { path: p, detector: f.detector } }, 'baseline file').catch(() => {}); }
 
 // ---- closing. Unsaved work is asked about first; nothing on the disk is ever touched.
 export function confirmDiscard(question, go, detail = '') {

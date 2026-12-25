@@ -87,7 +87,7 @@ export function currentFigure(f) {
 export function resetView(f) {
   f.xrange = null; f.yrange = null;
   if (f.map) f.map.bounds = null; // a map is then drawn with its whole extent again
-  if (kindOf(f) !== '2d') { if (plotEl?.data) Plotly.relayout(plotEl, { 'xaxis.autorange': true, 'yaxis.autorange': true }); }
+  if (kindOf(f) !== '2d') { const has = ['xaxis', 'yaxis'].filter((a) => plotEl?._fullLayout?.[a]); if (has.length) Plotly.relayout(plotEl, Object.fromEntries(has.map((a) => [`${a}.autorange`, true]))); } // with only the FFT shown there is no such axis
   else if (f.map.link === false && plotEl?.data) { // maps zoomed each on its own: put every one back
     const full = figureMaps(f, shownOverlay(f)).layout;
     Plotly.relayout(plotEl, Object.fromEntries(Object.keys(full).filter((k) => /^[xy]axis\d+$/.test(k) && full[k].range).map((k) => [`${k}.range`, [...full[k].range]])));

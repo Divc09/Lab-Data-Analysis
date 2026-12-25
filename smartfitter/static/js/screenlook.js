@@ -53,10 +53,10 @@ export function onScreen(fig, f, { map = false, alone = true } = {}) {
   // axes
   const quiet = ink('--mute'), light = ink('--grid');
   for (const key of Object.keys(L)) if (/^[xy]axis\d*$/.test(key)) {
-    const a = L[key], y = key[0] === 'y', strip = key === 'yaxis3' && hasRes, inset = /4$/.test(key);
+    const a = L[key], y = key[0] === 'y', strip = key === 'yaxis3' && hasRes, tall = strip && L[key].domain[1] > .6, inset = /4$/.test(key);
     Object.assign(a, { showline: false, mirror: false, ticks: '', gridcolor: light, tickfont: { size: inset ? 10.5 : 12, color: quiet }, zerolinecolor: ink('--axis', .5) });
     if (a.minor) a.minor.ticks = '';
-    if (strip) Object.assign(a, { showgrid: false, zeroline: true, zerolinecolor: ink('--axis', .55), nticks: 3, tickfont: { size: 10.5, color: quiet } });
+    if (strip) Object.assign(a, { showgrid: tall, zeroline: true, zerolinecolor: ink('--axis', .55), nticks: tall ? 8 : 3, tickfont: { size: 10.5, color: quiet } });
     if (inset) { a.showline = true; a.linecolor = light; a.mirror = true; continue; }
     if (map) { a.showgrid = false; if (a.title) a.title = { ...a.title, font: { size: 12, color: quiet } }; continue; }
     const text = a.title?.text; if (!text) continue;

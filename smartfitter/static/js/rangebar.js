@@ -28,7 +28,7 @@ export function placeRange(f, el, on = true) {
   if (!held) paint();
 }
 function paint(live = null) {
-  const { f, el, x, k } = now, L = el._fullLayout, X = L.xaxis, Y = L.yaxis, [lo, hi] = finiteExtent(x), set = live || [f.fitSpec.range_min, f.fitSpec.range_max];
+  const { f, el, x, k } = now, L = el._fullLayout, X = L.xaxis, Y = L.yaxis || L.yaxis3, [lo, hi] = finiteExtent(x), set = live || [f.fitSpec.range_min, f.fitSpec.range_max];
   const left = el.offsetLeft + X._offset, top = el.offsetTop + Y._offset, w = X._length, H = Y._length;
   const px = (v) => X.d2p(k.to(v)), at = [set[0] ?? lo, set[1] ?? hi].map(px), flip = at[0] > at[1];
   Object.assign(layer.style, { left: `${left}px`, top: `${top}px`, width: `${w}px`, height: `${H}px` });

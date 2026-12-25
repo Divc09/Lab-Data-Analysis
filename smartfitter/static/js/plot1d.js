@@ -242,7 +242,7 @@ export function figure1D(f, { forExport = false } = {}) {
       marker: { size: 14, color: 'rgba(0,0,0,0)', line: { color: '#E0A400', width: 2 } }, meta: { key: 'pins' } });
   }
   // residuals
-  if (showRes && L.data) {
+  if (showRes) {
     const rx = TX(nonNull(fit.x));
     traces.push({ type: 'scatter', mode: 'markers', x: rx, y: TY(shown.residuals || []), xaxis: 'x', yaxis: 'y3', name: 'Residuals', showlegend: false,
       marker: { size: Math.max(3, st.marker - 2), color: '#5B6474' }, hovertemplate: 'residual %{y:.4g}<extra></extra>', meta: { key: 'res' } });
@@ -316,6 +316,8 @@ export function figure1D(f, { forExport = false } = {}) {
       layout.yaxis.anchor = 'x';
     }
   }
+  // With nothing shown above it, the spectrum or the residuals take the whole height.
+  if (bottom && !countsPanel && !traces.some((t) => t.visible !== false && (t.yaxis || 'y') === 'y')) { layout.yaxis3.domain = [0, 1]; layout.yaxis.visible = false; }
   const xbreakBlocked = bottom ? 'residual panel or FFT' : hasCounts ? 'signal/reference counts panel' : '';
   const fileOrder = comparisonFiles(f).map(plotFile).map((o) => o.path), explicitOrder = st.seriesOrder || [];
   const rank = (t) => {
