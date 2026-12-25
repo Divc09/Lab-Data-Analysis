@@ -72,6 +72,7 @@ const ICONS = {
   compare: '<path d="M4 17c3-9 6-11 9-6 2 3 4 3 7-2"/><path d="M4 20c4-5 8-6 16-5" opacity=".55"/>',
   figure: '<rect x="3.5" y="4" width="7.5" height="16" rx="1.5"/><rect x="14" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="14" y="13.5" width="6.5" height="6.5" rx="1.5"/>',
   day: '<rect x="4" y="5" width="16" height="15" rx="2.5"/><path d="M4 10h16M9 3v4M15 3v4"/>',
+  play: '<path d="M8 5.500v13l11-6.500z"/>', pause: '<path d="M8.500 5.500v13M15.500 5.500v13"/>',
   stack: '<path d="M12 4l8.5 4.5L12 13 3.500 8.500z"/><path d="M4 13l8 4.200 8-4.200"/><path d="M4 17l8 4 8-4" opacity=".55"/>',
   autofind: '<circle cx="12" cy="12" r="6.500"/><path d="M12 2.500v5M12 16.500v5M2.500 12h5M16.500 12h5"/>',
   batch: '<path d="M10 6h10M10 12h10M10 18h10"/><path d="M4 6l1.200 1.200L7.500 5M4 12l1.200 1.200L7.500 11M4 18l1.200 1.200L7.500 17"/>',
