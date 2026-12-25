@@ -15,7 +15,7 @@ const KNOWN = {
   recentring_move_x_um: ['Re-centring moved X', 'µm'], recentring_move_y_um: ['Re-centring moved Y', 'µm'], recentring_move_z_um: ['Re-centring moved Z (focus drift)', 'µm'],
 };
 // Counters of the run and display or tracking options: never a reason for a trend.
-const HIDDEN = new RegExp('^(odometer|fly_smoothing|laser488_exposure_(off|first_s)|rf_amplitude_dbm|laser488_power_mW|seconds_per_point|(current|complete|target)_iterations?|checkpoint_count|acquired_raw_points|valid_iteration_points|iteration_capacity'
+const HIDDEN = new RegExp('^(odometer|fly_smoothing|laser488_exposure_(off|first_s)|rf_amplitude_dbm|laser488_power_mW|seconds_per_point|(current|complete|target)_iterations?|checkpoint_count|acquired_raw_points|retried_raw_points|successful_retry_count|valid_iteration_points|iteration_capacity'
   + '|detector_count|analysis_dimension|counter_samples_per_point|time_trace_point_count|x_(min|max|offset)_ns|nPiPulses|nXY|setsXYN|scanNSteps|scanStepSize|nIterations|perSecond|boundsToUse'
   + '|nonInteractive|timeout\\w*|plot[A-Z]\\w*|save[A-Z]\\w*|use[A-Z]\\w*|reset\\w*|percentage\\w*|optimization\\w*|time(Per|Between)Op\\w*|timeTrace\\w*)$');
 const UNITS = { ns: 'ns', us: 'µs', ms: 'ms', s: 's', ghz: 'GHz', mhz: 'MHz', um: 'µm', mW: 'mW' };

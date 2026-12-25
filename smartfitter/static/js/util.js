@@ -211,8 +211,12 @@ export function input(value, onCommit, props = {}) {
 
 // Run families: "X__checkpoint.mat", "X__checkpoint2.mat" and the final "X.mat" are one acquisition run.
 export const isCheckpoint = (name) => /__?checkpoint\d*(\.mat)?$/i.test(name);
-// One key per run: a checkpoint carries the start time of its finished run (same in all 29 December pairs); older files go by name.
-export const runKey = (path, info) => (Number.isFinite(info?.started) ? `@${Math.round(info.started)}` : runFamily(path));
+// Older files without a recorded acquisition identity can only be grouped by their full path family.
+export function pathRunKey(path) {
+  const p = String(path || '').replace(/\\/g, '/').replace(/\.mat$/i, '').replace(/__?checkpoint\d*$/i, '');
+  return `path:${/^[A-Za-z]:\/|^\/\//.test(p) ? p.toLowerCase() : p}`;
+}
+export const runKey = (path, info) => info?.mark_identity || pathRunKey(path);
 // Of runs that read the same: null when only its own checkpoints share the name, 'checkpoint' for such a checkpoint, else ''.
 export function twinWord(path, info, twins) {
   const key = runKey(path, info), mine = twins.filter((o) => runKey(o.path, o.info) === key);

@@ -73,7 +73,7 @@ Pages:
 - **AutoFind**: what an automatic particle search did, from its log and scans.
 - **Batch**: fits a folder with `nvfit.pro_batch`, with every fit as a picture and one table of values.
 
-Ctrl+K finds any run, option or command. `?` lists the shortcuts, which can be changed. In the run list, S stars a run, X leaves it out of averages and trends, and R writes a remark; these are kept in `%APPDATA%\SmartFitter\marks.json`, never in the data files.
+Ctrl+K finds any run, option or command. `?` lists the shortcuts, which can be changed. In the run list, S stars a run, X leaves it out of averages, trends and shared fits, and R writes a remark; these are kept in `%APPDATA%\SmartFitter\marks.json`, never in the data files. Copies and checkpoints share marks when their saved acquisition path and run start identify the same run; older files without that information stay associated with their full file path. If all runs are excluded, no average or shared fit is calculated. See [data-integrity fixes](docs/DATA_INTEGRITY_2026-12-25.md).
 
 The Day page lists what a folder holds in the order it was measured, by experiment type or by particle. In a folder with `Rehone_*` runs, **Drift between re-hones** plots how far each particle had moved (x, y, z in µm, commanded stage coordinates) and how much it typically moves in 15 min, an hour or longer.
 

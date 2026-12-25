@@ -65,6 +65,7 @@ from nvfit import planning, pro_batch
 
 from .files import patiently, publish, write_file, write_own
 from .params import param_meta
+from .run_identity import acquisition_mark_key
 
 
 def plain_endpoint(function):
@@ -173,7 +174,7 @@ SETTINGS_DIR = (Path.home() / "Library" / "Application Support" / "SmartFitter" 
 SETTINGS_PATH = SETTINGS_DIR / "settings.json"
 PEEK_CACHE_NAME = "peek_cache.json"
 PEEK_CACHE_MAX = 20000
-PEEK_VERSION = 14  # raise it when a file's description changes, so stored ones are read again
+PEEK_VERSION = 15  # raise it when a file's description changes, so stored ones are read again
 MODES = ("contrast", "signal", "reference", "difference")
 FWHM_PER_SIGMA = 2.0 * math.sqrt(2.0 * math.log(2.0))
 
@@ -498,7 +499,7 @@ class Workspace:
         info: dict[str, Any] = {"path": str(p), "name": p.name, "mtime": stat.st_mtime, "size": stat.st_size, "stage": None, "started": None}
         try:
             ds = self.dataset(str(p), "contrast")
-            info.update({"started": run_started(ds.metadata), "stopped": ds.metadata.get("run_stopped") or "",
+            info.update({"started": run_started(ds.metadata), "mark_identity": acquisition_mark_key(ds.metadata), "stopped": ds.metadata.get("run_stopped") or "",
                          "stage": stage_position(ds.metadata), "light": light_given(ds.metadata)})
             if not ds.detectors:
                 raise ValueError(next(iter(ds.detector_errors.values())).message)
@@ -511,6 +512,7 @@ class Workspace:
                     "stage": stage_position(meta),
                     "readback": stage_readback(meta),
                     "started": run_started(meta),
+                    "mark_identity": acquisition_mark_key(meta) or info.get("mark_identity"),
                     "ended": run_started(meta, "saved_at"),
                     "stopped": meta.get("run_stopped") or "",
                     "level": contrast_level(tr),
@@ -742,6 +744,7 @@ def describe(ds: ExperimentDataset, tr: ExperimentTrace) -> dict:
             "stage": stage_position(meta),
             "readback": stage_readback(meta),
             "started": run_started(meta),
+            "mark_identity": acquisition_mark_key(meta) or acquisition_mark_key(ds.metadata),
             "settings": searched_settings(tr),
             "sequence": str(meta.get("sequence_name") or ""),
             "dim": tr.scan_dim,

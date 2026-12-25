@@ -103,8 +103,8 @@ export function repeated(ids) {
   const run = (p) => runKey(itemPath(p), S.files[itemPath(p)]?.info), done = new Set(ids.filter((p) => !isCheckpoint(itemPath(p))).map(run));
   return ids.filter((p) => isCheckpoint(itemPath(p)) && done.has(run(p)));
 }
-// Without what counts already, and without the runs left out by hand (unless that leaves nothing to fit).
-export const fitSet = () => { const all = visibleSet(), again = repeated(all), once = all.filter((p) => !again.includes(p)), kept = once.filter((p) => !isOut(itemPath(p))); return kept.length ? kept : once; };
+// Never silently restore runs left out by hand, even if none remain to fit.
+export const fitSet = () => { const all = visibleSet(), again = repeated(all); return all.filter((p) => !again.includes(p) && !isOut(itemPath(p))); };
 export const gfKey = () => fitSet().join('|');
 
 export function colorFor(i) { return cycleColor(PALETTES.lab, i); }
@@ -310,6 +310,7 @@ export function globalTable(res) {
 
 export async function runGlobal() {
   const c = C(), vis = fitSet();
+  if (vis.length < 2) { c.global = null; toast('Include at least two runs to fit them together.', 'err'); emit(); return; }
   const signature = gfSignature();
   const items = vis.map((p) => ({ path: itemPath(p), detector: compareFile(p).detector, mode: compareFile(p).mode, proc: compareFile(p).proc }));
   c.gfBusy = true; emit();
@@ -322,6 +323,7 @@ export async function runGlobal() {
 }
 
 export function toggleSel(p, pts) {
+  if (pts.some((q) => q.p === p && q.out)) { toast('Count this run again from its run menu first.'); return; }
   const c = C();
   const cur = new Set(countedPoints(pts, c.sel, trendStatus).map((q) => q.p));
   cur.has(p) ? cur.delete(p) : cur.add(p);
@@ -358,9 +360,9 @@ export const statusOf = (p) => (following() ? freshResult(p) : C().results[p])?.
 export const trendStatus = (p) => (fitFree(C().param) ? undefined : statusOf(p)); // a failed fit says nothing about the mean
 // Points that count in the mean and the line: the ones picked by hand, else every fit that did not fail.
 export function countedPoints(pts, picked, status) {
-  if (picked) return pts.filter((q) => picked.includes(q.p));
-  const alone = pts.filter((q) => !q.again), kept = alone.filter((q) => !q.out), once = kept.length ? kept : alone, good = once.filter((q) => status(q.p) !== 'FAIL');
-  return good.length ? good : once.length ? once : pts;
+  if (picked) return pts.filter((q) => picked.includes(q.p) && !q.out);
+  const once = pts.filter((q) => !q.again && !q.out), good = once.filter((q) => status(q.p) !== 'FAIL');
+  return good.length ? good : once;
 }
 export const trendLabel = () => `${C().param ? valueName(C().param) : ''}${C().trendUnit ? ` [${C().trendUnit}]` : ''}`;
 
@@ -477,7 +479,7 @@ export function trendNow(set) {
   // The level above the 488-off level starts from zero, so against the laser power it can be read as a saturation curve.
   const curved = c.param === 'tt_level' && c.against === 'meta' && /^laser\w*[Pp]ower/.test(c.metaKey || '') && sel.length > 3, sat = curved && c.trendCurve !== 'line' ? fitSaturation(xs, vs) : null;
   const peak = stats && !zero && !sat && !curved && c.against !== 'time' && c.trendCurve !== 'line' ? fitPeak(xs, vs, c.trendWeighted !== false ? bars : []) : null;
-  return { keys, settings, pts, sel, stats, zero, curved, sat, peak, reg: stats && stats.slope !== null && !sat?.saturates && !peak?.found ? stats : null, otherUnit, twice: c.sel ? 0 : pts.filter((q) => q.again && !sel.includes(q)).length, out: c.sel ? 0 : pts.filter((q) => q.out && !q.again && !sel.includes(q)).length, left: c.sel ? 0 : pts.filter((q) => !q.again && !q.out && !sel.includes(q)).length };
+  return { keys, settings, pts, sel, stats, zero, curved, sat, peak, reg: stats && stats.slope !== null && !sat?.saturates && !peak?.found ? stats : null, otherUnit, twice: c.sel ? 0 : pts.filter((q) => q.again && !sel.includes(q)).length, out: pts.filter((q) => q.out && !q.again && !sel.includes(q)).length, left: c.sel ? 0 : pts.filter((q) => !q.again && !q.out && !sel.includes(q)).length };
 }
 // Names for the window: what the run is, and its start or detector where two would read the same.
 export function namesOf(ids) {

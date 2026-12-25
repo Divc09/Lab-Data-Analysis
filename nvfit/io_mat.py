@@ -750,23 +750,13 @@ def _reduce_new_format_values(data, nsteps: int) -> tuple[np.ndarray, np.ndarray
         raise ValueError("data.values must be a 1D or 2D object array")
     if values.shape[0] < nsteps:
         raise ValueError("data.values has fewer rows than scanInfo.nSteps")
-    values = values[:nsteps] if values.ndim == 1 else values[:nsteps, :]
-
-    iterations = np.asarray(getattr(data, "iteration", []), dtype=float).ravel()
-    iter_capacity = int(values.shape[1]) if values.ndim == 2 else 1
-    # Data.failedPoints is the retry count of a collection that then succeeded (experiment.m getData
-    # errors out on a real failure and stores nothing), so a nonzero entry is still a valid point.
-
     ref, sig = _cell_pairs(values)
-    its = np.full(nsteps, np.nan)
-    its[: min(nsteps, iterations.size)] = iterations[:nsteps]
+    keep = _acquired_cell_mask(values, getattr(data, "iteration", []), ref)[:nsteps]
+    ref, sig = ref[:nsteps], sig[:nsteps]
+    iter_capacity = int(values.shape[1]) if values.ndim == 2 else 1
     if values.ndim == 1:
-        keep = np.isfinite(ref) & ~(np.isfinite(its) & (its <= 0))
         reference, signal = np.where(keep, ref, np.nan), np.where(keep, sig, np.nan)
     else:
-        # Cells beyond a row's recorded iteration count are not part of the run yet.
-        limit = np.where(np.isfinite(its) & (its > 0), np.minimum(iter_capacity, np.nan_to_num(its)), iter_capacity).astype(int)
-        keep = np.isfinite(ref) & (np.arange(values.shape[1])[None, :] < limit[:, None])
         count = keep.sum(axis=1)
         with np.errstate(invalid="ignore", divide="ignore"):
             reference = np.where(count > 0, np.where(keep, ref, 0.0).sum(axis=1) / count, np.nan)
@@ -815,6 +805,45 @@ def _cell_pairs(values: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     return ref, sig
 
 
+def _acquired_cell_mask(values: np.ndarray, iterations: object, reference: np.ndarray | None = None) -> np.ndarray:
+    """Finite raw pairs within the recorded acquisition progress.
+
+    ``Data.failedPoints`` is the number of retries *before a successful*
+    collection, not a validity flag. An exhausted retry stores no point.
+    Respect explicit zero/nonfinite progress and unacquired trailing cells;
+    old files without recognizable progress still use finite raw pairs.
+    """
+    if values.ndim < 1:
+        return np.zeros(values.shape, dtype=bool)
+    acquired = np.isfinite(_cell_pairs(values)[0] if reference is None else reference)
+    progress = np.asarray(iterations, dtype=float)
+    positive = np.isfinite(progress) & (progress > 0)
+    if progress.shape == values.shape:
+        return acquired & positive
+    # With repeated acquisitions the last dimension is the iteration; one
+    # count is stored for each spatial/parameter point, even on a 2D map.
+    if values.ndim > 1 and progress.shape == values.shape[:-1]:
+        return acquired & positive[..., None] & (np.arange(values.shape[-1]) < progress[..., None])
+    if progress.size == values.shape[0] and values.ndim <= 2:
+        rows = progress.ravel()
+        valid = np.isfinite(rows) & (rows > 0)
+        if values.ndim == 2:
+            return acquired & valid[:, None] & (np.arange(values.shape[1]) < rows[:, None])
+        return acquired & valid
+    if progress.size == 1:
+        return acquired & bool(positive.flat[0])
+    return acquired
+
+
+def _retry_summary(data: object, acquired: np.ndarray) -> dict[str, int]:
+    """Count successful retried cells/attempts separately from data validity."""
+    failed = np.asarray(getattr(data, "failedPoints", []), dtype=float)
+    if failed.shape != acquired.shape:
+        return {}
+    retries = failed[acquired & np.isfinite(failed) & (failed > 0)]
+    return {"retried_raw_points": int(retries.size), "successful_retry_count": int(retries.sum())}
+
+
 def _extract_complete_iteration_contrast_stats(
     data,
     nsteps: int,
@@ -822,10 +851,10 @@ def _extract_complete_iteration_contrast_stats(
     values = np.asarray(getattr(data, "values", None), dtype=object)
     if values.ndim != 2 or values.shape[0] < nsteps:
         return None, None, None, None, None, None, {"complete_iterations": 0}
-    # Nonzero Data.failedPoints entries are retry counts of successful collections, not failures.
     all_ref, all_sig = _cell_pairs(values)
-    reference, signal = all_ref[:nsteps, :].copy(), all_sig[:nsteps, :].copy()
-    valid = np.isfinite(reference)
+    valid = _acquired_cell_mask(values, getattr(data, "iteration", []), all_ref)[:nsteps]
+    reference = np.where(valid, all_ref[:nsteps], np.nan)
+    signal = np.where(valid, all_sig[:nsteps], np.nan)
     with np.errstate(divide="ignore", invalid="ignore"):
         contrast = np.where(valid & (reference != 0), (reference - signal) / reference, np.nan)
 
@@ -1162,20 +1191,9 @@ def _load_param_grid_stage_scan(
         x_axis = np.arange(nx, dtype=float)
         y_axis = np.arange(ny, dtype=float)
 
-    signal = np.full((ny, nx), np.nan, dtype=float)
-    reference = np.full((ny, nx), np.nan, dtype=float)
-    # Nonzero Data.failedPoints entries are retry counts of successful collections, not failures.
-    iterations = np.asarray(getattr(data, "iteration", []), dtype=float)
-    has_grid_iterations = iterations.shape == (ny, nx)
-    for iy in range(ny):
-        for ix in range(nx):
-            if has_grid_iterations and (not np.isfinite(iterations[iy, ix]) or iterations[iy, ix] <= 0):
-                continue
-            pair = np.asarray(values[iy, ix], dtype=float).ravel()
-            if pair.size < 2 or not np.isfinite(pair[0]) or not np.isfinite(pair[1]):
-                continue
-            reference[iy, ix] = float(pair[0])
-            signal[iy, ix] = float(pair[1])
+    reference, signal = _cell_pairs(values)
+    acquired = _acquired_cell_mask(values, getattr(data, "iteration", []), reference)
+    reference, signal = np.where(acquired, reference, np.nan), np.where(acquired, signal, np.nan)
 
     signal_flat = signal.reshape(-1)
     reference_flat = reference.reshape(-1)
@@ -1187,6 +1205,8 @@ def _load_param_grid_stage_scan(
         "scan_axes": list(axis_names),
         "rf_frequency_ghz": _safe_float_attr(params, "RFFrequency"),
         "detector_id": detector_id,
+        "acquired_raw_points": int(acquired.sum()),
+        **_retry_summary(data, acquired),
     }
     return _finalize_trace(
         mat_path=mat_path,
@@ -1221,27 +1241,7 @@ def _snapshot_detector_data(data: object, detector_id: str) -> SimpleNamespace:
 def _snapshot_acquired_cell_count(data: object) -> int:
     """Count finite raw cells that acquisition progress marks as acquired."""
     values = np.asarray(getattr(data, "values", None), dtype=object)
-    if values.ndim not in (1, 2):
-        return 0
-    iterations = np.asarray(getattr(data, "iteration", []), dtype=float)
-    failed = np.asarray(getattr(data, "failedPoints", np.zeros(values.shape, dtype=int)))
-    acquired = np.isfinite(_cell_pairs(values)[0])
-    if failed.shape == values.shape:
-        acquired &= failed.astype(float) == 0
-    if iterations.shape == values.shape:
-        acquired &= np.isfinite(iterations) & (iterations > 0)
-    elif iterations.size == values.shape[0]:
-        rows = iterations.ravel()
-        row_ok = np.isfinite(rows) & (rows > 0)
-        if values.ndim == 2:
-            limit = np.where(row_ok, np.nan_to_num(rows), 0).astype(int)
-            acquired &= row_ok[:, None] & (np.arange(values.shape[1])[None, :] < limit[:, None])
-        else:
-            acquired &= row_ok
-    elif iterations.size == 1:
-        first = iterations.ravel()[0]
-        acquired &= bool(np.isfinite(first) and first > 0)
-    return int(np.count_nonzero(acquired))
+    return int(_acquired_cell_mask(values, getattr(data, "iteration", [])).sum())
 
 
 def _is_time_trace_snapshot(raw: dict[str, Any]) -> bool:
@@ -1453,8 +1453,11 @@ def _load_snapshot_run(
     analysis_dim = _safe_int_attr(analysis, "dimension") if analysis is not None else None
     if analysis_dim is not None:
         metadata["analysis_dimension"] = analysis_dim
-    acquired_raw_points = _snapshot_acquired_cell_count(data)
+    values = np.asarray(getattr(data, "values", None), dtype=object)
+    acquired = _acquired_cell_mask(values, getattr(data, "iteration", []))
+    acquired_raw_points = int(acquired.sum())
     metadata["acquired_raw_points"] = acquired_raw_points
+    metadata.update(_retry_summary(data, acquired))
     if analysis_dim == 2 and acquired_raw_points == 0:
         run_status = str(metadata.get("run_status") or metadata.get("progress_status") or "")
         error_identifier = str(metadata.get("acquisition_error_identifier") or "")
@@ -1525,6 +1528,13 @@ def _load_snapshot_run(
                 series_label = value_label or "Contrast"
 
             if analysis_dim == 2 and selected_z is not None and signal_z is not None and ref_z is not None:
+                # Stored averages of incomplete checkpoints may include padded
+                # cells. Only apply the raw mask when the grids align exactly.
+                grid_acquired = acquired.any(axis=-1) if acquired.ndim == 3 else acquired
+                if grid_acquired.shape == selected_z.shape == signal_z.shape == ref_z.shape:
+                    selected_z = np.where(grid_acquired, selected_z, np.nan)
+                    signal_z = np.where(grid_acquired, signal_z, np.nan)
+                    ref_z = np.where(grid_acquired, ref_z, np.nan)
                 metadata["analysis_source"] = "average_exports"
                 return _finalize_trace(
                     mat_path=mat_path,
@@ -1547,6 +1557,11 @@ def _load_snapshot_run(
                 raw_x_label_use = x_label_use
                 x_axis, x_label_use = _physical_dd_axis_if_needed(exp_type, x_axis, x_label_use, metadata)
                 y_series = y_axis if mode != "difference" else (ref_y - signal_y)
+                row_acquired = acquired.any(axis=1) if acquired.ndim == 2 else acquired
+                if row_acquired.shape == signal_y.shape == ref_y.shape == y_series.shape:
+                    signal_y = np.where(row_acquired, signal_y, np.nan)
+                    ref_y = np.where(row_acquired, ref_y, np.nan)
+                    y_series = np.where(row_acquired, y_series, np.nan)
                 y_sem_use = None
                 contrast_iters_use, signal_iters_use, reference_iters_use, valid_iters_use = _complete_iteration_payload(
                     len(x_axis),

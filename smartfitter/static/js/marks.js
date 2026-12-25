@@ -1,27 +1,42 @@
 // What you think of a run: a star, "left out", a remark. Kept with the app's settings, never in the data file.
 import { call } from './api.js';
 import { S, emit } from './state.js';
-import { h, icon, basename, dirname, runFamily, toast } from './util.js';
+import { h, icon, pathRunKey, toast } from './util.js';
 import { btn, iconBtn, pop, closePop, row, gap } from './ui.js';
 
 let marks = {};
+let anchored = new Map();
 const NONE = { mark: '', remark: '' };
-// The folder's name and the run's: the same on every drive it is copied to, and for a checkpoint and its finished file.
-export const markKey = (path) => `${basename(dirname(path || ''))}/${runFamily(path || '')}`.toLowerCase();
-export const markOf = (path) => marks[markKey(path)] || NONE;
+const identityOf = (path) => (S.files[path]?.info || S.library.peeks[path])?.mark_identity;
+// Prefer the recorded acquisition identity. Until metadata is available, the exact path can recover the mark.
+// If a file is replaced by a different recorded run, never borrow the old run's acquisition key.
+export const markKey = (path) => identityOf(path) || (marks[pathRunKey(path)] ? pathRunKey(path) : anchored.get(pathRunKey(path))) || pathRunKey(path);
+export const markOf = (path) => marks[markKey(path)] || marks[pathRunKey(path)] || NONE;
 export const isStarred = (path) => markOf(path).mark === 'star';
 export const isOut = (path) => markOf(path).mark === 'out';
 export const markable = (path) => !!path && !path.startsWith('combined:');
-export const starredRuns = () => Object.values(marks).filter((m) => m.mark === 'star' && m.path).sort((a, b) => b.at - a.at).map((m) => m.path);
+export const starredRuns = () => Object.entries(marks).filter(([key, m]) => !key.startsWith('legacy:') && m.mark === 'star' && m.path && (!identityOf(m.path) || markKey(m.path) === key || key === pathRunKey(m.path))).map(([, m]) => m).sort((a, b) => b.at - a.at).map((m) => m.path);
 export const markWords = (path) => { const m = markOf(path); return [m.mark === 'star' && 'starred', m.mark === 'out' && 'left out', m.remark].filter(Boolean).join(' '); };
-export function takeMarks(all) { marks = all || {}; }
+export function takeMarks(all) {
+  marks = all || {}; anchored = new Map();
+  for (const [key, m] of Object.entries(marks)) if (key.startsWith('run:') && m.path) {
+    const path = pathRunKey(m.path);
+    anchored.set(path, anchored.has(path) ? null : key); // ambiguous when a path has been reused
+  }
+}
 export async function loadMarks() { takeMarks(await call('marks_read', {}, { quiet: true }).catch(() => ({}))); }
 
 export async function setMarks(paths, patch) {
   const runs = paths.filter(markable).map((path) => ({ key: markKey(path), path, ...patch }));
   if (!runs.length) return;
   const before = marks;
-  marks = { ...marks }; for (const r of runs) marks[r.key] = { ...NONE, at: Date.now() / 1000, ...marks[r.key], ...patch, path: r.path };
+  const next = { ...marks }; for (const r of runs) {
+    const fallback = pathRunKey(r.path);
+    next[r.key] = { ...NONE, ...next[fallback], ...next[r.key], ...patch, at: Date.now() / 1000, path: r.path };
+    if (fallback !== r.key) delete next[fallback];
+    if (!next[r.key].mark && !next[r.key].remark) delete next[r.key];
+  }
+  takeMarks(next);
   emit();
   try { takeMarks(await call('marks_set', { runs })); } catch { takeMarks(before); }
   emit();
