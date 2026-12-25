@@ -4,6 +4,7 @@ import { call } from './api.js';
 import { h, icon, fmt, fmtDate, fmtTime, typeName, basename, dirname } from './util.js';
 import { btn, line, facts, note, wrong, waits, row, gap, part, head, more, typed, table } from './ui.js';
 import { copyText } from './export.js';
+import { markOf, markable, remarkPop } from './marks.js';
 import { historyOf, slipText, openRunHistory, historyFacts } from './runhistory.js';
 import { doseOf, doseFacts } from './lightdose.js';
 import { hasColour, loadColour, colourText, openColour } from './colourshift.js';
@@ -35,7 +36,8 @@ function pulses(f) { const s = sequenceOf(f); return s ? part(head('Pulse sequen
 function sample(f) {
   const s = (f.sample ||= {}), field = (key, label, o = {}) => line(label, typed(s[key] ?? '', (v) => { commit('sample'); s[key] = v; emit('insp'); }, { width: 190, ...o }));
   const words = h('textarea', { class: 'u-area', rows: 3, placeholder: 'Your notes', 'aria-label': 'Your notes', onchange: (e) => { commit('sample'); s.notes = e.target.value; }, onkeydown: (e) => { if (!e.ctrlKey && !e.metaKey) e.stopPropagation(); } }, s.notes || '');
-  return part('Sample', field('id', 'Name'), field('condition', 'Condition'), field('power', 'Power'), field('date', 'Date', { placeholder: 'YYYY-MM-DD' }), words, note('Kept in the session and written into saved results. The data file is not changed.'));
+  return part('Sample', field('id', 'Name'), field('condition', 'Condition'), field('power', 'Power'), field('date', 'Date', { placeholder: 'YYYY-MM-DD' }), words, note('Kept in the session and written into saved results. The data file is not changed.'),
+    markable(f.path) ? row(h('span', { class: 'u-label' }, markOf(f.path).remark ? `Remark: ${markOf(f.path).remark}` : 'A remark stays with the run, also without a session.'), gap(), btn(markOf(f.path).remark ? 'Change' : 'Write one', (e) => remarkPop(e.currentTarget, [f.path]), { title: 'Shown in the run list and found by the search (R)' })) : null);
 }
 // One saved value: long texts and paths get a line of their own, numbers lose the noise behind their last real digit.
 function said(k, v) {

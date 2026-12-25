@@ -161,11 +161,11 @@ function plotSection(f) {
 
 function drawPlot(f, now = false) {
   const el = plotDiv();
-  const k = kindOf(f);
+  const k = kindOf(f), wide = el.clientWidth, high = el.clientHeight;
   let fig;
   if (k === '1d') fig = figure1D(f);
   else if (k === 'tt') fig = figureTT(f);
-  else fig = dressMap(figureMaps(f, shownOverlay(f)), f, el.clientWidth || 900, el.clientHeight || 700);
+  else fig = dressMap(figureMaps(f, shownOverlay(f)), f, wide || 900, high || 700);
   if (!fig) return;
   const pk = fig.fftPeak, sampling = fftAvailability(f), spectrum = k !== '1d' || !f.layers.fft ? '' : !sampling.ok ? `No FFT: ${sampling.reason}` : pk && Number.isFinite(pk.f) ? `FFT peak at ${fmt(pk.f, 5)} ${pk.unit || ''}` : '';
   const words = asSaved() ? {} : onScreen(fig, f, { map: k === '2d', alone: comparisonFiles(f).length < 2 });
@@ -181,10 +181,13 @@ function drawPlot(f, now = false) {
       return;
     }
     plotPending = false;
+    if (k === '2d' && (el.clientWidth !== wide || el.clientHeight !== high)) { drawPlot(f, true); return; } // the maps were laid out for another size, or before the card had one
     Object.assign(fig.layout, { width: el.clientWidth, height: el.clientHeight }); // left out, Plotly may keep the size of an earlier draw
     if (k !== '2d') autoPlace(fig, el.clientWidth, el.clientHeight); else { placePanels(fig, el.clientWidth, el.clientHeight); forgetConstraints(el); }
     // The double-click editor owns all text: native editing steals its second click and prints hints on empty titles.
-    const before = k === '2d' ? null : snapshot(el);
+    const before = k === '2d' ? null : snapshot(el), lies = (data) => (data || []).find((t) => t.colorbar)?.colorbar.orientation || 'v';
+    // A colour scale that is turned keeps the numbers of the upright one, and Plotly then takes that much room from the maps.
+    if (k === '2d' && lies(el.data) !== lies(fig.data)) el.querySelectorAll('g.colorbar').forEach((g) => g.remove());
     Plotly.react(el, fig.data, fig.layout, plotConfig({ edits: { ...plotConfig().edits, titleText: false, axisTitleText: false, legendText: false } }));
     bindPlot(el);
     if (k === '2d') stopGlide(el); else if (land(el, f.path, { cards: true })) stopGlide(el); else glide(el, before); // within the list one curve runs into the next
