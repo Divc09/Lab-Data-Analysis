@@ -372,8 +372,12 @@ class Api:
     @core.plain_endpoint
     def clipboard_image(self, data: str) -> bool:
         """Put a PNG on the Windows clipboard (used when the browser clipboard is unavailable)."""
-        tmp = Path(tempfile.gettempdir()) / "smartfitter_clip.png"
-        tmp.write_bytes(base64.b64decode(data.split(",", 1)[-1]))
+        with tempfile.TemporaryDirectory(prefix="smartfitter_", ignore_cleanup_errors=True) as folder:
+            return self._put_image(Path(folder) / "clip.png", base64.b64decode(data.split(",", 1)[-1]))
+
+    @staticmethod
+    def _put_image(tmp: Path, png: bytes) -> bool:
+        tmp.write_bytes(png)
         if sys.platform == "darwin":
             subprocess.run(["osascript", "-e", f'set the clipboard to (read (POSIX file "{tmp}") as «class PNGf»)'],
                            check=True, capture_output=True)

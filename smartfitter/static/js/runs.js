@@ -18,7 +18,7 @@ import { plotWindow } from './plotwindow.js';
 import { currentFigure } from './analyze.js';
 
 let root = null, box = null, focusOn = null, anchorAt = null;
-const scrolls = {}; // folder -> how far its list is scrolled
+const scrolls = {}; // folder -> { top, key, off }: how far its list is scrolled, and which row stood at the top
 export const nameOf = (p, info = infoOf(p)) => (S.ui.fileNames === 'file' ? basename(p).replace(/\.mat$/i, '') : runName(p, info));
 const keep = () => S.library.folder || '';
 
@@ -193,7 +193,7 @@ const um = (v) => `${v.map((x) => `${x >= 0 ? '+' : '−'}${Math.abs(x).toFixed(
 function groupRow({ group: g, kids }) {
   const l = S.library, open = !!l.rehoneOpen?.[g.path], r = g.result, final = lastOf(g, 'XY') || g.files[g.files.length - 1], bad = r?.why && r.why !== 'converged';
   const flip = () => { l.rehoneOpen = { ...l.rehoneOpen, [g.path]: !open }; renderRuns(); };
-  return h('div', { class: `run group ${open ? 'open' : ''}`, tabindex: '0', title: `${g.path}\n${g.files.length} scans${xyz(r?.final) ? `, final position ${r.final.map((x) => x.toFixed(3)).join(', ')} µm` : ''}${kids.length < g.files.length ? `\n${kids.length} of them match the filter` : ''}`,
+  return h('div', { class: `run group ${open ? 'open' : ''}`, 'data-group': g.path, tabindex: '0', title: `${g.path}\n${g.files.length} scans${xyz(r?.final) ? `, final position ${r.final.map((x) => x.toFixed(3)).join(', ')} µm` : ''}${kids.length < g.files.length ? `\n${kids.length} of them match the filter` : ''}`,
     onkeydown: (e) => { if ((e.key === 'ArrowRight' && !open) || (e.key === 'ArrowLeft' && open)) { e.preventDefault(); flip(); } else keys(e); },
     onclick: (e) => { if (!e.target.closest('button')) openRehone(g); },
     oncontextmenu: (e) => { e.preventDefault(); menuAt(e, 'group-menu', [{ label: 'Final map and Z scan', ic: 'zoom', run: () => openRehone(g) }, { label: open ? 'Hide the steps' : 'List every step', ic: 'iters', run: flip }, { label: 'Open this folder', ic: 'folder', run: () => lib.openFolder(g.path) }, { label: 'Show in its folder', ic: 'export', run: () => call('reveal', { path: g.path }) }]); } },
@@ -215,6 +215,32 @@ async function openRehone(g) {
 }
 
 // ---- the column
+// A long list holds an empty place for each row far from view; the row is built when it comes near, or gets the focus.
+const near = typeof IntersectionObserver === 'undefined' ? null : new IntersectionObserver((all) => all.forEach((e) => { if (e.isIntersecting) e.target.fill?.(); }), { rootMargin: '500px 0px' });
+function place(x) {
+  const path = x.file?.path, make = () => (x.group ? groupRow(x) : runRow(x));
+  if (!near || path === S.primary) return make();
+  const el = h('div', { class: 'run', tabindex: '0', role: 'option', 'data-path': path, 'data-group': x.group?.path, 'aria-label': path ? nameOf(path) : 'Rehone', onfocus: () => el.fill()?.focus({ preventScroll: true }) });
+  el.fill = () => { near.unobserve(el); if (!el.isConnected) return null; const row = make(); el.replaceWith(row); return row; };
+  return el;
+}
+function fillSeen() { // the rows in view, at once
+  const top = box.scrollTop - 200, end = box.scrollTop + box.clientHeight + 200, rows = [...box.querySelectorAll('.run')], y = (el) => el.offsetTop - box.offsetTop;
+  let a = 0, b = rows.length; while (a < b) { const m = (a + b) >> 1; if (y(rows[m]) + rows[m].offsetHeight < top) a = m + 1; else b = m; }
+  const now = []; for (let i = a; i < rows.length && y(rows[i]) < end; i++) now.push(rows[i]);
+  now.forEach((el) => el.fill?.());
+  for (const el of rows) if (el.fill && el.isConnected) near.observe(el);
+}
+const keyOf = (el) => el.dataset.path || el.dataset.group;
+function rememberPlace(list) {
+  const top = list.scrollTop, y = (el) => el.offsetTop - list.offsetTop, at = top > 0 ? [...list.querySelectorAll('.run')].find((el) => y(el) + el.offsetHeight > top) : null;
+  scrolls[list.dataset.folder] = { top, key: at && keyOf(at), off: at ? y(at) - top : 0 };
+}
+function backToPlace() {
+  const was = scrolls[keep()]; if (!was?.top) return fillSeen();
+  const el = was.key && [...box.querySelectorAll('.run')].find((r) => keyOf(r) === was.key);
+  box.scrollTop = el ? el.offsetTop - box.offsetTop - was.off : was.top; fillSeen();
+}
 function emptyWords(seen) {
   const l = S.library, here = l.listing;
   if (!here) return h('div', { class: 'runs-none' }, h('p', {}, 'Choose the folder with your runs, or drop .mat files anywhere on the window.'), btn('Choose folder…', lib.chooseFolder, { kind: 'main' }));
@@ -233,7 +259,7 @@ export function renderRuns(el = root) {
   if (!el) return;
   root = el;
   const l = S.library, here = l.listing, side = !['analyze', 'home'].includes(S.view), narrow = side || runsNarrow(), held = el.contains(document.activeElement) ? document.activeElement : null, heldPath = held?.closest('.run')?.dataset.path, wasList = box;
-  if (wasList?.clientHeight > 0 && wasList.dataset.folder) scrolls[wasList.dataset.folder] = wasList.scrollTop;
+  if (wasList?.clientHeight > 0 && wasList.dataset.folder) rememberPlace(wasList);
   el.className = `runs ${narrow ? 'narrow' : ''} as-${S.ui.libView}`;
   if (side) { // other pages: the open runs only, to click or to drag onto the page
     box = h('div', { class: 'runs-list', role: 'listbox', 'aria-label': 'Open runs' }, byAcquisition(Object.keys(S.files)).reverse().map((p) => runRow({ file: lib.listedFile(p) || { path: p } })));
@@ -242,7 +268,7 @@ export function renderRuns(el = root) {
   const seen = lib.listRows(), words = l.filter?.trim(), found = words ? optionsFor(words, 4) : [], anyFilter = lib.filtered(), folders = subfolders(here), first = here && !here.files.length;
   box = h('div', { class: 'runs-list', role: 'listbox', 'aria-label': 'Runs', 'data-folder': keep() },
     found.length ? [h('h4', {}, 'Options'), found.map((o) => h('button', { type: 'button', class: 'run-option', onclick: () => { o.run(); }, onkeydown: keys }, h('span', {}, o.label), o.sub ? h('small', {}, o.sub) : null, o.kbd ? h('kbd', {}, o.kbd) : null)), seen.rows.length ? h('h4', {}, 'Runs') : null] : null,
-    first ? folders : null, seen.rows.map((x) => (x.day ? h('h4', {}, x.day) : x.group ? groupRow(x) : runRow(x))), emptyWords(seen),
+    first ? folders : null, seen.rows.map((x) => (x.day ? h('h4', {}, x.day) : place(x))), emptyWords(seen),
     seen.elsewhere.length ? [here ? h('h4', {}, 'From other folders') : null, seen.elsewhere.map((p) => { if (!l.peeks[p]) lib.requestPeeks([p]); return runRow({ file: { path: p } }); })] : null,
     !first && !words ? folders : null);
   mount(el, h('header', {},
@@ -251,6 +277,6 @@ export function renderRuns(el = root) {
   anyFilter && here ? h('p', { class: 'runs-count' }, `${seen.shown} of ${seen.total}`, h('button', { type: 'button', onclick: () => { lib.clearFilter(); const s = document.getElementById('lib-filter'); if (s) s.value = ''; } }, 'Clear')) : null,
   box,
   picked.size ? h('div', { class: 'runs-picked' }, h('b', {}, `${picked.size} chosen`), btn('Compare', lib.comparePicked, { kind: 'main', title: 'Lay them over each other, oldest first' }), iconBtn('close', 'Choose none', () => { picked.clear(); renderRuns(); }, { size: 13 })) : null);
-  box.scrollTop = scrolls[keep()] || 0;
+  backToPlace();
   if (heldPath) box.querySelector(`.run[data-path="${CSS.escape(heldPath)}"]`)?.focus({ preventScroll: true });
 }

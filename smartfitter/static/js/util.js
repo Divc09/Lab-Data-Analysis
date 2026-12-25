@@ -123,19 +123,16 @@ export function fmtCounts(v) {
   return Number(v.toPrecision(4)).toString();
 }
 // Times are 24-hour everywhere, like the stamps in the file names and the plot axes.
-export function fmtTime(sec) {
-  const d = new Date(sec * 1000);
-  return d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
-}
+// One formatter for all: making one takes longer than formatting a hundred dates with it.
+const clock = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit' }), monthDay = new Intl.DateTimeFormat([], { month: 'short', day: 'numeric' });
+const inWords = (format, sec) => { const d = new Date(sec * 1000); return Number.isFinite(d.getTime()) ? format.format(d) : 'Invalid Date'; };
+export const fmtTime = (sec) => inWords(clock, sec);
 // "2026-12-17 01:41:05" (local): sorts as text and spreadsheets read it as a time.
 export function fmtStamp(sec) {
   const d = new Date(sec * 1000), two = (v) => String(v).padStart(2, '0');
   return Number.isFinite(d.getTime()) ? `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())}` : '';
 }
-export function fmtDate(sec) {
-  const d = new Date(sec * 1000);
-  return d.toLocaleDateString([], { month: 'short', day: 'numeric' });
-}
+export const fmtDate = (sec) => inWords(monthDay, sec);
 export const basename = (p) => (p || '').split(/[\\/]/).pop();
 // File names without the "_…" parts that all of them end in (and, with `both`, start with): 1218_0238_Dry1… and
 // 1218_0240_DBLK1… for two long names that differ in one word.

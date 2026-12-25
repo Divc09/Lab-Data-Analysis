@@ -45,5 +45,5 @@ body.dragging { user-select: none; cursor: grabbing; } .take-back { outline: 2px
 .drop-hot { outline: 2.5px dashed var(--key); outline-offset: -5px; } .drop-hot::after { content: attr(data-drop-label); position: absolute; left: 50%; top: 14px; z-index: 5; translate: -50% 0; padding: 6px 14px; border-radius: 14px; background: var(--key); color: var(--onKey); font-weight: 500; white-space: nowrap; pointer-events: none; }
 
 /* spacing */
-#app[data-density=compact] { font-size: 12.5px; } #app[data-density=compact] .u-line { min-height: 26px; } #app[data-density=compact] .u-part { gap: 5px; } #app[data-density=compact] .run { padding-block: 3px; }
-#app[data-density=roomy] .u-line { min-height: 35px; } #app[data-density=roomy] .u-part { gap: 12px; } #app[data-density=roomy] .run { padding-block: 9px; }
+#app[data-density=compact] { font-size: 12.5px; } #app[data-density=compact] .u-line { min-height: 26px; } #app[data-density=compact] .u-part { gap: 5px; }
+#app[data-density=roomy] .u-line { min-height: 35px; } #app[data-density=roomy] .u-part { gap: 12px; }
