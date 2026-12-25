@@ -50,33 +50,38 @@ Next time, just `cd Lab-Data-Analysis`, `source .venv/bin/activate`, and `python
 
 To update: `git pull`, then `python -m pip install -r requirements.txt`.
 
-## SmartFitter v2 (new interface)
+## SmartFitter 3 (the interface)
 
-`smartfitter/` is a new desktop interface built on the same `nvfit` loaders, fits, spot detection, map overlays and batch pipeline. SmartFitter v2 is now the default app: `python -m nvfit.gui_app` and `Launch SmartFitter.vbs` start it. The original Qt app is deprecated and kept for reference; start it with `python -m nvfit.gui_app --legacy`.
+`smartfitter/` is the desktop interface built on the `nvfit` loaders, fits, spot detection, map overlays and batch pipeline. `Launch SmartFitter.vbs` and `python -m nvfit.gui_app` start it. The original Qt app is deprecated and kept for reference; start it with `python -m nvfit.gui_app --legacy`.
+
+The first start offers a short tour on simulated practice runs. It can be skipped, and started again from the ⋯ menu at the top right.
 
 Launch it:
 
 - Double-click **SmartFitter** on the desktop or in the Start menu. Create those shortcuts once with `.venv\Scripts\python.exe -m smartfitter.install` (add `--associate` to put SmartFitter in the "Open with" list for `.mat` files; `--remove` undoes both).
 - Or run `python -m smartfitter [files...]`. A second launch hands its files to the window that is already open.
 
-Workspaces:
+The window has the runs of a folder on one side, the plot in the middle with small pictures below it, and a column of tools on the other side. Every part can be moved, resized or hidden, and **Customize** (⋯ menu) sets themes, layout, shortcuts and plot defaults.
 
-- **Analyze**: 1D experiments (fit, residuals, iterations, SEM band, envelope, signal/reference right axis, FFT, pinned points, measure, box-select exclusion), time traces (stacked detectors, decay fit, rolling mean, A/B window statistics, retries/events, Lomb–Scargle periodogram), and 2D maps (physical or square pixels, axis swap, colormaps/limits/log, linecuts, spot detection and detector comparison, RGB overlays).
-- **Plot editing**: double-click a title or axis label to retype it, drag the legend or results box, double-click a legend entry to restyle a series, or use the full editor (series, legend, axes and ticks, results lines, added text/lines/regions, presets, save as default).
-- **Compare**: overlay files with normalization, fit them all, and plot a fitted value against time, file order, or a number in the file name.
-- **Figure**: multi-panel figures at slide or journal size; copy, SVG, PNG or PDF.
-- **Batch**: runs `nvfit.pro_batch` with live progress and a filterable table.
+Pages:
 
-Watch a folder from the Library to see new files and checkpoint updates as they are saved. Keyboard shortcuts match the original app (Ctrl+O, Ctrl+Shift+O, Ctrl+K, Ctrl+F, Ctrl+Shift+F, Ctrl+S, Ctrl+Shift+S, Ctrl+Alt+O, Ctrl+Z, Ctrl+Y, Ctrl+Shift+C, Ctrl+Home, Alt+1–7, Alt+Down / Alt+Up, Esc).
+- **Analyze**: 1D experiments (fit, residuals, iterations, error bands, FFT, pinned points, range handles on the plot), time traces (stacked detectors, decay fit, window statistics, periodogram), and 2D maps (line cuts beside the map, spot detection, detector comparison, overlays; a map is never stretched).
+- **Compare**: runs over each other with normalization, fits of all of them, the settings that differ between them, and any fitted value against time or a recorded setting.
+- **Figure**: several plots on a slide or paper page at its true size; copy, SVG, PNG or PDF.
+- **Day**: everything measured on one day, by kind of run or by particle.
+- **Stacks**: maps at several heights or times: follows a spot through them and measures drift.
+- **AutoFind**: what an automatic particle search did, from its log and scans.
+- **Batch**: fits a folder with `nvfit.pro_batch`, with every fit as a picture and one table of values.
+
+Ctrl+K finds any run, option or command. `?` lists the shortcuts, which can be changed. In the run list, S stars a run, X leaves it out of averages and trends, and R writes a remark; these are kept in `%APPDATA%\SmartFitter\marks.json`, never in the data files.
 
 The Day page lists what a folder holds in the order it was measured, by experiment type or by particle. In a folder with `Rehone_*` runs, **Drift between re-hones** plots how far each particle had moved (x, y, z in µm, commanded stage coordinates) and how much it typically moves in 15 min, an hour or longer.
 
-Library:
+Run list:
 
-- Drag the edges of the library and inspector panels to resize them. Double-click a handle to reset its width.
-- Alt+Down / Alt+Up open the next or previous file in the filtered list.
-- Click the folder name to list recent folders.
-- "Refit on update" re-runs the fit when a watched checkpoint file changes.
+- Drag the edges of a panel to resize it. Double-click an edge to reset its width.
+- Alt+Down / Alt+Up open the next or previous run in the filtered list.
+- Click the folder name for other folders, and to watch the open one for new files and checkpoint updates.
 
 Compare:
 

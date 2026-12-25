@@ -1,4 +1,4 @@
-"""Start SmartFitter v2:  python -m smartfitter [files...] [--browser] [--port N]
+"""Start SmartFitter:  python -m smartfitter [files...] [--browser] [--port N]
 
 Opens a native desktop window (pywebview / WebView2). If that is unavailable it
 falls back to a chromeless Microsoft Edge app window. A second launch hands its
@@ -80,7 +80,7 @@ def _edge() -> str | None:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="SmartFitter v2")
+    parser = argparse.ArgumentParser(description="SmartFitter")
     parser.add_argument("files", nargs="*")
     parser.add_argument("--browser", action="store_true", help="Serve only and open the default browser (development).")
     parser.add_argument("--serve", action="store_true", help="Serve only, do not open any window.")

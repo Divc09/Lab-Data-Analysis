@@ -309,7 +309,7 @@ class Api:
 
         doc = json.loads(Path(path).read_text(encoding="utf-8"))
         if doc.get("format") != "smartfitter-session":
-            raise ValueError("Not a SmartFitter v2 session file.")
+            raise ValueError("Not a SmartFitter session file.")
         moved, changed = {}, []
         for src, desc in (doc.get("sources") or {}).items():
             found, was_changed = resolve_source(desc, path)
