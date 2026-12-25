@@ -1,7 +1,7 @@
 // Main Analyze comparison controls; presentation belongs to the primary plot, not the source files.
-import { S, emit, commit, comparable, detLabel, syncOverlay, currentResult, byAcquisition, acquisitionTime } from './state.js';
-import { runName } from './names.js';
-import { h, clone, toast, fmt, fmtStamp, twinWord } from './util.js';
+import { S, emit, commit, comparable, detLabel, syncOverlay, currentResult, byAcquisition } from './state.js';
+import { runName, distinguishRunLabels } from './names.js';
+import { h, clone, toast, fmt, basename } from './util.js';
 import { SERIES_SCALES, paletteColors, cycleColor, rampColor, baseStyle, resultLines, openRange } from './plotstyle.js';
 import { displayValue, unitScale, parameterUnit } from './unitdisplay.js';
 
@@ -17,9 +17,9 @@ export function comparisonFiles(f) {
 // The name in legends, on the screen and in what is saved: what the run is, or its file name if names are shown that way.
 // Two runs that read the same are told apart by their time, a finished run and its checkpoint by that word.
 function givenName(f, o) {
-  const stem = o.info.name.replace(/\.mat$/i, ''); if (S.ui?.fileNames !== 'short') return stem;
-  const name = runName(o.path, o.info), twins = comparisonFiles(f).filter((x) => x.path !== o.path && runName(x.path, x.info) === name), word = twins.length ? twinWord(o.path, o.info, twins) : null, t = acquisitionTime(o.info, o.path);
-  return word === null ? name : word ? `${name}, ${word}` : Number.isFinite(t) ? `${name}, ${fmtStamp(t / 1000).slice(5, 16)}` : stem;
+  const files = comparisonFiles(f), rows = files.map(x => ({ path: x.path, info: x.info,
+    label: S.ui?.fileNames === 'short' ? runName(x.path, x.info) : basename(x.path).replace(/\.mat$/i, '') }));
+  return distinguishRunLabels(rows)[files.findIndex(x => x.path === o.path)] || runName(o.path, o.info);
 }
 export function filePresentation(f, o) {
   const st = baseStyle(f.style), primary = o.path === f.path;

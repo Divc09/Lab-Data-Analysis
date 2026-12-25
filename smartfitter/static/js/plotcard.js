@@ -4,8 +4,8 @@ import { setMode } from './fitting.js';
 import { h, fmt, toast, tellApart, shortNames } from './util.js';
 import { S, emit, commit, detLabel, errorBars, currentResult } from './state.js';
 import { btn, iconBtn, pick, list, toggle, line, switchLine, more, pop, actions } from './ui.js';
-import { runName } from './names.js';
-import { setUi, panelOpen } from './layout.js';
+import { titleRunLabel } from './runlabels.js';
+import { setUi, panelOpen, mapFocusActive, toggleMapFocus } from './layout.js';
 import { headline } from './headline.js';
 import { baseStyle, MODE_LABEL, friendlyAxis } from './plotstyle.js';
 import { fftAvailability } from './plot1d.js';
@@ -31,7 +31,7 @@ const minus = (v) => String(v).replace('-', '−');
 
 // ---------------------------------------------------------------- above the plot
 const MODES = ['contrast', 'signal', 'reference', 'difference'];
-export const titleOf = (f) => (S.ui.fileNames === 'file' ? f.info.name.replace(/\.mat$/i, '') : runName(f.path, f.info));
+export const titleOf = (f) => titleRunLabel(f.path, f.info);
 
 function about(f) {
   const i = f.info, m = i.metadata || {}, out = [], say = (text, title, care) => text && out.push({ text, title, care });
@@ -96,6 +96,8 @@ export function plotHead(f) {
       modes.length > 1 ? [h('div', { class: 'if-wide' }, pick(modes.map((m) => [m, MODE_LABEL[m]]), f.mode, (m) => setMode(f, m), { label: 'What is plotted' })),
         h('div', { class: 'if-slim' }, list(modes.map((m) => [m, MODE_LABEL[m]]), f.mode, (m) => setMode(f, m), { label: 'What is plotted' }))] : null),
     h('div', { class: 'pc-do' },
+      kindOf(f) === '2d' ? btn(mapFocusActive() ? 'Restore layout' : 'Focus map', toggleMapFocus,
+        { kind: 'line', 'data-map-focus': 'true', on: mapFocusActive(), title: mapFocusActive() ? 'Restore the previous layout (Esc or Ctrl+.)' : 'Expand the map by temporarily hiding surrounding panels (Ctrl+.)' }) : null,
       iconBtn('edit', 'Edit plot: series, axes, text, style\nRight-click for its pages. Double-click a name on the plot to change it in place.', () => { S.editor.open = !S.editor.open; if (S.editor.open) setUi({ showTools: true, panelOpen: true }, { redraw: false }); emit(); },
         { on: S.editor.open, oncontextmenu: (e) => { e.preventDefault(); pop(e.currentTarget, 'editpages', () => actions(editorEntries(f).map(([tab, label]) => ({ label, run: () => { S.editor.open = true; S.editor.tab = tab; emit(); } }))), { cls: 'menu', end: true }); } }),
       iconBtn('table', 'Copy data\nProcessed data, fit and residuals as a table', () => A.copyData(f)),

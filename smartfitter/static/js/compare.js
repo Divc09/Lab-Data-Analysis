@@ -21,7 +21,7 @@ import * as K from './compareset.js';
 
 let runsPlot = null, trendPlot = null, points = [];
 const C = () => S.compare;
-export const hasCompareTrend = () => !!trendPlot?.isConnected && points.length > 0;
+export const hasCompareTrend = () => !!trendPlot?.isConnected && K.countedTrendPoints(points).length > 0;
 export const hasCompareOverlay = () => !!runsPlot?.isConnected && !!runsPlot.figure?.data.length;
 export const saveCompareTrend = () => K.saveCsv(points);
 // As it goes on paper: white, and each run under the name the window gives it.
@@ -64,7 +64,7 @@ export function renderCompare({ main, side, dock }) {
   const alike = set.filter((p, i) => !K.itemPath(p).startsWith('combined:') && set.findIndex((q) => K.itemPath(q) === K.itemPath(p)) === i);
   pageSide(side, 'compare', [
     ['runs', 'Runs', 'compare', () => runsTool(c, set, names, f, follow), { hint: 'Which runs are compared, their colours and fits', badge: set.length, quiet: true }],
-    set.length > 1 ? ['apart', 'Differs', 'process', () => apartTool(alike.map((p) => ({ path: K.itemPath(p), name: names.get(p), color: K.colorOf(p, set.indexOf(p)), on: pointed(p) })), compareFile(set[0]).info.type, (k) => K.trendAgainst(set, k)), { hint: 'The settings that are not the same in all runs' }] : null,
+    set.length > 1 ? ['apart', 'Differs', 'process', () => apartTool(alike.map((p) => ({ path: K.itemPath(p), file: compareFile(p), name: names.get(p), color: K.colorOf(p, set.indexOf(p)), on: pointed(p) })), compareFile(set[0]).info.type, (k) => K.trendAgainst(set, k)), { hint: 'The settings that are not the same in all runs' }] : null,
     ['values', 'Values', 'result', () => valuesTool(c, set, names, t, traces), { hint: 'One value of every run, its mean and trend' }],
     ['together', 'One fit', 'layers', () => togetherTool(c, names), { hint: 'One curve through all runs, with values they share' }],
   ], { above: summary(c, set, names, f, follow, t) });
@@ -207,7 +207,12 @@ function valuesTool(c, set, names, t, traces) {
     t.pts.length ? table(['', bare ? null : [xName ? xName[1] || 'setting' : c.against === 'order' ? 'no.' : 'number', xName?.[0]], u || 'value', '±'].filter((q) => q !== null), t.pts.map((q) => { const [v, e, why] = K.valueAndError(q), i = set.indexOf(q.p), counts = t.sel.includes(q);
       return { cells: [h('span', { class: 't-key', style: `--series:${K.colorOf(q.p, i)}` }, h('i'), names.get(q.p)), ...(bare ? [] : [x(q)]), v, h('span', { title: why }, e || '-')], on: counts && !!c.sel?.includes(q.p), class: counts ? 'runs-it' : 'runs-it is-left', title: `${K.itemPath(q.p)}\n${q.out ? 'Left out by hand; count it again from its run menu' : counts ? 'Click to leave it out of the mean' : 'Click to count it'}`, run: () => K.toggleSel(q.p, t.pts), ...pointed(q.p) }; }), { label: 'Value of every run', cls: 'c-values' })
       : note(set.some(K.freshResult) ? 'There is no number to plot against. Choose something else after “against”.' : 'Fit the runs to see how a value changes between them.'),
-    t.pts.length ? row(btn('Copy', () => copyText(K.trendTable(t.pts), 'Table copied'), { ic: 'copy' }), btn('Save as CSV', () => K.saveCsv(t.pts)), gap(), c.sel ? btn('Count eligible runs', () => { c.sel = null; emit(); }) : null) : null,
+    set.length ? [row(btn('Copy', () => copyText(K.trendTable(t.pts), 'Counted table copied'), { ic: 'copy', disabled: !t.sel.length }),
+      btn('Save as CSV', () => K.saveCsv(t.pts), { disabled: !t.sel.length, title: 'Only points counted in the displayed trend' }), gap(),
+      c.sel ? btn('Count eligible runs', () => { c.sel = null; emit(); }) : null),
+      row(btn('Save audit CSV', () => K.saveCsv(t.pts, { audit: true }), { title: 'All comparison runs, including missing values, exclusions and reasons' })),
+      note(t.sel.length ? `Trend export: ${t.sel.length} counted of ${set.length} run${set.length === 1 ? '' : 's'}. Audit includes all runs and exclusion reasons.` :
+        'No counted points to export. Save the audit CSV to inspect excluded or missing values.')] : null,
     c.param in K.TRACE_VALUES ? note(K.windowNote(t.pts)) : null,
     s ? part('Mean and trend', t.curved ? line('Curve', pick([['', 'Saturation', 'A·P/(P + P sat), through zero; every run counts the same'], ['line', 'Straight line']], c.trendCurve || '', (v) => { c.trendCurve = v; emit(); }, { label: 'Curve' })) : t.peak || c.trendCurve === 'line' ? line('Curve', pick([['', 'Peak if there is one', 'A parabola, when the values clearly bend and its top lies between the points'], ['line', 'Straight line']], c.trendCurve || '', (v) => { c.trendCurve = v; emit(); }, { label: 'Curve' })) : null, switchLine('Weigh by error bars', c.trendWeighted !== false, (v) => { c.trendWeighted = v; emit(); }),
       facts([['χ² per run, all equal', chi(s.mean_chi2r), 'About 1: the runs agree within their error bars. Well above 1: they differ.'], ['χ² per run, straight line', chi(s.chi2r)], t.zero ? ['χ² per run, through zero', chi(t.zero.chi2r)] : null]),

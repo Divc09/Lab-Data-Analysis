@@ -1,8 +1,9 @@
+import { acquisitionQuality, acquisitionRows, acquisitionWarning } from './acquisitionquality.js';
 // Info: everything recorded with the run, in the words of the file.
 import { commit, emit, detLabel } from './state.js';
 import { call } from './api.js';
 import { h, icon, fmt, fmtDate, fmtTime, typeName, basename, dirname } from './util.js';
-import { btn, line, facts, note, wrong, waits, row, gap, part, head, more, typed, table } from './ui.js';
+import { btn, line, facts, note, care, wrong, waits, row, gap, part, head, more, typed, table } from './ui.js';
 import { copyText } from './export.js';
 import { markOf, markable, remarkPop } from './marks.js';
 import { historyOf, slipText, openRunHistory, historyFacts } from './runhistory.js';
@@ -17,11 +18,16 @@ export function infoTool(f) {
       facts([['Measured', made], ['Kind', typeName(i.type)], ['Along', (i.axes || []).join(', ')], ['Counts in', i.unit || ''], ['Detectors', i.detectors.length > 1 ? '' : detLabel(f, i.detectors[0])]])),
     broken.length ? wrong(broken.map(([k, v]) => `${k}: ${v}`).join('. ')) : null,
     notes ? part('Notes from the run', h('blockquote', { class: 't-quote' }, notes)) : null,
-    during(f), light(f), colour(f), pulses(f), sample(f),
+    acquisition(f), during(f), light(f), colour(f), pulses(f), sample(f),
     i.detectors.length > 1 ? part('Detectors', i.detectors.map((d, n) => line(h('span', { class: 't-key', style: `--series:var(--d${n + 1})` }, h('i'), `Detector ${n + 1}`), typed(detLabel(f, d), (v) => { commit('detector name'); f.labels[d] = v; emit(); }, { width: 160, 'aria-label': `Name of detector ${n + 1}` })))) : null,
     log(f), saved(f),
     more('metadata', `As read from the file (${Object.keys(meta).length})`, h('div', { class: 't-params' }, h('dl', { class: 'u-facts' }, Object.entries(meta).map(([k, v]) => said(k, v))))),
   ];
+}
+function acquisition(f) {
+  const q = acquisitionQuality(f), warning = acquisitionWarning(q);
+  return part('Acquisition quality', facts(acquisitionRows(q)), warning ? care(warning) : null,
+    note('Finite grid pixels and raw acquired points use different denominators. Missing metadata is not a zero or proof of successful completion.'));
 }
 function during(f) {
   const d = historyOf(f); if (!d) return null;

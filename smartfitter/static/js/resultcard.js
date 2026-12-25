@@ -1,7 +1,9 @@
+import { acceptedSpots, spotSummary } from './spotquality.js';
+import { acquisitionQuality, acquisitionWarning } from './acquisitionquality.js';
 // The result of the open run, large: one number, how sure it is, and the few others that belong to it.
 import { detLabel } from './state.js';
 import { h, fmt, fmtCounts } from './util.js';
-import { btn, facts, note } from './ui.js';
+import { btn, facts, note, care } from './ui.js';
 import { kindOf, runFitScoped, fitScopeAll } from './fitting.js';
 import { resultLines, MODE_LABEL, lopsided, rangeText, unevenError, friendlyAxis } from './plotstyle.js';
 import { displayValue, prettyUnit } from './unitdisplay.js';
@@ -13,7 +15,7 @@ import { chiOf } from './science.js';
 import { modelName, modelEquation } from './modelinfo.js';
 import { fitTargetLabel } from './iterations.js';
 import { planOf, isLocation, iterationsFor } from './planning.js';
-import { displayMap, peakCell, visibleSpots, nearest, mapAxes, reportPair } from './plot2d.js';
+import { displayMap, peakCell, nearest, mapAxes, reportPair } from './plot2d.js';
 import { mapUnitSuffix } from './analyze.js';
 import { copyText } from './export.js';
 import { traceStats, change } from './tool_trace.js';
@@ -42,6 +44,14 @@ const NAMES = { f_Rabi: 'Rabi frequency', delay: 'Dead time' };
 const STATE = { WARN: 'Look again', FAIL: 'Do not use', STALE: 'Out of date' };
 
 export function resultCard(f) {
+  const card = resultBody(f), q = acquisitionQuality(f), warning = acquisitionWarning(q);
+  if (q.pixelsExpected !== null) card.append(note(`Finite map pixels: ${q.pixelsFinite}/${q.pixelsExpected}${q.raw === null ? '' : ` · ${q.raw} raw points (includes repeats)`}`));
+  else if (q.samplesExpected !== null) card.append(note('Finite plotted samples: ' + q.samplesFinite + '/' + q.samplesExpected + (q.raw === null ? '' : ' · ' + q.raw + ' acquired raw points (includes repeats)')));
+  else if (q.raw !== null) card.append(note(`${q.raw} acquired raw points (includes repeats)`));
+  if (warning) card.append(care(warning));
+  return card;
+}
+function resultBody(f) {
   if (kindOf(f) === '2d') return mapCard(f);
   const fit = f.fit?.[f.detector], busy = f.fitting || f.compareFitting, all = fitScopeAll(f), n = comparisonFiles(f).length;
   const run = btn(busy ? 'Fitting…' : fit ? 'Fit again' : all ? `Fit all ${n}` : 'Fit', () => runFitScoped(f), { kind: !fit || f.fitStale ? 'main' : '', disabled: busy, title: `${all ? `Fit all ${n} runs` : 'Fit this run'} (Ctrl+F)\nCtrl+Shift+F tries many starts` });
@@ -82,14 +92,15 @@ function traceCard(f, run) {
     facts([['Mean in A', fmtCounts(s.a_mean)], ['Mean in B', fmtCounts(s.b_mean)], s.off ? ['488 off', fmtCounts(s.off.mean)] : null, ['Whole trace', `${fmtCounts(s.mean)}, SD ${(100 * s.cv).toFixed(1)} %`]]), sweepRow(f));
 }
 function mapCard(f) {
-  const raw = f.data[f.detector]?.map, d = raw && displayMap(raw, f.map.swap, f.map.source || 'value'), at = d && peakCell(f, f.detector), spots = visibleSpots(f, f.detector) || [];
-  if (!at) return h('section', { class: 'rc', role: 'status' }, big('', 'Map', '', ''));
+  const raw = f.data[f.detector]?.map, d = raw && displayMap(raw, f.map.swap, f.map.source || 'value'), at = d && peakCell(f, f.detector), spots = acceptedSpots(f, f.detector), screen = spotSummary(f);
+  if (!at) return h('section', { class: 'rc', role: 'status' }, big('', 'Map', '', ''), care('No finite peak in this displayed map.'));
   const top = d.z[nearest(d.y, at[1])][nearest(d.x, at[0])], name = (l) => friendlyAxis(l).split(' [')[0].replace(/^Stage /, ''), unit = (/\[(.*)\]/.exec(friendlyAxis(d.xl)) || [])[1] || '';
   const ax = mapAxes(raw), best = [...spots].sort((a, b) => (b.snr || 0) - (a.snr || 0))[0], place = best && reportPair(ax, best.center_x, best.center_y), err = best && reportPair(ax, best.center_x_err, best.center_y_err);
   const peak = f.info.unit ? fmtCounts(top) : fmt(top, 4), minus = (v) => String(v).replace('-', '−');
-  return h('section', { class: 'rc', role: 'status', 'aria-label': 'Result' }, big(spots.length ? '' : 'Peak', spots.length || peak, '', spots.length ? `spot${spots.length > 1 ? 's' : ''}${f.info.detectors.length > 1 ? ` on ${detLabel(f, f.detector).toLowerCase()}` : ''}` : mapUnitSuffix(f).trim(), { right: [btn(spots.length ? 'Find again' : 'Find spots', () => import('./tool_map.js').then((m) => m.findSpots(f)), { title: 'Finds bright spots and fits a rotated Gaussian to each' })] }),
+  return h('section', { class: 'rc', role: 'status', 'aria-label': 'Result' }, big(screen.searched ? 'Accepted' : 'Peak', screen.searched ? screen.accepted : peak, '', screen.searched ? `of ${screen.candidates} candidates${f.info.detectors.length > 1 ? ` on ${detLabel(f, f.detector).toLowerCase()}` : ''}` : mapUnitSuffix(f).trim(), { right: [btn(screen.searched ? 'Find again' : 'Find spots', () => import('./tool_map.js').then((m) => m.findSpots(f)), { title: 'Find candidate spots and screen rotated Gaussian fits' })] }),
+    screen.searched ? note(`${screen.flagged} flagged${screen.removed ? ` · ${screen.removed} manually hidden` : ''}. Acceptance means passing the current fit-quality screen, not confirmed NV identity.`) : null,
     facts([best ? [`Spot ${best.spot_id}, ${ax.names[0]}`, minus(displayValue(place[0], err[0], ax.units[0]).withUnit)] : [name(d.xl), `${minus(fmt(at[0], 5))} ${unit}`], best ? [`Spot ${best.spot_id}, ${ax.names[1]}`, minus(displayValue(place[1], err[1], ax.units[1]).withUnit)] : [name(d.yl), `${minus(fmt(at[1], 5))} ${unit}`],
-      best ? ['Width (FWHM)', `${fmt(best.fwhm_major, 2)} × ${fmt(best.fwhm_minor, 2)} ${ax.units[0] === ax.units[1] ? ax.units[0] : ''}`] : null, spots.length ? ['Peak', `${peak}${mapUnitSuffix(f)}`] : null]));
+      best ? ['Width (FWHM)', `${fmt(best.fwhm_major, 2)} × ${fmt(best.fwhm_minor, 2)} ${ax.units[0] === ax.units[1] ? ax.units[0] : ''}`] : null, screen.searched ? ['Peak', `${peak}${mapUnitSuffix(f)}`] : null]));
 }
 
 // ---- as text

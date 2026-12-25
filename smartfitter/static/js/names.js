@@ -44,3 +44,62 @@ export function runName(file, info = {}) {
   return kind ? (own ? `${kind} · ${own}` : kind) : own || stem;
 }
 export const folderName = (name) => calm(readable(name)) || name;
+
+/**
+ * Presentation only: give identical display words enough context to distinguish distinct files.
+ * Unique labels and identical paths stay unchanged. Never use these labels as identity or mark keys.
+ * Use the shortest distinguishing parent suffix, then acquisition time/checkpoint and, if necessary,
+ * the original filename/full path. A label may be longer rather than hiding the only difference.
+ */
+export function distinguishRunLabels(items) {
+  const labels = items.map(({ path, info, label }) => label ?? runName(path, info));
+  const groups = new Map();
+  for (const [i, label] of labels.entries()) {
+    if (!groups.has(label)) groups.set(label, []);
+    groups.get(label).push(i);
+  }
+  const parts = (p) => String(p).split(/[\\/]/).filter(Boolean);
+  const file = (p) => parts(p).at(-1)?.replace(/\.mat$/i, '') || String(p);
+  const folder = (p) => parts(p).slice(0, -1);
+  const stamp = ({ path, info = {} }) => {
+    if (Number.isFinite(info.started)) {
+      const d = new Date(info.started * 1000), two = (n) => String(n).padStart(2, '0');
+      if (Number.isFinite(d.getTime())) return [d.getFullYear(), two(d.getMonth() + 1), two(d.getDate())].join('-') + ' ' + [d.getHours(), d.getMinutes(), d.getSeconds()].map(two).join(':');
+    }
+    const name = file(path), full = name.match(/(?:^|[^\d])(20\d{2})(\d{2})(\d{2})[_-]?(\d{2})(\d{2})(\d{2})(?!\d)/);
+    if (full) return full.slice(1, 4).join('-') + ' ' + full.slice(4).join(':');
+    const short = name.match(/^(\d{2})(\d{2})_(\d{2})(\d{2})(\d{2})?(?!\d)/);
+    return short ? short.slice(1, 3).join('-') + ' ' + short.slice(3).filter(Boolean).join(':') : '';
+  };
+  const checkpoint = (p) => /__?checkpoint(\d*)$/i.exec(file(p));
+  for (const [label, ids] of groups) {
+    const unique = [...new Map(ids.map(i => [items[i].path, i])).values()];
+    if (unique.length < 2) continue;
+    const parents = new Map(unique.map(i => [items[i].path, folder(items[i].path)]));
+    const paths = unique.map(i => items[i].path);
+    const dirs = [...new Set(paths.map(p => parents.get(p).join('/')))];
+    const suffix = (p) => {
+      const f = parents.get(p), dir = f.join('/');
+      if (dirs.length < 2) return '';
+      for (let n = 1; n <= f.length; n++) {
+        const bit = f.slice(-n).join('/');
+        if (!dirs.some(d => d !== dir && d.split('/').slice(-n).join('/') === bit)) return bit;
+      }
+      return dir || '(root)';
+    };
+    const context = new Map(paths.map(p => [p, suffix(p)]));
+    const needsTime = p => paths.some(q => q !== p && context.get(q) === context.get(p));
+    for (const i of ids) {
+      const item = items[i], p = item.path, c = checkpoint(p);
+      const bits = [context.get(p), needsTime(p) ? stamp(item) : '', c ? 'checkpoint' + (c[1] ? ' ' + c[1] : '') : ''].filter(Boolean);
+      labels[i] = bits.length ? label + ' · ' + bits.join(' · ') : label;
+    }
+    // Same recorded time or no time: filename then full path must win over an ambiguous short label.
+    const collisions = i => unique.some(j => items[j].path !== items[i].path && labels[j] === labels[i]);
+    const more = ids.filter(collisions);
+    for (const i of more) labels[i] += ' · ' + file(items[i].path);
+    const full = ids.filter(collisions);
+    for (const i of full) labels[i] += ' · ' + items[i].path;
+  }
+  return labels;
+}

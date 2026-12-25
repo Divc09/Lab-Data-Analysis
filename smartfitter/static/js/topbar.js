@@ -12,13 +12,14 @@ import { setMode } from './themes.js';
 import { openShortcuts } from './help.js';
 import { errors } from './util.js';
 import { keysOf } from './keys.js';
+import { effectivePanes } from './layout.js';
 
 export const PAGES = [['analyze', 'Analyze'], ['compare', 'Compare'], ['figure', 'Figure'], ['day', 'Day'], ['stack', 'Stacks'], ['autofind', 'AutoFind'], ['batch', 'Batch']];
 // In the order and with the pages you chose; the one that is open always shows.
 export const pagesNow = () => { const { order, away } = S.ui.pages, at = (k) => { const i = order.indexOf(k); return i < 0 ? 100 + PAGES.findIndex(([p]) => p === k) : i; }; return PAGES.filter(([k]) => !away.includes(k) || S.view === k).toSorted((a, b) => at(a[0]) - at(b[0])); };
 const FRAMED_PAGES = ['compare', 'figure', 'day', 'stack', 'autofind', 'batch']; // pages with pictures and tools of their own
 let el = null, use = {};
-export const runsShown = () => S.ui.showLib && ['analyze', 'home'].includes(S.view) && !runsNarrow();
+export const runsShown = () => effectivePanes().showLib && ['analyze', 'home'].includes(S.view) && !runsNarrow();
 
 function searchField() {
   const field = h('input', { type: 'text', id: 'lib-filter', placeholder: 'Find a run or any option', 'aria-label': 'Find a run or any option', spellcheck: 'false', autocomplete: 'off', value: S.library.filter || '' });
@@ -71,7 +72,7 @@ export function updateTop() {
   for (const b of el.querySelectorAll('[data-pane]')) {
     const k = b.dataset.pane, side = k === 'showLib' ? u.libSide : u.toolSide, ic = k === 'showDock' ? 'paneB' : side === 'left' ? 'paneL' : 'paneR', words = { showLib: 'Runs (Ctrl+B)', showDock: 'Pictures (Ctrl+J)', showTools: 'Tools (Ctrl+I)' }[k];
     if (b.dataset.ic !== ic) { b.dataset.ic = ic; b.replaceChildren(icon(ic, 17)); }
-    b.setAttribute('aria-pressed', String(u[k])); say(b, words); b.disabled = !['analyze', ...FRAMED_PAGES].includes(S.view) && k !== 'showLib';
+    b.setAttribute('aria-pressed', String(effectivePanes()[k])); say(b, words); b.disabled = !['analyze', ...FRAMED_PAGES].includes(S.view) && k !== 'showLib';
   }
   if (document.activeElement !== find && find.value !== (S.library.filter || '')) find.value = S.library.filter || '';
   q('.top-find').classList.toggle('typed', runsShown() && !!find.value); if (!runsShown() && document.activeElement !== find) find.value = '';

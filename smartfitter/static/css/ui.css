@@ -162,7 +162,18 @@ html, body { background: var(--frame); color: var(--ink); }
 .pc-shown { flex: none; display: flex; gap: 7px; } .pc-do { flex: none; display: flex; gap: 1px; } .if-slim, .if-close { display: none; }
 @container sheet (max-width: 1180px) { .if-broad { display: none; } .if-close { display: block; } }
 @container sheet (max-width: 800px) { .if-wide { display: none; } .if-slim { display: block; } }
-@container sheet (max-width: 520px) { .pc-do .u-icon:nth-child(2) { display: none; } .pc-shown { gap: 4px; } }
+/* Focus keeps the map action reachable on narrow cards, with the detector and observable controls intact. */
+.pc-do [data-map-focus] { white-space: nowrap; padding-inline: 8px; }
+.body.map-focus > :is(.runs, .inspector), .body.map-focus .dock { transition: none; }
+@container sheet (max-width: 660px) {
+  .pc-head:has([data-map-focus]) { flex-wrap: wrap; gap: 5px 9px; }
+  .pc-head:has([data-map-focus]) .pc-name { flex-basis: 100%; }
+  .pc-head:has([data-map-focus]) .pc-do { margin-left: auto; }
+}
+@container sheet (max-width: 520px) {
+  .pc-do:not(:has([data-map-focus])) .u-icon:nth-child(2), .pc-do:has([data-map-focus]) .u-icon:nth-child(3) { display: none; }
+  .pc-shown { gap: 4px; }
+}
 .pc-maps { flex: 1; min-height: 0; display: flex; gap: 10px; } .pc-maps.is-below { flex-direction: column; } .sheet .pc-maps > .plotcard + .plotcard { flex: 0 0 34%; }
 .ellip { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sheet .plotcard { min-height: 120px; background: none; box-shadow: none; border-radius: 10px; overflow: visible; transition: none; } .sheet .plotcard .plot { inset: 0; }

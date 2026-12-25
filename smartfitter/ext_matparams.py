@@ -141,34 +141,83 @@ def numeric_settings(ws, paths):
 _ASIDE = re.compile(r"^(save\w*|autoSave\w*|abortFile|plot[A-Z]\w*|nonInteractive|resetData|timeout\w*|autoContinue\w*|\w*Guess|scanStepSize|verticalLineInfo|timeTraceCheckpoint\w*)$")
 
 
-def _plain(value):
-    """A setting as JSON: numbers, words and short lists as they are, anything else as the Info tab writes it."""
-    if isinstance(value, np.ndarray) and value.dtype.kind in "iufb" and value.size <= _MAX_ITEMS:
-        value = value.ravel().tolist()
-        return value[0] if len(value) == 1 else value or None
+def _plain(value, depth=0):
+    """Comparable saved value, never a lossy shape/struct summary.
+
+    Keep bounded nested settings (pre488, etc.) and array shapes; unsupported
+    objects are reported unavailable instead of comparing display summaries.
+    """
+    if depth > _MAX_DEPTH:
+        raise ValueError("nested parameter too deep")
+    if isinstance(value, MatlabOpaque) or hasattr(value, "matlab_class"):
+        raise ValueError("opaque parameter")
+    if _is_struct(value):
+        return {name: _plain(getattr(value, name), depth + 1) for name in value._fieldnames}
+    if isinstance(value, np.ndarray):
+        if value.size > _MAX_ITEMS:
+            raise ValueError("large parameter array")
+        if value.size == 1:
+            return _plain(value.ravel()[0], depth + 1)
+        values = [_plain(v, depth + 1) for v in value.ravel()]
+        return values if value.ndim <= 1 else {"shape": list(value.shape), "values": values}
     if isinstance(value, np.generic):
         value = value.item()
     if value is None or isinstance(value, (bool, int, float, str)):
-        return value
-    rows: list = []
-    _flatten(value, "", rows, 1, False)
-    return "; ".join(f"{name.strip('.')} {text}".strip() for name, text in rows)
+        return core.clean(value)
+    if isinstance(value, (bytes, bytearray)):
+        return value.decode(errors="replace")
+    if isinstance(value, datetime):
+        return value.isoformat(sep=" ", timespec="milliseconds")
+    raise ValueError("unavailable parameter")
 
 
 @core.plain_endpoint
-def settings_apart(ws, paths):
-    """The settings (``params`` as saved) that are not the same in all of these runs: [{key, values}], values in the order
-    of paths. A setting a file does not have is None there."""
-    found = []
-    for path in paths[:60]:
-        params = load_mat_file(path).get("params")
-        found.append({name: core.clean(_plain(getattr(params, name))) for name in getattr(params, "_fieldnames", ()) if not _ASIDE.match(name)})
-    out = []
-    for key in dict.fromkeys(k for f in found for k in f):
+def settings_apart(ws, paths, detailed=False):
+    """Compare recorded acquisition parameters without treating missing fields as equal.
+
+    The UI adds actual raw/processed x arrays and processing independently.
+    Legacy files may have measured samples but no saved params struct.
+    """
+    found, coverage = [], []
+    for i, path in enumerate(paths):
+        fields = {}
+        skipped = 0
+        state = "available"
+        if i >= 60:
+            state = "not inspected (limit 60)"
+        else:
+            try:
+                params = load_mat_file(path).get("params")
+                for name in getattr(params, "_fieldnames", ()):
+                    if _ASIDE.match(name):
+                        continue
+                    try:
+                        plain = _plain(getattr(params, name))
+                    except (ValueError, TypeError, RecursionError):
+                        skipped += 1
+                        continue
+                    if plain is not None and plain != "" and plain != "[]":
+                        fields[name] = plain
+                    else:
+                        skipped += 1
+                if not fields:
+                    state = "no comparable saved parameters"
+            except Exception:
+                state = "unreadable"
+        found.append(fields)
+        coverage.append({"path": path, "state": state, "known": len(fields), "skipped": skipped})
+    rows, matched = [], 0
+    keys = list(dict.fromkeys(k for f in found for k in f))
+    for key in keys:
         values = [f.get(key) for f in found]
-        if any(v != values[0] for v in values):
-            out.append({"key": key, "values": values})
-    return out
+        present = [key in f for f in found]
+        if all(present) and all(v == values[0] for v in values):
+            matched += 1
+        else:
+            rows.append({"key": key, "values": values, "present": present})
+    if not detailed:  # preserve the prior endpoint response for existing clients
+        return [{"key": r["key"], "values": r["values"]} for r in rows if any(v != r["values"][0] for v in r["values"])]
+    return {"rows": rows, "matched": matched, "total": len(keys), "coverage": coverage}
 
 
 ENDPOINTS = {"mat_params": mat_params, "numeric_settings": numeric_settings, "settings_apart": settings_apart}

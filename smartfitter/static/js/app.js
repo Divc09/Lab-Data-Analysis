@@ -17,7 +17,7 @@ import { workspaceActions } from './workspaceactions.js';
 import { findable, nameOfTool, KEYS } from './toolset.js';
 import { comeIn, rememberMarks, slideMarks } from './motion.js';
 import { startTooltips } from './tooltip.js';
-import { readUi, setUi, applyUi, room, panelOpen } from './layout.js';
+import { readUi, setUi, applyUi, room, panelOpen, effectivePanes, syncMapRoom, mapPath, mapFocusActive, toggleMapFocus, leaveMapFocus, toggleCompactPictures } from './layout.js';
 import { renderDock, renderPops, popLayer, refreshViews, follow } from './dock.js';
 import { openCustomize } from './customize.js';
 import { THEMES, applyTheme, connect as connectThemes, mode, setMode, setTheme } from './themes.js';
@@ -90,11 +90,11 @@ function drawAll() {
   queued = false;
   // performance.measure entries (sf:library, sf:view, sf:chrome) make slow redraws visible in DevTools.
   performance.mark('sf:render');
-  setClock(S.ui.clock); rememberMarks(); renderRuns(els.lib); fitRoom(); applyUi(app, els.body);
+  syncMapRoom(); setClock(S.ui.clock); rememberMarks(); renderRuns(els.lib); fitRoom(); applyUi(app, els.body);
   performance.measure('sf:library', 'sf:render'); performance.mark('sf:view');
   const v = S.view, framed = FRAMED[v], work = (v === 'analyze' && !!active()) || !!framed;
   app.dataset.page = framed ? v : work ? 'analyze' : 'home';
-  els.center.classList.toggle('no-dock', !S.ui.showDock || !work);
+  els.center.classList.toggle('no-dock', !effectivePanes().showDock || !work);
   for (const e of [els.insp, els.inspHandle]) e.classList.toggle('hidden', !work);
   if (framed) framed({ main: els.main, side: els.insp, dock: els.dock });
   else if (!work) { renderHome(els.main); mount(els.insp); }
@@ -165,10 +165,19 @@ function commands() {
 // Shows or hides one side. A column of pictures only becomes the whole list first.
 let before = null;
 export function togglePane(k) {
+  if (mapFocusActive()) {
+    leaveMapFocus();
+    // A pane button in focus mode opens that pane without changing the other saved choices.
+    if (k === 'showDock' && !effectivePanes().showDock && toggleCompactPictures()) return;
+    if (!S.ui[k]) setUi({ [k]: true }); else emit();
+    return;
+  }
+  if (k === 'showDock' && toggleCompactPictures()) return;
   if (k === 'showLib' && S.ui.showLib && runsNarrow() && S.view === 'analyze') { S.libCollapsed = false; emit(); return; }
   setUi({ [k]: !S.ui[k] });
 }
 export function toggleAll() {
+  if (mapPath()) { toggleMapFocus(); return; }
   const keys = ['showLib', 'showDock', 'showTools'];
   if (keys.some((k) => S.ui[k])) { before = Object.fromEntries(keys.map((k) => [k, S.ui[k]])); setUi(Object.fromEntries(keys.map((k) => [k, false]))); }
   else setUi(before || Object.fromEntries(keys.map((k) => [k, true])));
@@ -227,7 +236,8 @@ function pullDock(e) {
 let wasNarrow = null, wasHigh = innerHeight;
 addEventListener('resize', debounce(() => {
   const n = runsNarrow(), high = innerHeight !== wasHigh && S.ui.also; wasHigh = innerHeight; // a taller window has room for more tools
-  if (n !== wasNarrow || fitRoom()) { wasNarrow = n; emit(); } else { applyWidths(); if (high) emit(S.view === 'analyze' ? 'insp' : undefined); }
+  const changed = fitRoom(), dockChanged = !!mapPath() && els.center.classList.contains('no-dock') === effectivePanes().showDock;
+  if (n !== wasNarrow || changed || dockChanged) { wasNarrow = n; emit(); } else { applyWidths(); if (high) emit(S.view === 'analyze' ? 'insp' : undefined); }
 }, 120));
 
 // An action that fails outside a server call must not fail silently. Server errors are already in the tray, and the
@@ -259,6 +269,7 @@ document.addEventListener('keydown', (e) => {
     return;
   }
   if (e.key === 'Escape') {
+    if (leaveMapFocus()) { emit(); return; }
     if (f?.tool === 'select') { f.tool = 'zoom'; emit(); }
     else if (f?.pins?.length) { f.pins = []; emit(); }
     else if (f?.measure?.length) { f.measure = []; emit(); }

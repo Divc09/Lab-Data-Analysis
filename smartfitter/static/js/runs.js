@@ -7,6 +7,7 @@ import { h, mount, icon, fmtTime, fmtDate, basename, dirname, typeName, typeWord
 import { btn, iconBtn, pick, list, switchLine, line, over, facts, row, gap, pop, closePop, menuAt } from './ui.js';
 import { settingsText } from './libsearch.js';
 import { runName, folderName } from './names.js';
+import { rawRunLabel, runLabelMap } from './runlabels.js';
 import { headline, headlineShort } from './headline.js';
 import { picture } from './previews.js';
 import { setUi } from './layout.js';
@@ -24,7 +25,9 @@ import { markOf, markSign, markItems, markable, toggleMark, remarkPop } from './
 
 let root = null, box = null, focusOn = null, anchorAt = null;
 const scrolls = {}; // folder -> { top, key, off }: how far its list is scrolled, and which row stood at the top
-export const nameOf = (p, info = infoOf(p)) => (S.ui.fileNames === 'file' ? basename(p).replace(/\.mat$/i, '') : runName(p, info));
+let runLabels = new Map();
+export const nameOf = (p, info = infoOf(p)) => runLabels.get(p) || rawRunLabel(p, info);
+function refreshLabels() { runLabels = runLabelMap(); }
 const keep = () => S.library.folder || '';
 
 // ---- what a row says
@@ -61,7 +64,7 @@ export function mark(p, i) {
 // ---- one run
 function runRow({ file, of, step, own }, path = file.path) {
   const i = infoOf(path), f = S.files[path], main = active(), open = S.primary === path && S.view === 'analyze', over = !!main && main.path !== path && S.overlays.includes(path) && !!f && comparable(f.info, main.info);
-  const fits = main && main.path !== path && comparable(i, main.info), dot = mark(path, i), color = over ? filePresentation(main, f).color : null, name = (S.ui.fileNames !== 'file' && own) || nameOf(path, i);
+  const fits = main && main.path !== path && comparable(i, main.info), dot = mark(path, i), color = over ? filePresentation(main, f).color : null, display = nameOf(path, i), name = (S.ui.fileNames !== 'file' && display === rawRunLabel(path, i) && own) || display;
   const when = file?.mtime ? fmtTime(lib.rowTime(file)) : f ? (f.info?.started ? fmtTime(f.info.started) : 'open') : '';
   return h('div', { class: `run ${open ? 'on' : ''} ${over ? 'laid' : ''} ${picked.has(path) ? 'picked' : ''} ${of || step || own ? 'child' : ''} ${f ? 'loaded' : ''} ${markOf(path).mark === 'out' ? 'left-out' : ''}`, 'data-path': path, tabindex: '0', role: 'option', 'aria-selected': String(open), 'aria-label': `${name}, ${when}, ${keyFact(path, i)}`, style: color ? `--series:${color}` : null, draggable: 'true',
     onfocus: () => { focusOn = path; },
@@ -81,7 +84,7 @@ function runRow({ file, of, step, own }, path = file.path) {
       const c = e.currentTarget.querySelector('canvas'); if (c) e.dataTransfer.setDragImage(c, 20, 14);
     } },
   h('span', { class: 'run-pic' }, picture(path, step || of || own ? 'step' : 'run'), dot ? h('i', { class: `run-dot ${dot[0]}` }) : null, markSign(path), h('time', {}, when)),
-  h('span', { class: 'run-text' }, h('b', {}, name), h('small', {}, h('time', {}, when), of ? 'checkpoint' : h('span', { class: headlineShown(f) ? 'said' : '' }, keyFact(path, i))), markOf(path).remark ? h('small', { class: 'run-remark' }, markOf(path).remark) : null),
+  h('span', { class: 'run-text' }, h('b', { title: path }, name), h('small', {}, h('time', {}, when), of ? 'checkpoint' : h('span', { class: headlineShown(f) ? 'said' : '' }, keyFact(path, i))), markOf(path).remark ? h('small', { class: 'run-remark' }, markOf(path).remark) : null),
   fits ? h('button', { type: 'button', class: 'run-add', 'aria-pressed': String(over), 'aria-label': `${over ? 'Remove' : 'Compare'} ${name}`, title: over ? 'Take off the plot' : 'Compare: lay it over the open run', onclick: (e) => { e.stopPropagation(); lib.setCompared(path, !over); } }, icon(over ? 'close' : 'plus', 13)) : null);
 }
 const headlineShown = (f) => !!f && !!headline(f);
@@ -278,7 +281,7 @@ function showOpenRun() {
 }
 function emptyWords(seen) {
   const l = S.library, here = l.listing;
-  if (!here) return h('div', { class: 'runs-none' }, h('p', {}, 'Choose the folder with your runs, or drop .mat files anywhere on the window.'), btn('Choose folder…', lib.chooseFolder, { kind: 'main' }));
+  if (!here) return h('div', { class: 'runs-none' }, h('p', {}, Object.keys(S.files).length ? 'Open files are listed below. Choose a folder to browse more runs.' : 'Choose the folder with your runs, or drop .mat files anywhere on the window.'), btn('Choose folder…', lib.chooseFolder, { kind: 'main' }));
   if (!here.files.length && !here.groups?.length) return here.folders.length ? null : h('div', { class: 'runs-none' }, h('p', {}, 'No runs in this folder.'), btn('Choose another…', lib.chooseFolder, { kind: 'line' }));
   if (seen.rows.length || seen.elsewhere.length) return null;
   const by = [l.filter?.trim() && `“${l.filter.trim()}”`, l.type && l.type !== 'all' && typeName(l.type), l.chip && l.chip !== 'all' && lib.KINDS.find(([k]) => k === l.chip)?.[1].toLowerCase()].filter(Boolean).join(', ');
@@ -293,6 +296,7 @@ export const runsNarrow = () => S.libCollapsed ?? (innerWidth < 1120 && S.view =
 export function renderRuns(el = root) {
   if (!el) return;
   root = el;
+  refreshLabels();
   const l = S.library, here = l.listing, side = !['analyze', 'home'].includes(S.view), narrow = side || runsNarrow(), held = el.contains(document.activeElement) ? document.activeElement : null, heldPath = held?.closest('.run')?.dataset.path, wasList = box;
   if (wasList?.clientHeight > 0 && wasList.dataset.folder) rememberPlace(wasList);
   el.className = `runs ${narrow ? 'narrow' : ''} as-${S.ui.libView}`;
@@ -307,7 +311,7 @@ export function renderRuns(el = root) {
     seen.elsewhere.length ? [here ? h('h4', {}, 'From other folders') : null, seen.elsewhere.map((p) => { if (!l.peeks[p]) lib.requestPeeks([p]); return runRow({ file: { path: p } }); })] : null,
     !first && !words ? folders : null);
   mount(el, h('header', {},
-    h('button', { type: 'button', class: 'runs-folder', title: here ? `${here.path}\nFolders, favourites, watching` : 'Choose a folder', 'data-pop': 'folder', 'aria-haspopup': 'dialog', onclick: (e) => folderPop(e.currentTarget) }, l.watching ? h('i', { class: 'live', title: 'Watching for new files' }) : null, h('b', {}, here ? folderName(here.name) : 'No folder'), h('i', { class: 'u-chev' })),
+    h('button', { type: 'button', class: 'runs-folder', title: here ? `${here.path}\nFolders, favourites, watching` : 'Choose a folder', 'data-pop': 'folder', 'aria-haspopup': 'dialog', onclick: (e) => folderPop(e.currentTarget) }, l.watching ? h('i', { class: 'live', title: 'Watching for new files' }) : null, h('b', {}, here ? folderName(here.name) : Object.keys(S.files).length ? 'Open files' : 'No folder'), h('i', { class: 'u-chev' })),
     iconBtn('filter', 'Filter and order', (e) => filterPop(e.currentTarget), { cls: anyFilter ? 'on' : '', size: 15, 'data-pop': 'runfilter' })),
   anyFilter && here ? h('p', { class: 'runs-count' }, `${seen.shown} of ${seen.total}`, h('button', { type: 'button', onclick: () => { lib.clearFilter(); const s = document.getElementById('lib-filter'); if (s) s.value = ''; } }, 'Clear')) : null,
   anyFilter && here && !picked.size && several ? h('div', { class: 'runs-found' }, btn(`Compare ${several.paths.length} ${typeWords(several.type)} runs`, () => lib.compareFound(several), { kind: 'line', ic: 'compare', title: 'Lays the runs found over each other, oldest first' })) : null,

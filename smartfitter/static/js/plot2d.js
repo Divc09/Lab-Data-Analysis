@@ -1,3 +1,4 @@
+import { shownSpots, assessSpot, qualityOptions } from './spotquality.js';
 import { finiteExtent } from './numeric.js';
 // 2D map figures: per-detector maps with colorbars, RGB overlay panel, spot shapes, cursor.
 import { S, detLabel } from './state.js';
@@ -103,10 +104,7 @@ export const reportPair = (axes, a, b) => (axes.flip ? [b, a] : [a, b]);
 export const reportAngle = (axes, deg) => { const t = ((((axes.flip ? 90 - deg : deg) % 180) + 180) % 180); return t > 90 ? t - 180 : t; };
 
 export function visibleSpots(f, det) {
-  const res = f.spots[det];
-  if (!res) return [];
-  const removed = new Set(f.spotRemoved[det] || []);
-  return res.spots.filter((s) => !removed.has(s.spot_id));
+  return shownSpots(f, det);
 }
 
 // A map source is {path, det}: the open file that owns it and one of its detectors. A Compare-tab pairing with
@@ -298,11 +296,13 @@ export function figureMaps(f, overlay) {
         for (const s of visibleSpots(o, p.det)) {
           const sel = o === f && f.spotSel.includes(`${p.det}:${s.spot_id}`);
           const hov = o === f && f.spotHover === `${p.det}:${s.spot_id}`;
-          const color = sel ? '#E0A400' : '#FFFFFF';
-          if (M.showShapes) shapes.push({ type: 'path', path: ellipsePath(s, M.swap), xref: `x${ax}`, yref: `y${ax}`, line: { color: hov ? '#FFD400' : color, width: hov ? 4 : sel ? 2.2 : 1.4 } });
+          const flagged = !assessSpot(s, qualityOptions(o)).accepted;
+          const color = sel ? '#E0A400' : flagged ? '#FF9C30' : '#FFFFFF';
+          if (![s.center_x, s.center_y].every(Number.isFinite)) continue;
+          if (M.showShapes && [s.fwhm_major, s.fwhm_minor, s.angle_deg].every(Number.isFinite) && s.fwhm_major > 0 && s.fwhm_minor > 0) shapes.push({ type: 'path', path: ellipsePath(s, M.swap), xref: `x${ax}`, yref: `y${ax}`, line: { color: hov ? '#FFD400' : color, width: hov ? 4 : sel ? 2.2 : 1.4, dash: flagged ? 'dash' : 'solid' } });
           const [cx, cy] = M.swap ? [s.center_y, s.center_x] : [s.center_x, s.center_y];
           if (M.showCenters) traces.push({ type: 'scatter', mode: 'markers', x: [cx], y: [cy], xaxis: `x${ax}`, yaxis: `y${ax}`, marker: { symbol: 'cross-thin', size: 12, line: { color, width: 2 } }, hoverinfo: 'skip', showlegend: false });
-          if (M.showNumbers) annotations.push({ x: cx, y: cy, xref: `x${ax}`, yref: `y${ax}`, text: String(s.spot_id), showarrow: false, xshift: 10, yshift: 10, font: { color, size: 12 } });
+          if (M.showNumbers) annotations.push({ x: cx, y: cy, xref: `x${ax}`, yref: `y${ax}`, text: String(s.spot_id) + (flagged ? '?' : ''), showarrow: false, xshift: 10, yshift: 10, font: { color, size: 12 } });
         }
       }
     } else {

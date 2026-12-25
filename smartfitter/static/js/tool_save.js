@@ -1,3 +1,4 @@
+import { spotQualityFields } from './spotquality.js';
 // Save: what is written to disk, and where. And the report picture.
 import { S, emit, commit, detLabel, currentResult, envelopeFor } from './state.js';
 import { runName } from './names.js';
@@ -61,7 +62,7 @@ async function write(f) {
     if (e.report_pdf) page = { pdf_png: png, pdf_svg: await renderImage(sheet, { ...wide, format: 'svg' }) };
   }
   const dir = folderOf(f), name = (f.expStem || stem(f.path)) + (f.info.detectors.length > 1 ? `__${f.detector}` : ''), overlay = k === '2d' ? shownOverlay(f) : null;
-  const spots = k === '2d' ? f.info.detectors.flatMap((d) => visibleSpots(f, d).map((s) => ({ ...s, detector_label: detLabel(f, d) }))) : null, axes = f.data[f.detector]?.map;
+  const spots = k === '2d' ? f.info.detectors.flatMap((d) => visibleSpots(f, d).map((s) => ({ ...s, detector_label: detLabel(f, d), ...spotQualityFields(f, s) }))) : null, axes = f.data[f.detector]?.map;
   const res = await call('export', { req: {
     output_dir: dir, stem: name, images, dpi: st.dpi, source: f.path, detector: f.detector, mode: f.mode, processing: f.proc, fit_spec: f.fitSpec,
     fit: fit ? { ...fit, raw: undefined, dense: undefined } : null, json: e.json, csv: e.csv && !!fit, origin: e.origin, detectors_raw: e.detectors_raw, time_trace: e.time_trace,

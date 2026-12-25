@@ -5,13 +5,13 @@ import { S, emit, commit, sampleSelection, detLabel, compareFile, addCompareItem
 import { comparisonFiles, seriesDetector, filePresentation, fewPoints } from './seriescontrol.js';
 import { crowdsAtStart, finiteExtent, maxAbs } from './numeric.js';
 import { modelName, modelEquation } from './modelinfo.js';
-import { fmt, toast, basename, trendStats, fmtTime, fmtDate, fmtStamp, clone, throughZero, shortNames, isCheckpoint, runKey, twinWord } from './util.js';
+import { fmt, toast, basename, trendStats, fmtTime, fmtDate, fmtStamp, clone, throughZero, shortNames, isCheckpoint, runKey } from './util.js';
 import { PALETTES, cycleColor, MODE_LABEL, resultLines, lopsided, unevenError } from './plotstyle.js';
 import { varyingSettings, sweptSetting, settingValue, settingTitle, isRfField, rfFields } from './trendsettings.js';
 import { doseSettings } from './lightdose.js';
 import { alignBy } from './ttlight.js';
 import { displayUnit, unitScale, displayValue, parameterUnit, prettyUnit } from './unitdisplay.js';
-import { runName } from './names.js';
+import { runName, distinguishRunLabels } from './names.js';
 import { fitSaturation, fitPeak } from './trendcurves.js';
 import { isOut } from './marks.js';
 
@@ -385,17 +385,47 @@ export function valueAndError(q) {
   const open = down === null && up === null ? 'open' : up === null ? `> ${fmt(q.r.low, 3)}` : down === null ? `< ${fmt(q.r.high, 3)}` : null;
   return [v, open ?? e ?? '', open ? 'The data limit this value on one side only (68 %)' : ''];
 }
-export function trendTable(pts, sep = '\t') {
+// CSV/clipboard use exactly the points counted by the displayed mean and trend.
+export function trendExportRows(pts, picked, status, { audit = false, ids = [], hidden = [], excluded = [] } = {}) {
+  const counted = new Set(countedPoints(pts, picked, status).map((q) => q.p));
+  const rows = (audit ? pts : pts.filter((q) => counted.has(q.p))).map((q) => {
+    const included = counted.has(q.p);
+    const reason = included ? '' : q.out ? 'Left out by hand' : picked ? 'Not selected for trend' :
+      q.again ? 'Checkpoint of a finished run' : status(q.p) === 'FAIL' ? 'Failed fit' : 'Not counted';
+    return { ...q, included, reason };
+  });
+  if (audit) for (const p of ids) if (!pts.some((q) => q.p === p))
+    rows.push({ p, included: false, reason: [excluded.includes(p) ? 'Left out by hand' : '', hidden.includes(p) ? 'Hidden in comparison' :
+      'No plottable value (missing fit/value, x or compatible unit)'].filter(Boolean).join('; ') });
+  return rows;
+}
+export function countedTrendPoints(pts) { return countedPoints(pts, C().sel, trendStatus); }
+export function trendTable(pts, sep = '\t', { audit = false } = {}) {
   const c = C();
-  const esc = (v) => (sep === ',' && /[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : v);
-  return [['File','Analysis ID','Detector','Observable', c.against === 'time' ? 'Time' : c.against === 'meta' && c.metaKey ? settingTitle(c.metaKey) : 'x', trendLabel(), 'error', 'low 68 %', 'high 68 %'].join(sep), ...pts.map((q) => [itemLabel(q.p),q.p,compareFile(q.p)?.detector,compareFile(q.p)?.mode, c.against === 'time' ? fmtStamp(q.x / 1000) : q.x, q.v, q.e ?? '', q.r?.low ?? '', q.r?.high ?? ''].map(esc).join(sep))].join('\n');
+  const esc = (v) => { const str = String(v ?? ''); return sep === ',' && /[",\r\n]/.test(str) ?
+    `"${str.replace(/"/g, '""')}"` : sep === '\t' ? str.replace(/[\t\r\n]+/g, ' ') : str; };
+  const rows = trendExportRows(pts, c.sel, trendStatus, { audit, ids: c.set, hidden: c.hidden, excluded: c.set.filter((p) => isOut(itemPath(p))) });
+  return [
+    ['File','Source path','Analysis ID','Detector','Observable', c.against === 'time' ? 'Time' : c.against === 'meta' && c.metaKey ? settingTitle(c.metaKey) : 'x',
+      trendLabel(), 'error', 'low 68 %', 'high 68 %', 'Included', 'Fit status', 'Exclusion reason'],
+    ...rows.map((q) => [itemLabel(q.p), itemPath(q.p), q.p, compareFile(q.p)?.detector, compareFile(q.p)?.mode,
+      q.x == null ? '' : c.against === 'time' ? fmtStamp(q.x / 1000) : q.x, q.v, q.e, q.r?.low, q.r?.high,
+      q.included ? 'yes' : 'no', statusOf(q.p) || (fitFree(c.param) ? 'Not required' : 'Unavailable'), q.reason]),
+  ].map((row) => row.map(esc).join(sep)).join('\n');
 }
 
-export async function saveCsv(pts) {
-  const p = await call('dialog', { kind: 'save', title: 'Save trend table', filename: 'trend.csv' });
+export async function saveCsv(pts, { audit = false } = {}) {
+  if (!audit && !countedTrendPoints(pts).length) {
+    toast('No runs included. Count a run again, or use the audit CSV for excluded runs.');
+    return;
+  }
+  // Capture the display state before the save dialog: do not silently change selection during export.
+  const text = trendTable(pts, ',', { audit });
+  const p = await call('dialog', { kind: 'save', title: audit ? 'Save audit of all comparison runs' : 'Save counted trend table',
+    filename: audit ? 'trend-audit.csv' : 'trend.csv' });
   if (!p) return;
-  await call('write_text', { path: p.endsWith('.csv') ? p : p + '.csv', text: trendTable(pts, ',') });
-  toast('Saved trend table', 'ok');
+  await call('write_text', { path: p.endsWith('.csv') ? p : p + '.csv', text });
+  toast(audit ? 'Saved trend audit, including exclusion reasons' : 'Saved counted trend table', 'ok');
 }
 
 // left: only the runs without a fit that still holds
@@ -484,9 +514,10 @@ export function trendNow(set) {
 // Names for the window: what the run is, and its start or detector where two would read the same.
 export function namesOf(ids) {
   const files = ids.map(compareFile), one = files.map((f, i) => (!f || S.ui.fileNames === 'file' ? itemLabel(ids[i]).split(' · ')[0] : runName(f.path, f.info)));
-  const twice = (list, i) => list.filter((v) => v === list[i]).length > 1, days = new Set(ids.map((id) => new Date(fileTime(id).ms).toDateString())).size > 1;
-  const when = (id) => { const { ms } = fileTime(id); return Number.isFinite(ms) ? `${days ? `${fmtDate(ms / 1000)} ` : ''}${fmtTime(ms / 1000)}` : ''; };
-  const word = (i) => (files[i] ? twinWord(files[i].path, files[i].info, files.filter((o, j) => o && one[j] === one[i] && o.path !== files[i].path)) : '');
-  const two = one.map((n, i) => { if (!twice(one, i)) return n; const w = word(i); return w === null ? n : `${n}, ${w || when(ids[i])}`; }), three = two.map((n, i) => (twice(two, i) && files[i] ? `${n}, ${detLabel(files[i], files[i].detector)}` : n));
-  return new Map(ids.map((id, i) => [id, twice(three, i) && files[i] ? `${three[i]}, ${MODE_LABEL[files[i].mode] || files[i].mode}` : three[i]]));
+  const twice = (list, i) => list.filter((v) => v === list[i]).length > 1;
+  const two = distinguishRunLabels(files.map((f, i) => ({ path: f?.path || ids[i], info: f?.info, label: one[i] })));
+  const three = two.map((n, i) => twice(two, i) && files[i] ? n + ', ' + detLabel(files[i], files[i].detector) : n);
+  const four = three.map((n, i) => twice(three, i) && files[i] ? n + ', ' + (MODE_LABEL[files[i].mode] || files[i].mode) : n);
+  // Multiple kept analyses can intentionally reference the same file, detector and observable.
+  return new Map(ids.map((id, i) => [id, twice(four, i) ? four[i] + ', analysis ' + (i + 1) : four[i]]));
 }

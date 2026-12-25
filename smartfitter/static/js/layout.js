@@ -1,6 +1,7 @@
 // How the window is arranged: which side the panels are on, what is shown, how big it is, how much it moves.
 // Everything here is the user's choice; it is stored with the settings (settings.ui) and never touches data or fits.
-import { S, emit } from './state.js';
+import { S, emit, active } from './state.js';
+import { mapPaneVisibility } from './maplayout.js';
 import { call } from './api.js';
 import { debounce } from './util.js';
 
@@ -53,9 +54,36 @@ export function readUi(stored) {
 // In a small window the open tool lies over the plot instead of beside it, and stays shut until an icon is clicked.
 export const room = { tight: false, open: false };
 export const panelOpen = () => (room.tight ? room.open : S.ui.panelOpen);
+// A focus or compact-picture override belongs only to this displayed map; switching pages/runs restores layout.
+const mapRoom = { path: null, focus: false, dockOverride: null };
+export const mapPath = () => S.view === 'analyze' && active()?.info?.dim === 'scan2d' ? active().path : null;
+export function syncMapRoom() {
+  const path = mapPath();
+  if (path !== mapRoom.path) Object.assign(mapRoom, { path, focus: false, dockOverride: null });
+}
+export const mapFocusActive = () => !!mapPath() && mapRoom.path === mapPath() && mapRoom.focus;
+export function effectivePanes(height = globalThis.innerHeight) {
+  const isMap = !!mapPath(), same = mapRoom.path === mapPath();
+  return mapPaneVisibility(S.ui, { isMap, focus: mapFocusActive(), height, dockOverride: same ? mapRoom.dockOverride : null });
+}
+export function toggleMapFocus() {
+  syncMapRoom();
+  if (!mapRoom.path) return false;
+  mapRoom.focus = !mapRoom.focus; emit(); return true;
+}
+export function leaveMapFocus() {
+  if (!mapFocusActive()) return false;
+  mapRoom.focus = false; return true;
+}
+export function toggleCompactPictures() {
+  syncMapRoom();
+  if (!mapRoom.path || (innerHeight >= 620 && mapRoom.dockOverride === null)) return false;
+  mapRoom.dockOverride = !effectivePanes().showDock; emit(); return true;
+}
 
 const store = debounce(() => call('settings_set', { patch: { ui: S.ui } }, { quiet: true }).catch(() => {}), 350);
 export function setUi(patch, { redraw = true } = {}) {
+  if (patch.showTools === true || patch.showLib === true || patch.showDock === true) leaveMapFocus();
   if (room.tight && 'panelOpen' in patch) { if (patch.panelOpen && !room.open) { const b = document.querySelector('.body'); b?.classList.add('opens'); setTimeout(() => b?.classList.remove('opens'), 320); } room.open = patch.panelOpen; patch = { ...patch }; delete patch.panelOpen; }
   Object.assign(S.ui, patch); S.settings.ui = S.ui; store();
   if (redraw) emit();
@@ -86,5 +114,7 @@ export function applyUi(app, body) {
   document.documentElement.dataset.motion = u.motion;
   const st = document.documentElement.style; st.setProperty('--sans', fontNow());
   st.setProperty('--radius', `${u.radius}px`); st.setProperty('--gap', `${u.gap}px`);
-  body.classList.toggle('lib-away', !u.showLib); body.classList.toggle('tools-away', !u.showTools); body.classList.toggle('tight', room.tight);
+  const panes = effectivePanes(), focused = mapFocusActive();
+  body.classList.toggle('map-focus', focused);
+  body.classList.toggle('lib-away', !panes.showLib); body.classList.toggle('tools-away', !panes.showTools); body.classList.toggle('tight', room.tight);
 }

@@ -3,7 +3,7 @@
 const ROUTES = {
   analyze: [['analysis', 'Save analysis', 'Export the active Analyze file using its Export-tab options'], ['analysis', 'Copy figure', 'Copy the Analyze figure']],
   figure: [['figure', 'Export figure', 'Choose SVG, PNG or PDF for the assembled figure'], ['figure', 'Copy figure', 'Copy the assembled Figure as PNG']],
-  compare: [['trend', 'Export trend', 'Save the current Compare trend table as CSV'], ['overlay', 'Copy overlay', 'Copy the current Compare overlay figure']],
+  compare: [['trend', 'Export trend', 'Save only the counted Compare trend points as CSV'], ['overlay', 'Copy overlay', 'Copy the current Compare overlay figure']],
   day: [['day', 'Export day CSV', 'Save the displayed Day summary rows as CSV'], ['day', 'Copy day table', 'Copy the displayed Day summary rows']],
   stack: [['stack', 'Export stack CSV', 'Save the Stacks results and provenance as CSV'], ['stack', 'Copy stack table', 'Copy the Stacks results table']],
   batch: [['batch', 'Export batch CSV', 'Save all loaded Batch summary rows as CSV'], ['batch', 'Copy batch table', 'Copy all loaded Batch summary rows']],
