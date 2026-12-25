@@ -18,7 +18,7 @@ export function comparisonFiles(f) {
 // Two runs that read the same are told apart by their time.
 function givenName(f, o) {
   const stem = o.info.name.replace(/\.mat$/i, ''); if (S.ui?.fileNames !== 'short') return stem;
-  const name = runName(o.path, o.info), twin = comparisonFiles(f).some((x) => x !== o && runName(x.path, x.info) === name), t = twin ? acquisitionTime(o.info, o.path) : NaN;
+  const name = runName(o.path, o.info), twin = comparisonFiles(f).some((x) => x.path !== o.path && runName(x.path, x.info) === name), t = twin ? acquisitionTime(o.info, o.path) : NaN;
   return !twin ? name : Number.isFinite(t) ? `${name}, ${fmtStamp(t / 1000).slice(5, 16)}` : stem;
 }
 export function filePresentation(f, o) {

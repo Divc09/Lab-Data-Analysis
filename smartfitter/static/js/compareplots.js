@@ -86,13 +86,15 @@ export function countedRange(pts, counted) {
   const [a, b] = finiteExtent([lo, hi, ...pts.map((q) => q.v).filter((v) => v > 2 * lo - hi && v < 2 * hi - lo)]), pad = 0.15 * (b - a);
   return [a >= 0 ? Math.max(0, a - pad) : a - pad, b + pad];
 }
-export function trendFigure(pts, reg, zero, names = null) {
+export function trendFigure(pts, lines, names = null) {
+  const { reg = null, zero = null, sat = null } = lines || {};
   const c = C(), isTime = c.against === 'time', at = (v) => (isTime ? new Date(v) : v), xs = pts.map((q) => at(q.x)), sel = countedPoints(pts, c.sel, trendStatus).map((q) => q.p), bars = pts.map(trendBars);
   const data = [{ type: 'scatter', mode: 'markers', x: xs, y: pts.map((q) => q.v), error_y: { type: 'data', symmetric: false, array: bars.map((b) => b[1] || 0), arrayminus: bars.map((b) => b[0] || 0), visible: true, color: '#1D2330', thickness: 1.2, width: 4 }, meta: { role: 'points', own: pts.map((q) => colorOf(q.p, c.set.indexOf(q.p))) },
     marker: { size: 10, color: pts.map((q) => (sel.includes(q.p) ? '#7A4FD6' : '#FFFFFF')), line: { color: pts.map((q) => ({ FAIL: '#C0392B', WARN: '#C98A12' }[trendStatus(q.p)] || '#1D2330')), width: pts.map((q) => (['FAIL', 'WARN'].includes(trendStatus(q.p)) ? 2 : 1)) } },
     text: pts.map((q) => `${names?.get(q.p) || itemLabel(q.p)}${{ FAIL: ', failed fit', WARN: ', look at this fit' }[statusOf(q.p)] || ''}`), hovertemplate: '%{text}<br>%{y:.6g}<extra></extra>', customdata: pts.map((q) => q.p), name: c.param }];
   if (reg) { const [lo, hi] = finiteExtent(pts.filter((q) => sel.includes(q.p)).map((q) => q.x)); data.push({ type: 'scatter', mode: 'lines', x: [at(lo), at(hi)], y: [lo, hi].map((x) => reg.intercept + reg.slope * x), line: { color: '#7A4FD6', dash: 'dash', width: 1.4 }, name: 'linear trend', hoverinfo: 'skip', meta: { role: 'line' } }); }
   if (zero) { const top = Math.max(...pts.map((q) => q.x)); data.push({ type: 'scatter', mode: 'lines', x: [0, top], y: [0, zero.slope * top], line: { color: '#6B7380', dash: 'dot', width: 1.6 }, name: 'proportional to √power', hoverinfo: 'skip', meta: { role: 'zero' } }); }
+  if (sat?.saturates) { const top = Math.max(...pts.map((q) => q.x)), x = Array.from({ length: 121 }, (_, i) => top * i / 120); data.push({ type: 'scatter', mode: 'lines', x, y: x.map(sat.y), line: { color: '#7A4FD6', width: 1.8 }, name: 'saturation', hoverinfo: 'skip', meta: { role: 'line' } }); }
   const layout = { separators: '.', margin: { l: 70, r: 16, t: 10, b: 50 }, font: { family: 'Arial', size: 12 }, showlegend: false,
     xaxis: { ...FRAME, title: { text: xTitle(pts) }, type: isTime ? 'date' : 'linear', exponentformat: 'none' }, yaxis: { ...FRAME, title: { text: trendLabel() }, exponentformat: 'none' } };
   // A side the data leave open gets an arrow instead of a bar.
@@ -100,7 +102,7 @@ export function trendFigure(pts, reg, zero, names = null) {
   // A left-out point far from the others does not set the scale: it is named at the edge instead.
   const yr = countedRange(pts, sel);
   if (yr) {
-    if (zero) yr[0] = Math.min(0, yr[0]);
+    if (zero || sat?.saturates) yr[0] = Math.min(0, yr[0]);
     layout.yaxis.range = yr;
     pts.forEach((q, i) => { const up = q.v > yr[1]; if (up || q.v < yr[0]) layout.annotations.push({ x: xs[i], y: up ? 1 : 0, yref: 'paper', yanchor: up ? 'top' : 'bottom', text: `${up ? '▲' : '▼'} ${fmt(q.v, 3)}`, showarrow: false, font: { size: 11, color: '#C0392B' }, hovertext: `${itemLabel(q.p)}: left out, off this scale` }); });
   }

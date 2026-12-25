@@ -12,6 +12,7 @@ import { picture } from './previews.js';
 import { setUi } from './layout.js';
 import { tagName } from './mapmarks.js';
 import * as lib from './library.js';
+import { rangeOf } from './series.js';
 import { SF_PATHS, infoOf, picked } from './library.js';
 import { optionsFor } from './finder.js';
 import { plotWindow } from './plotwindow.js';
@@ -29,6 +30,7 @@ const share = (i) => String(i.iterations || '').split('/').map(Number);
 const change = (i) => { const c = i.change?.[0]?.value; return Number.isFinite(c) ? `${c > 0 ? '+' : '−'}${Math.abs(c) < 10 ? Math.abs(c).toFixed(1) : Math.abs(c).toFixed(0)} %` : ''; };
 export function keyFact(p, i) {
   const f = S.files[p], [done, target] = share(i);
+  if (i.lists?.length) return `names ${i.lists.length} run${i.lists.length === 1 ? '' : 's'}`;
   if (i.error) return i.stopped ? 'stopped, no data' : 'cannot be read';
   const found = f && headlineShort(f);
   if (found) return found;
@@ -42,7 +44,7 @@ export function keyFact(p, i) {
 // Colour of the dot on a picture, and what it means. Nothing is marked when nothing needs a look.
 export function mark(p, i) {
   const f = S.files[p], fit = f?.fit?.[f.detector], failed = Object.keys(f?.info?.detector_errors || {}), [done, target] = share(i);
-  if (i.error) return ['bad', i.error];
+  if (i.error) return i.lists?.length ? null : ['bad', i.error];
   if (failed.length) return ['bad', `${failed.length} detector could not be read: ${Object.values(f.info.detector_errors).join('; ')}`];
   if (S.library.newSince[p]) return ['new', 'New since you last looked'];
   if (fit && f.fitStale) return ['warn', 'Settings changed since this fit'];
@@ -52,11 +54,11 @@ export function mark(p, i) {
 }
 
 // ---- one run
-function runRow({ file, of, step }, path = file.path) {
+function runRow({ file, of, step, own }, path = file.path) {
   const i = infoOf(path), f = S.files[path], main = active(), open = S.primary === path && S.view === 'analyze', over = !!main && main.path !== path && S.overlays.includes(path) && !!f && comparable(f.info, main.info);
-  const fits = main && main.path !== path && comparable(i, main.info), dot = mark(path, i), color = over ? filePresentation(main, f).color : null, name = nameOf(path, i);
+  const fits = main && main.path !== path && comparable(i, main.info), dot = mark(path, i), color = over ? filePresentation(main, f).color : null, name = (S.ui.fileNames !== 'file' && own) || nameOf(path, i);
   const when = file?.mtime ? fmtTime(lib.rowTime(file)) : f ? 'open' : '';
-  return h('div', { class: `run ${open ? 'on' : ''} ${over ? 'laid' : ''} ${picked.has(path) ? 'picked' : ''} ${of || step ? 'child' : ''} ${f ? 'loaded' : ''}`, 'data-path': path, tabindex: '0', role: 'option', 'aria-selected': String(open), 'aria-label': `${name}, ${when}, ${keyFact(path, i)}`, style: color ? `--series:${color}` : null, draggable: 'true',
+  return h('div', { class: `run ${open ? 'on' : ''} ${over ? 'laid' : ''} ${picked.has(path) ? 'picked' : ''} ${of || step || own ? 'child' : ''} ${f ? 'loaded' : ''}`, 'data-path': path, tabindex: '0', role: 'option', 'aria-selected': String(open), 'aria-label': `${name}, ${when}, ${keyFact(path, i)}`, style: color ? `--series:${color}` : null, draggable: 'true',
     onfocus: () => { focusOn = path; },
     onkeydown: keys,
     onclick: (e) => {
@@ -73,7 +75,7 @@ function runRow({ file, of, step }, path = file.path) {
       e.dataTransfer.setData(SF_PATHS, JSON.stringify(paths)); e.dataTransfer.setData('text/plain', paths.join('\n')); e.dataTransfer.effectAllowed = 'copy';
       const c = e.currentTarget.querySelector('canvas'); if (c) e.dataTransfer.setDragImage(c, 20, 14);
     } },
-  h('span', { class: 'run-pic' }, picture(path, step || of ? 'step' : 'run'), dot ? h('i', { class: `run-dot ${dot[0]}` }) : null, h('time', {}, when)),
+  h('span', { class: 'run-pic' }, picture(path, step || of || own ? 'step' : 'run'), dot ? h('i', { class: `run-dot ${dot[0]}` }) : null, h('time', {}, when)),
   h('span', { class: 'run-text' }, h('b', {}, name), h('small', {}, h('time', {}, when), of ? 'checkpoint' : h('span', { class: headlineShown(f) ? 'said' : '' }, keyFact(path, i)))),
   fits ? h('button', { type: 'button', class: 'run-add', 'aria-pressed': String(over), 'aria-label': `${over ? 'Remove' : 'Compare'} ${name}`, title: over ? 'Take off the plot' : 'Compare: lay it over the open run', onclick: (e) => { e.stopPropagation(); lib.setCompared(path, !over); } }, icon(over ? 'close' : 'plus', 13)) : null);
 }
@@ -179,6 +181,7 @@ function filterPop(anchor) {
       line('Order', pick([['date', 'Newest'], ['name', 'Name'], ['type', 'Type']], l.sort || 'date', (v) => set({ sort: v }))),
       h('hr'),
       switchLine('Checkpoints of finished runs', !!l.checkpoints, (v) => set({ checkpoints: v }), { hint: many && !l.checkpoints ? `${many} left out` : null }),
+      switchLine('Sweeps as one entry', l.mergeSeries !== false, (v) => set({ mergeSeries: v }), { hint: 'Runs that differ in one number' }),
       l.listing?.groups?.length ? switchLine('Rehone runs', l.mergeRehone !== false, (v) => set({ mergeRehone: v }), { hint: `${l.listing.groups.length} in this folder` }) : null,
       h('hr'),
       line('Shown as', pick([['rows', 'List'], ['grid', 'Cards'], ['text', 'Names']], S.ui.libView, (v) => look({ libView: v }))), line('Names', pick([['short', 'Readable'], ['file', 'As saved']], S.ui.fileNames, (v) => look({ fileNames: v }))),
@@ -203,6 +206,17 @@ function groupRow({ group: g, kids }) {
   h('span', { class: 'run-text' }, h('b', {}, `Rehone${label(g) ? ` · ${label(g)}` : ''}`), h('small', {}, h('time', {}, fmtTime(g.end)), h('span', {}, bad ? r.why : xyz(r?.moved) ? `moved ${Math.hypot(...r.moved).toFixed(2)} µm` : `${g.files.length} scans`))),
   h('button', { type: 'button', class: 'run-more', 'aria-expanded': String(open), 'aria-label': open ? 'Hide the steps' : 'List every step', onclick: (e) => { e.stopPropagation(); flip(); } }, h('i', { class: 'u-chev' })));
 }
+// The runs of a sweep: a click compares them all, the arrow lists them.
+function seriesRow({ series: s }) {
+  const l = S.library, first = s.files.at(-1), flip = () => { l.seriesOpen = { ...l.seriesOpen, [s.key]: !s.open }; renderRuns(); }, compare = () => lib.openNamed(null, s.files.map((f) => f.path).reverse());
+  return h('div', { class: `run group ${s.open ? 'open' : ''}`, 'data-group': s.key, tabindex: '0', title: `${s.name}\n${s.n} runs that differ in one number: ${rangeOf(s.own)}, from ${fmtTime(lib.rowTime(first))}\nClick to compare them`,
+    onkeydown: (e) => { if ((e.key === 'ArrowRight' && !s.open) || (e.key === 'ArrowLeft' && s.open)) { e.preventDefault(); flip(); } else if (e.key === 'Enter') { e.preventDefault(); compare(); } else keys(e); },
+    onclick: (e) => { if (!e.target.closest('button')) compare(); },
+    oncontextmenu: (e) => { e.preventDefault(); menuAt(e, 'group-menu', [{ label: `Compare all ${s.n}`, ic: 'compare', run: compare }, { label: s.open ? 'Hide the runs' : 'List the runs', ic: 'iters', run: flip }, { label: 'Do not group sweeps', run: () => lib.setNav({ mergeSeries: false }) }]); } },
+  h('span', { class: 'run-pic stack' }, picture(s.files[Math.floor(s.n / 2)].path, 'run')),
+  h('span', { class: 'run-text' }, h('b', {}, s.name), h('small', {}, h('span', {}, `${s.n} runs, ${rangeOf(s.own)}`))),
+  h('button', { type: 'button', class: 'run-more', 'aria-expanded': String(s.open), 'aria-label': s.open ? 'Hide the runs' : 'List the runs', onclick: (e) => { e.stopPropagation(); flip(); } }, h('i', { class: 'u-chev' })));
+}
 // Final XY map and Z scan side by side; both stay open as normal files.
 async function openRehone(g) {
   const { openFile } = await import('./state.js'), want = [lastOf(g, 'XY'), lastOf(g, 'Z')].filter(Boolean), got = [];
@@ -220,9 +234,9 @@ async function openRehone(g) {
 // A long list holds an empty place for each row far from view; the row is built when it comes near, or gets the focus.
 const near = typeof IntersectionObserver === 'undefined' ? null : new IntersectionObserver((all) => all.forEach((e) => { if (e.isIntersecting) e.target.fill?.(); }), { rootMargin: '500px 0px' });
 function place(x) {
-  const path = x.file?.path, make = () => (x.group ? groupRow(x) : runRow(x));
+  const path = x.file?.path, make = () => (x.group ? groupRow(x) : x.series ? seriesRow(x) : runRow(x));
   if (!near || path === S.primary) return make();
-  const el = h('div', { class: 'run', tabindex: '0', role: 'option', 'data-path': path, 'data-group': x.group?.path, 'aria-label': path ? nameOf(path) : 'Rehone', onfocus: () => el.fill()?.focus({ preventScroll: true }) });
+  const el = h('div', { class: `run ${x.of || x.step || x.own ? 'child' : ''}`, tabindex: '0', role: 'option', 'data-path': path, 'data-group': x.group?.path || x.series?.key, 'aria-label': path ? nameOf(path) : x.series?.name || 'Rehone', onfocus: () => el.fill()?.focus({ preventScroll: true }) });
   el.fill = () => { near.unobserve(el); if (!el.isConnected) return null; const row = make(); el.replaceWith(row); return row; };
   return el;
 }

@@ -13,6 +13,7 @@ from scipy.io import loadmat
 from .matlab_objects import decode_loaded
 from .photon_noise import read_counts, take
 from .run_history import exposure_summary, recentring_on, run_timing
+from .run_lists import NoMeasurement
 from .run_log import stop_reason
 from .pulse_sequence import describe_sequence, read_sequence
 
@@ -1985,7 +1986,7 @@ def load_experiment_dataset(path: str | Path, mode: DataMode = "contrast", raw: 
                 detector_id=detector_id,
             )
     else:
-        raise ValueError("No supported MATLAB root structure found. Expected 'savedData', 'data'+'scanInfo', or snapshot 'Data'+'scanInfo'.")
+        raise NoMeasurement(raw)  # none of the three layouts the acquisition code has written: savedData, data or Data with scanInfo
 
     detectors: dict[str, ExperimentTrace] = {}
     detector_errors: dict[str, DetectorLoadFailure] = {}

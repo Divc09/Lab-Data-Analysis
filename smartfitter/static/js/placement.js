@@ -133,7 +133,7 @@ function labelParts(name) {
 // Leaves out what every file name ends in; true when that changed anything.
 function dropCommon(data, auto) {
   const plain = data.filter((t) => t.name && t.showlegend !== false && !/[<&]/.test(t.name) && !String(t.meta?.key).startsWith('detstyle:')), parts = plain.map((t) => labelParts(t.name));
-  const short = plain.length > 1 ? dropShared(parts.map(([label]) => label)) : [];
+  const short = plain.length > 1 ? dropShared(parts.map(([label]) => label)) : []; // readable names lose what they share on both ends
   if (!short.some((n, i) => n !== parts[i][0])) return false;
   auto.names ||= data.map((t) => t.name ?? null);
   short.forEach((n, i) => { plain[i].name = n + parts[i][1]; });
@@ -210,7 +210,7 @@ function sideBySideRows(results, pw) {
 function strip(fig, { width, height, pw, m, base, legend, flat, results, oneLine, lineSize }) {
   const layout = fig.layout;
   const notes = (layout.annotations || []).filter((a) => a !== results && a.yref === 'paper' && a.y >= 1 && a.yanchor === 'bottom');
-  const note = notes.length ? Math.max(...notes.map((a) => annotationSize(a).h)) + 8 : 0;
+  const note = notes.length ? Math.max(...notes.map((a) => annotationSize(a).h)) + 8 : layout.meta.auto.above || 0; // the name of the axis stands there
   const sideBySide = legend && results && legend.w + lineSize.w + 12 < pw;
   const gap = 5, tall = (legend?.h || 0), row = results ? lineSize.h : 0;
   // Plotly keeps 12 px free above a legend and would widen the margin itself, after the row has been lined up.

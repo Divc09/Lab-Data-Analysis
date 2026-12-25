@@ -294,4 +294,10 @@ def trace_ends(log: dict | None, x, y, kept=None, seconds: float | None = None, 
     if windows is None:
         return None
     off = off_level({**log, "state": np.asarray(log["state"])[kept]}, x[kept], y[kept]) if above_off and log and log["state"] is not None else None
-    return {**end_levels(x[use], y[use], windows, off), "off": off, "windows": windows}
+    out = {**end_levels(x[use], y[use], windows, off), "off": off, "windows": windows}
+    # The level over the whole time between the two windows, above the level with the 488 off where that is known.
+    whole = window_mean(x[use], y[use], (windows["a"][0], windows["b"][1]))
+    if whole and off:
+        sem = None if whole["sem"] is None else float(np.hypot(whole["sem"], off["sem"]))
+        whole = {**whole, "mean": whole["mean"] - off["mean"], "sem": sem}
+    return {**out, "whole": whole}

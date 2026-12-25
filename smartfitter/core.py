@@ -55,6 +55,7 @@ from nvfit.map_comparison import axis_edges, axis_key, build_map_overlay, compat
 from nvfit.models import MODEL_REGISTRY
 from nvfit.preprocess import smooth_trace
 from nvfit.profile_interval import lifetime_intervals
+from nvfit.run_lists import NoMeasurement, runs_named_in
 from nvfit.profiles import PROFILES, classify_status, flat_line_gain, nothing_found, reported_on_bound, undetermined
 from nvfit.rabi_utils import rabi_envelope_bounds
 from nvfit.ramsey import fit_ramsey_physics_first
@@ -171,7 +172,7 @@ SETTINGS_DIR = (Path.home() / "Library" / "Application Support" / "SmartFitter" 
 SETTINGS_PATH = SETTINGS_DIR / "settings.json"
 PEEK_CACHE_NAME = "peek_cache.json"
 PEEK_CACHE_MAX = 20000
-PEEK_VERSION = 13  # raise it when a file's description changes, so stored ones are read again
+PEEK_VERSION = 14  # raise it when a file's description changes, so stored ones are read again
 MODES = ("contrast", "signal", "reference", "difference")
 FWHM_PER_SIGMA = 2.0 * math.sqrt(2.0 * math.log(2.0))
 
@@ -504,6 +505,8 @@ class Workspace:
             )
         except Exception as exc:  # unreadable/unsupported file: keep it visible with the reason
             info.update({"type": "Unreadable", "tag": "?", "dim": "", "error": str(exc)[:300]})
+            if isinstance(exc, NoMeasurement):  # a summary that names the runs of a sweep opens them instead
+                info["lists"] = runs_named_in(p, exc.content)
         self._peek[key] = (stamp, info)
         with self._lock:
             cache = self._disk_cache()

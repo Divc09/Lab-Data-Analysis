@@ -137,12 +137,25 @@ export const basename = (p) => (p || '').split(/[\\/]/).pop();
 // File names without the "_…" parts that all of them end in (and, with `both`, start with): 1218_0238_Dry1… and
 // 1218_0240_DBLK1… for two long names that differ in one word.
 export function dropShared(names, both = false) {
+  if (names.every((n) => / /.test(n) || !/_/.test(n))) return tellApart(names).own;
   const split = names.map((n) => String(n).split('_')), distinct = new Set(names).size, least = Math.min(...split.map((s) => s.length));
   if (distinct < 2) return [...names];
   const run = (at) => { let k = 0; while (k < least - 1 && new Set(split.map((s) => at(s, k))).size === 1) k++; return k; };
   const tail = run((s, k) => s[s.length - 1 - k]), head = both ? Math.min(run((s, k) => s[k]), least - 1 - tail) : 0;
   const out = split.map((s) => `${head ? '…' : ''}${s.slice(head, s.length - tail).join('_')}${tail ? '…' : ''}`);
   return new Set(out).size === distinct ? out : [...names];
+}
+// Readable names in words: what all of them share, and what is left to tell each one apart. A number stays with its unit.
+const UNIT = /^(?:mW|µW|W|nm|µm|mm|ps|ns|µs|ms|s|min|h|Hz|kHz|MHz|GHz|mT|G|K|J|dBm|%|iterations)$/;
+export function tellApart(names) {
+  const split = names.map((n) => String(n).split(' ').reduce((out, w) => { if (UNIT.test(w) && /^[−-]?[\d.]+$/.test(out.at(-1) || '')) out[out.length - 1] += ` ${w}`; else out.push(w); return out; }, []));
+  const distinct = new Set(names).size, least = Math.min(...split.map((s) => s.length)), none = { shared: '', own: [...names] };
+  if (names.length < 2 || distinct < names.length) return none;
+  const run = (at, most) => { let k = 0; while (k < most && new Set(split.map((s) => at(s, k))).size === 1) k++; return k; };
+  const head = run((s, k) => s[k], least - 1), tail = run((s, k) => s[s.length - 1 - k], least - 1 - head), trim = (s) => s.join(' ').replace(/^[·,\s]+|[·,\s]+$/g, '');
+  const own = split.map((s) => trim(s.slice(head, s.length - tail)));
+  if (!(head || tail) || own.some((n) => !n) || new Set(own).size < names.length) return none;
+  return { shared: trim([...split[0].slice(0, head), ...split[0].slice(split[0].length - tail)]), own };
 }
 // Names of at most about `max` characters, longer where needed so that different names stay different. What they
 // share goes first; only then are they cut in the middle.
@@ -211,6 +224,8 @@ export function mapSize(info) {
   return `${stage && info.extent ? `${order.map(span).join(' × ')} µm · ` : ''}${order.map((i) => info.grid[1 - i]).join(' × ')} px`;
 }
 export const typeName = (t) => TYPE_NAMES[t] || t;
+// The same inside a sentence: "10 time trace runs", but "10 Rabi runs".
+export const typeWords = (t) => { const w = typeName(t) || ''; return /^(?:[A-Z][a-z]|2D)/.test(w) && !/^(?:Rabi|Ramsey|Hahn|Rehone)/.test(w) ? w[0].toLowerCase() + w.slice(1) : w; };
 export function download(name, dataUrlOrText, mime = 'text/plain') {
   const a = document.createElement('a');
   a.href = dataUrlOrText.startsWith('data:') ? dataUrlOrText : URL.createObjectURL(new Blob([dataUrlOrText], { type: mime }));

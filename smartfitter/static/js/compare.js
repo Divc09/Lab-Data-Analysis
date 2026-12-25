@@ -1,7 +1,7 @@
 // The Compare page: every run of a set in one plot, one of their values against time or a setting, and one fit through all.
 import { S, emit, commit, compareFile, addCompareItem, active, removeOverlay, addOverlay, openFile } from './state.js';
 import { call } from './api.js';
-import { h, fmt, num, clone, basename, toast, typeName, fmtStamp } from './util.js';
+import { h, fmt, num, clone, basename, toast, typeName, typeWords, fmtStamp, tellApart } from './util.js';
 import { btn, iconBtn, pick, list, line, switchLine, typed, note, care, row, gap, more, part, table, doing, pop, actions, facts, finding } from './ui.js';
 import { pageSide, pageDock, sheet, nothing, plotHost, drawPlot, pointOut, whenPointed } from './pageframe.js';
 import { big } from './resultcard.js';
@@ -25,18 +25,19 @@ const copyPlot = (el, w, height) => renderImage(structuredClone(el.figure), { wi
 export const copyCompareOverlay = () => copyPlot(runsPlot, 8.5, 5);
 
 export function renderCompare({ main, side, dock }) {
-  const { c, set, traces } = K.prepare(), f = active(), follow = K.following(), t = K.trendNow(set), names = K.namesOf(set);
+  const { c, set, traces } = K.prepare(), f = active(), follow = K.following(), t = K.trendNow(set), whole = K.namesOf(set), { shared, own } = tellApart(set.map((p) => whole.get(p))), names = new Map(set.map((p, i) => [p, own[i]]));
   points = t.pts;
   if (!set.length) return welcome(main, side, dock, f, follow);
   if (!runsPlot) { runsPlot = plotHost(); trendPlot = plotHost(); }
   const swap = c.view === 'trend', fig = overlayFigure(set), runsBox = h('section', { class: 'plotcard' }, runsPlot), trendBox = h('section', { class: 'plotcard' }, trendPlot);
-  const about = [h('span', {}, span(set)), ...[...fig.notes, ...(t.otherUnit.length ? [`Another unit, not in the trend: ${t.otherUnit.join(', ')}`] : []), ...(t.twice.length ? [`The same run twice, as checkpoint and finished: ${t.twice.join(', ')}`] : [])].flatMap((w) => [' · ', h('em', { title: w }, w)])];
+  const kind = [...new Set(set.map((p) => typeWords(compareFile(p).info.type)))], many = `${set.length} ${kind.length === 1 ? `${kind[0]} ` : ''}run${set.length === 1 ? '' : 's'}`;
+  const subject = shared.split(' · ').slice(1).join(' · '); // what the runs have in common, without their kind
+  const about = [h('span', {}, [subject ? many : '', span(set)].filter(Boolean).join(' · ')), ...[...fig.notes, ...(t.otherUnit.length ? [`Another unit, not in the trend: ${t.otherUnit.join(', ')}`] : []), ...(t.twice.length ? [`The same run twice, as checkpoint and finished: ${t.twice.join(', ')}`] : [])].flatMap((w) => [' · ', h('em', { title: w }, w)])];
   const runsRight = [pick([['overlaid', 'Together', 'All in one plot'], ['waterfall', 'Stacked', 'Each above the one before'], ['grid', 'Side by side', 'One small plot each']], c.layout, (v) => { c.layout = v; emit(); }, { label: 'Arrangement' }), iconBtn('copy', 'Copy the picture (Ctrl+Shift+C)', copyCompareOverlay)];
   const trendRight = [iconBtn('copy', 'Copy the picture', () => copyPlot(trendPlot, 6, 3.6))], flip = iconBtn('swap', swap ? 'Put the runs in the large card' : 'Put the trend in the large card', () => { c.view = swap ? 'split' : 'trend'; emit(); });
-  const kind = [...new Set(set.map((p) => typeName(compareFile(p).info.type)))];
   main.replaceChildren(swap
     ? sheet({ title: c.param ? `${K.valueName(c.param)} of ${set.length} runs` : 'Trend', about, right: [axes(c, t, traces, set), trendRight], body: trendBox, drop: 'compareset' })
-    : sheet({ title: `${set.length} ${kind.length === 1 ? `${kind[0]} ` : ''}run${set.length === 1 ? '' : 's'}`, about, right: runsRight, body: [keys(c, set, names), runsBox], bar: below(c, f, follow, traces, set), drop: 'compareset' }));
+    : sheet({ title: subject || many, about, right: runsRight, body: [keys(c, set, names), runsBox], bar: below(c, f, follow, traces, set), drop: 'compareset' }));
   pageDock(dock, 'compare', [swap ? ['runs', 'All runs', runsBox, { right: [runsRight[1], flip] }] : ['trend', axes(c, t, traces, set), trendBox, { right: [trendRight, flip] }]]);
   pageSide(side, 'compare', [
     ['runs', 'Runs', 'compare', () => runsTool(c, set, names, f, follow), { hint: 'Which runs are compared, their colours and fits', badge: set.length, quiet: true }],
@@ -44,7 +45,7 @@ export function renderCompare({ main, side, dock }) {
     ['together', 'One fit', 'layers', () => togetherTool(c, names), { hint: 'One curve through all runs, with values they share' }],
   ], { above: summary(c, set, f, follow, t) });
   drawPlot(runsPlot, fig, { rename: names, move: !swap, view: JSON.stringify([c.norm, c.align, c.layout, c.set, c.hidden]), bottom: 38, top: c.layout === 'grid' ? 24 : 12, edits: { axisTitleText: true } });
-  drawPlot(trendPlot, trendFigure(t.pts, t.reg, t.zero, names), { view: JSON.stringify([c.param, c.against, c.metaKey, c.set]), bottom: 34, top: 8, left: 52, edits: { axisTitleText: true } });
+  drawPlot(trendPlot, trendFigure(t.pts, t, names), { view: JSON.stringify([c.param, c.against, c.metaKey, c.set]), bottom: 34, top: 8, left: 52, edits: { axisTitleText: true } });
   whenPointed(runsPlot, (run) => point(run)); whenPointed(trendPlot, (run, e) => point(e?.points?.[0]?.customdata ?? null));
   if (!trendPlot._clicks) { trendPlot._clicks = true; trendPlot.on('plotly_click', (e) => { const p = e.points?.[0]?.customdata; if (p) K.toggleSel(p, points); }); }
 }
@@ -56,7 +57,8 @@ const pointed = (p) => ({ 'data-run-of': p, onmouseenter: () => point(p), onmous
 function span(set) {
   const at = set.map((p) => K.fileTime(p).ms).filter(Number.isFinite).sort((a, b) => a - b), files = set.map(compareFile), one = (get) => { const v = new Set(files.map(get)); return v.size === 1 ? [...v][0] : ''; };
   const when = (ms) => fmtStamp(ms / 1000).slice(0, 16);
-  return [at.length > 1 ? `${when(at[0])} to ${when(at.at(-1))}` : at.length ? when(at[0]) : '', one((f) => f.detector.replace('detector', 'detector ')), one((f) => f.mode)].filter(Boolean).join(' · ');
+  const day = (ms) => when(ms).slice(0, 10), last = at.length > 1 && (day(at[0]) === day(at.at(-1)) ? when(at.at(-1)).slice(11) : when(at.at(-1)));
+  return [at.length > 1 ? (when(at[0]) === when(at.at(-1)) ? when(at[0]) : `${when(at[0])} to ${last}`) : at.length ? when(at[0]) : '', one((f) => f.detector.replace('detector', 'detector ')), one((f) => f.mode)].filter(Boolean).join(' · ');
 }
 // The runs by colour, over the plot: point at one to see it alone, click to take it out of the picture.
 function keys(c, set, names) {
@@ -95,11 +97,16 @@ function fitButton(c, set, f, follow) {
 function summary(c, set, f, follow, t) {
   const run = fitButton(c, set, f, follow), s = t.stats, u = unitNow(c), name = c.param && K.valueName(c.param);
   if (!s) { const q = t.sel[0]; return h('section', { class: 'rc' }, q ? big(name, pm(q.v, q.e).split(' ± ')[0], pm(q.v, q.e).split(' ± ')[1] ? `± ${pm(q.v, q.e).split(' ± ')[1]}` : '', u, { right: [run] }) : big('', set.length > 1 ? 'Not fitted' : 'One run', '', '', { right: set.length ? [run] : [] }), q || set.length < 2 ? note('Add a second run to see how it changes.') : null); }
+  if (t.sat?.saturates) { const { A, p, eA, eP } = t.sat, top = Math.max(...t.sel.map((q) => q.x)), w = settingName(c.metaKey || '')[1] || '', [v, e] = pm(p, eP).split(' ± ');
+    return h('section', { class: 'rc', role: 'status', 'aria-label': 'All runs together' }, big(`Saturation power, from ${s.n} runs`, v, e ? `± ${e}` : '', w, { right: [run] }),
+      facts([['Highest level', `${pm(A, eA)} ${u}`, 'What the brightness tends to at very high power'], [`Reached at ${fmt(top, 4)} ${w}`, `${fmt(100 * top / (top + p), 2)} %`, 'Of the highest level']]),
+      note(p > top ? 'The curve bends, but the saturation power lies above the highest power measured, so both numbers are reached by extending the curve.' : 'Half of the highest level is reached at the saturation power: level = A·P/(P + P sat).')); }
   const [value, err] = pm(s.mean, s.mean_err).split(' ± '), [per, k] = perUnit(c, t), sigma = s.slope_err > 0 ? Math.abs(s.slope) / s.slope_err : null;
   return h('section', { class: 'rc', role: 'status', 'aria-label': 'All runs together' }, big(`${name}, ${s.weighted ? 'weighted mean' : 'mean'} of ${s.n} runs`, value, err ? `± ${err}` : '', u, { right: [run] }),
     facts([s.spread > 0 && s.mean_chi2r > 2 ? ['Spread between runs', `${fmt(s.spread, 2)} ${u}`, 'What their error bars do not explain'] : null,
       s.slope === null || t.zero ? null : ['Change', `${pm(s.slope * k, s.slope_err === null ? null : s.slope_err * k)} ${u} per ${per}`, sigma === null ? '' : `${fmt(sigma, 2)} times its error`],
       t.zero ? ['Per √power', `${pm(t.zero.slope, t.zero.err)} ${u} per √mW`] : null]),
+    t.sat ? note('No saturation yet: up to the highest power the brightness grows in step with it.') : null,
     note(t.zero ? 'On resonance the Rabi frequency grows with √power (dotted line). Below it at high power, the amplifier saturates; above it at low power, the drive is off resonance.'
       : sigma === null ? '' : sigma < 2 ? `No clear trend: the change is ${fmt(sigma, 2)} times its error${s.mean_chi2r > 2 ? ', but the runs differ by more than their error bars' : ''}.` : `The change is ${fmt(sigma, 2)} times its error.`),
     t.left ? care(`${t.left} failed fit${t.left > 1 ? 's are' : ' is'} not counted (hollow). Click ${t.left > 1 ? 'one' : 'it'} to count it.`) : null);
@@ -117,7 +124,7 @@ function runsTool(c, set, names, f, follow) {
   return [
     h('div', { class: 'u-row nowrap' }, pick([['analyze', 'As in Analyze', 'The runs on the Analyze plot, with its colours, detector, processing and fits'], ['custom', 'A set of its own', 'Independent of Analyze: also both detectors of a run, or one run processed in two ways']], follow ? 'analyze' : 'custom', K.setSource, { cls: 'wide', label: 'Which runs' }), iconBtn('dots', 'More for all of them', all)),
     h('div', { class: 'c-runs' }, set.map((p, i) => runLine(c, p, i, names, f, follow))),
-    waiting.length ? btn(waiting.length === 1 ? `Add the other open ${typeName(f.info.type)} run` : `Add ${waiting.length} more open ${typeName(f.info.type)} runs`, () => addOpen(waiting, f), { kind: 'line', ic: 'plus', title: waiting.map(basename).join('\n') }) : null,
+    waiting.length ? btn(waiting.length === 1 ? `Add the other open ${typeWords(f.info.type)} run` : `Add ${waiting.length} more open ${typeWords(f.info.type)} runs`, () => addOpen(waiting, f), { kind: 'line', ic: 'plus', title: waiting.map(basename).join('\n') }) : null,
     follow ? null : howFitted(c),
     more('c-add', 'Add runs', follow ? runPicker(f, draw) : runPicker(reference(), draw, intoSet(c))),
   ];
@@ -157,16 +164,17 @@ async function keep(c, id, f) {
 
 // ---------------------------------------------------------------- Values
 function valuesTool(c, set, names, t, traces) {
-  const s = t.stats, u = unitNow(c), byTime = c.against === 'time', x = (q) => (byTime ? '' : `${fmt(q.x, 5)}`), xName = c.against === 'meta' && c.metaKey ? settingName(c.metaKey) : null;
+  const s = t.stats, u = unitNow(c), byTime = c.against === 'time', x = (q) => `${fmt(q.x, 5)}`, xName = c.against === 'meta' && c.metaKey ? settingName(c.metaKey) : null;
+  const bare = byTime || t.pts.every((q) => names.get(q.p) === [x(q), xName?.[1]].filter(Boolean).join(' ')); // the name already says it
   const chi = (v) => (Number.isFinite(v) ? fmt(v, 3) : null);
   return [
     axes(c, t, traces, set, true),
-    t.pts.length ? table(['', byTime ? null : [xName ? xName[1] || 'setting' : c.against === 'order' ? 'no.' : 'number', xName?.[0]], u || 'value', '±'].filter((q) => q !== null), t.pts.map((q) => { const [v, e, why] = K.valueAndError(q), i = set.indexOf(q.p), counts = t.sel.includes(q);
-      return { cells: [h('span', { class: 't-key', style: `--series:${K.colorOf(q.p, i)}` }, h('i'), names.get(q.p)), ...(byTime ? [] : [x(q)]), v, h('span', { title: why }, e || '–')], on: !!c.sel?.includes(q.p), class: counts ? 'runs-it' : 'runs-it is-left', title: `${K.itemPath(q.p)}\n${counts ? 'Click to leave it out of the mean' : 'Click to count it'}`, run: () => K.toggleSel(q.p, t.pts), ...pointed(q.p) }; }), { label: 'Value of every run', cls: 'c-values' })
+    t.pts.length ? table(['', bare ? null : [xName ? xName[1] || 'setting' : c.against === 'order' ? 'no.' : 'number', xName?.[0]], u || 'value', '±'].filter((q) => q !== null), t.pts.map((q) => { const [v, e, why] = K.valueAndError(q), i = set.indexOf(q.p), counts = t.sel.includes(q);
+      return { cells: [h('span', { class: 't-key', style: `--series:${K.colorOf(q.p, i)}` }, h('i'), names.get(q.p)), ...(bare ? [] : [x(q)]), v, h('span', { title: why }, e || '–')], on: !!c.sel?.includes(q.p), class: counts ? 'runs-it' : 'runs-it is-left', title: `${K.itemPath(q.p)}\n${counts ? 'Click to leave it out of the mean' : 'Click to count it'}`, run: () => K.toggleSel(q.p, t.pts), ...pointed(q.p) }; }), { label: 'Value of every run', cls: 'c-values' })
       : note(set.some(K.freshResult) ? 'There is no number to plot against. Choose something else after “against”.' : 'Fit the runs to see how a value changes between them.'),
     t.pts.length ? row(btn('Copy', () => copyText(K.trendTable(t.pts), 'Table copied'), { ic: 'copy' }), btn('Save as CSV', () => K.saveCsv(t.pts)), gap(), c.sel ? btn('Count all', () => { c.sel = null; emit(); }) : null) : null,
     c.param in K.TRACE_VALUES ? note(K.windowNote(t.pts)) : null,
-    s ? part('Mean and trend', switchLine('Weigh by error bars', c.trendWeighted !== false, (v) => { c.trendWeighted = v; emit(); }),
+    s ? part('Mean and trend', t.curved ? line('Curve', pick([['', 'Saturation', 'A·P/(P + P sat), through zero; every run counts the same'], ['line', 'Straight line']], c.trendCurve || '', (v) => { c.trendCurve = v; emit(); }, { label: 'Curve' })) : null, switchLine('Weigh by error bars', c.trendWeighted !== false, (v) => { c.trendWeighted = v; emit(); }),
       facts([['χ² per run, all equal', chi(s.mean_chi2r), 'About 1: the runs agree within their error bars. Well above 1: they differ.'], ['χ² per run, straight line', chi(s.chi2r)], t.zero ? ['χ² per run, through zero', chi(t.zero.chi2r)] : null]),
       note(s.weighted ? 'Each weight is 1/(error² + spread²), an uneven error taken on the side of the line. The spread is what the error bars do not explain.' : c.trendWeighted === false ? 'Every run counts the same; the errors come from the scatter.' : 'Some runs have no error bar, so every run counts the same; the errors come from the scatter.')) : null,
   ];

@@ -52,7 +52,7 @@ export function folderFiles() {
   if (!lst) return [];
   // Rehone_* run scans (listed under their parent folder in the Library) belong to the same day's timeline.
   const runs = S.library.mergeRehone === false ? [] : (lst.groups || []).flatMap((g) => g.files.map((f) => ({ ...f, step: true })));
-  return [...lst.files, ...runs].map((m) => ({ ...m, start: startOf(m), info: infoFor(m) }))
+  return [...lst.files, ...runs].map((m) => ({ ...m, start: startOf(m), info: infoFor(m) })).filter((r) => !r.info?.lists?.length)
     .sort((a, b) => a.start.t - b.start.t || a.name.localeCompare(b.name, undefined, { numeric: true }));
 }
 

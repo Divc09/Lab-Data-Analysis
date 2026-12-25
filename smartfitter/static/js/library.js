@@ -6,6 +6,7 @@ import { toast, fmtDate, basename, dirname, debounce, isCheckpoint, runFamily, t
 import { matches } from './libsearch.js';
 import { sameParticle } from './places.js';
 import { runName } from './names.js';
+import { seriesIn } from './series.js';
 
 export const SF_PATHS = 'application/x-sf-paths'; // what a dragged run carries
 const quietly = (patch) => call('settings_set', { patch }, { quiet: true }).catch(() => {});
@@ -71,8 +72,8 @@ export function fileMatches(p, info = infoOf(p)) {
   return matches(filter, info, hay.filter(Boolean).join(' ').toLowerCase());
 }
 export const keepNav = debounce(() => {
-  const { filter, chip, sort, type, mergeRehone, checkpoints } = S.library;
-  S.settings.library_nav = { filter, chip, sort, type, mergeRehone, checkpoints }; quietly({ library_nav: S.settings.library_nav });
+  const { filter, chip, sort, type, mergeRehone, mergeSeries, checkpoints } = S.library;
+  S.settings.library_nav = { filter, chip, sort, type, mergeRehone, mergeSeries, checkpoints }; quietly({ library_nav: S.settings.library_nav });
 }, 200);
 export const setNav = (patch) => { Object.assign(S.library, patch); keepNav(); emit('runs'); };
 
@@ -98,10 +99,21 @@ export function listRows() {
     items.sort((a, b) => (lib.sort === 'name' || lib.sort === 'type' ? (lib.sort === 'type' && typeOf(a).localeCompare(typeOf(b))) || (a.file && b.file ? byName(a.file, b.file) : a.file ? -1 : 1) : b.t - a.t || (a.file && b.file ? byName(a.file, b.file) : 0)));
     const heading = (x) => (lib.sort === 'name' ? '' : lib.sort === 'type' ? (x.group ? 'Rehone runs' : typeName(infoOf(x.file.path).type) || 'Being read') : fmtDate(x.t)), many = new Set(items.map(heading)).size > 1;
     let last = '';
-    for (const x of items) {
-      const words = heading(x);
+    // A sweep stands as one entry; the one with the open run, and the newest while it is being measured, shows its runs.
+    // The summary saved with a sweep names the same runs, so it goes in with them.
+    const spare = new Map(); if (lib.mergeSeries !== false) for (const x of items) { const named = x.file && infoOf(x.file.path).lists; if (named?.length > 2) { const first = items.find((q) => q.file && q !== x && q.file.path.toLowerCase() === named[0].toLowerCase()); if (first) spare.set(x, first); } }
+    for (const x of spare.keys()) items.splice(items.indexOf(x), 1);
+    const series = new Map(lib.mergeSeries === false ? [] : seriesIn(items.map((x) => (x.file && !x.of ? { name: runName(x.file.path, infoOf(x.file.path)), kind: `${infoOf(x.file.path).type}|${heading(x)}` } : { name: '' }))).map((s) => [s.at, s]));
+    let inside = null; const taken = new Map([...spare].map(([x, run]) => [run, x]));
+    for (const [i, x] of items.entries()) {
+      const words = heading(x), s = series.get(i);
       if (many && words && words !== last) { out.rows.push({ day: words }); last = words; }
-      out.rows.push(x); out.shown++;
+      if (s) {
+        const files = items.slice(i, i + s.n).map((q) => q.file), key = `${s.name}|${files.at(-1).path}`;
+        inside = { ...s, key, files, open: lib.seriesOpen?.[key] ?? (i === 0 || files.some((q) => q.path === S.primary)) }; out.rows.push({ series: inside });
+      }
+      if (inside && i < inside.at + inside.n) { out.shown++; if (inside.open) out.rows.push({ file: x.file, own: inside.own[i - inside.at] }); if (taken.has(x)) { out.shown++; if (inside.open) out.rows.push({ file: taken.get(x).file, own: 'Summary file' }); } continue; }
+      out.rows.push(x); out.shown++; if (taken.has(x)) { out.rows.push(taken.get(x)); out.shown++; }
       for (const c of (early.get(x.file) || []).sort(byName)) { out.rows.push({ file: c, of: x.file.name }); out.shown++; }
       if (x.group && lib.rehoneOpen?.[x.group.path]) x.kids.forEach((c) => out.rows.push({ file: c, step: true }));
     }
@@ -126,8 +138,23 @@ export async function openPath(p) {
     if (/\.json$/i.test(p)) return loadSession(p);
     if (S.library.listing && !sameFolder(p, S.library.listing) && !S.library.extra.includes(p)) S.library.extra.push(p);
     delete S.library.newSince[p];
+    const named = S.files[p] ? null : infoOf(p).lists ?? (/summary/i.test(basename(p)) ? (await call('peek', { paths: [p] }, { quiet: true }))[0]?.lists : null);
+    if (named?.length) { await openNamed(p, named); return; }
     await openFile(p); requestPeeks([p]);
   } catch { /* the failed call has already said why */ }
+}
+// A summary holds no scan of its own, only the names of the runs of a sweep: those are opened, and compared when they are
+// curves of one kind, against the setting that differs between them.
+export async function openNamed(p, runs) {
+  requestPeeks([p, ...runs].filter(Boolean));
+  (await call('peek', { paths: runs }, { quiet: true, label: 'Reading its runs' })).forEach((r) => { S.library.peeks[r.path] = r; });
+  const good = runs.filter((r) => !infoOf(r).error), first = infoOf(good[0]), called = basename(p || 'This list').replace(/\.mat$/i, ''), n = `${good.length} run${good.length === 1 ? '' : 's'}`;
+  if (!good.length) { toast(`None of the runs named in ${called} can be read.`, 'err'); return; }
+  for (const r of good) if (S.library.listing && !sameFolder(r, S.library.listing) && !S.library.extra.includes(r)) S.library.extra.push(r);
+  if (good.length < 2 || first.dim === 'scan2d' || good.length > 24 || !good.every((r) => comparable(infoOf(r), first))) { await openPath(good[0]); toast(`${called} names ${n}. The first is open; the others are in the list.`, 'ok'); return; }
+  await compareRuns(good);
+  const { laySweep } = await import('./compareset.js'), swept = await laySweep(active()).catch(() => '');
+  S.view = 'compare'; emit(); toast(`${n}${swept ? `, by ${swept.replace(/ \[.*/, '')}` : ''}`, 'ok');
 }
 export async function openBeside(p) { await openFile(p, { primary: false }); if (!S.library.extra.includes(p)) S.library.extra.push(p); requestPeeks([p]); }
 export async function openFilesDialog(add = false) {

@@ -58,4 +58,12 @@ export function varyingSettings(files) {
   const seen = new Set();
   return varying.filter(([, v]) => { const id = JSON.stringify(v); if (seen.has(id)) return false; seen.add(id); return true; }).map(([k]) => k);
 }
+// The setting a set of runs was swept over: one that was dialled in comes before what only follows from the runs, such
+// as the light a place had received, where the stage came to rest or how long it took. A reading that merely wobbles
+// around one value is no sweep.
+const FOLLOWS = /^light_?488_|_before_|^stage_|^recentring_|_seconds$|^completed_|^sequenceTime|exposure/;
+export function sweptSetting(files, keys = varyingSettings(files)) {
+  const wide = (k) => { const v = files.map((f) => settingValue(f, k)).filter(Number.isFinite), lo = Math.min(...v), hi = Math.max(...v); return v.length === files.length && hi - lo > .03 * Math.max(Math.abs(lo), Math.abs(hi)); };
+  return keys.find((k) => !FOLLOWS.test(k) && wide(k)) || keys.find(wide) || keys[0] || '';
+}
 export const settingValue = (f, key) => number(f?.metadata?.[key]) ?? number(f?.settings?.[key]) ?? NaN;

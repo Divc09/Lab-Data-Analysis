@@ -64,6 +64,7 @@ export function onScreen(fig, f, { map = false, alone = true } = {}) {
     names.push({ axis: key, text: strip ? 'Residuals' : plain(text), full: String(text).replace(/<br\s*\/?>/gi, ' '), side: y ? (right ? 'right' : 'left') : 'bottom', at: y ? dom[1] : 0, strip });
     a.title = { text: '' };
   }
+  if (!map && names.some((n) => n.side !== 'bottom') && L.meta?.auto) L.meta = { ...L.meta, auto: { ...L.meta.auto, above: 20 } }; // a legend above the plot leaves room for the names there
   if (!map) L.margin = { l: 40, r: L.yaxis9 || L.yaxis2?.side === 'right' ? 46 : 16, t: 34 + (st.title ? 22 : 0), b: 44, pad: 4 };
   else {
     L.margin = { ...L.margin, l: Math.max(20, L.margin.l - 12), b: Math.max(14, L.margin.b - 10), t: fig.panels?.length > 1 || st.title ? L.margin.t - 8 : Math.min(L.margin.t, 14) }; if (L.meta) L.meta = { ...L.meta, base: 12 };

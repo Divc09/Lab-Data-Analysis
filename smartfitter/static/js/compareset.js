@@ -1,17 +1,18 @@
 // What the Compare page knows: which runs are in the set, what each gave, what the values are plotted against, their mean
 // and trend, and one fit through all of them. Nothing here draws.
 import { call } from './api.js';
-import { S, emit, sampleSelection, detLabel, compareFile, addCompareItem, refreshCompareItems, resultFreshness, recordResult, envelopeFor, reloadCompareItem, active, currentResult, acquisitionTime } from './state.js';
+import { S, emit, commit, sampleSelection, detLabel, compareFile, addCompareItem, refreshCompareItems, resultFreshness, recordResult, envelopeFor, reloadCompareItem, active, currentResult, acquisitionTime } from './state.js';
 import { comparisonFiles, seriesDetector, filePresentation } from './seriescontrol.js';
 import { finiteExtent, maxAbs } from './numeric.js';
 import { modelName, modelEquation } from './modelinfo.js';
 import { fmt, toast, basename, trendStats, fmtTime, fmtDate, fmtStamp, clone, throughZero, shortNames, runKey } from './util.js';
 import { PALETTES, cycleColor, MODE_LABEL, resultLines, lopsided, unevenError } from './plotstyle.js';
-import { varyingSettings, settingValue, settingTitle, isRfField, rfFields } from './trendsettings.js';
+import { varyingSettings, sweptSetting, settingValue, settingTitle, isRfField, rfFields } from './trendsettings.js';
 import { doseSettings } from './lightdose.js';
 import { alignBy } from './ttlight.js';
 import { displayUnit, unitScale, displayValue, parameterUnit, prettyUnit } from './unitdisplay.js';
 import { runName } from './names.js';
+import { fitSaturation } from './saturation.js';
 
 export const C = () => S.compare;
 export const itemPath = (id) => compareFile(id)?.path || id;
@@ -134,7 +135,7 @@ export function alignShift(p) {
 // The mean over the scan needs no fit: it is what a pulse check (one or a few points per file) measures.
 export const LEVEL = 'mean_level';
 // Time traces need no fit either: their level at the start and the end, and the change between them.
-export const TRACE_VALUES = { tt_net: 'Change above the 488-off level', tt_change: 'Change, start to end', tt_start: 'Level at the start', tt_end: 'Level at the end' };
+export const TRACE_VALUES = { tt_net: 'Change above the 488-off level', tt_change: 'Change, start to end', tt_level: 'Mean level with the 488 on', tt_start: 'Level at the start', tt_end: 'Level at the end' };
 export const fitFree = (key) => key === LEVEL || key in TRACE_VALUES;
 export const levelsRead = new Map(); // a trace, its samples and the window length -> its levels, or null while they are being read
 export const windowLength = () => (C().traceWindow > 0 ? C().traceWindow : null);
@@ -154,6 +155,7 @@ export function trendValues(path) {
   if (Number.isFinite(level?.mean)) out[LEVEL] = { v: level.mean, e: level.sem ?? null };
   if (trace?.net_change) out.tt_net = { v: trace.net_change.value, e: trace.net_change.error };
   if (trace?.change) out.tt_change = { v: trace.change.value, e: trace.change.error };
+  if (trace?.whole) out.tt_level = { v: trace.whole.mean, e: trace.whole.sem };
   for (const end of ['start', 'end']) if (trace?.[end]) out[`tt_${end}`] = { v: trace[end].mean, e: trace[end].sem };
   if (!r) return out;
   for (const p of r.params) { out[p.name] = { v: p.value, e: p.error, r: r.intervals?.[p.name]?.levels?.[0] }; if (p.name.startsWith('sigma_')) out[`FWHM${p.name.slice(5)}`] = { v: p.value * 2.354820045, e: p.error ? p.error * 2.354820045 : null }; }
@@ -261,6 +263,7 @@ export function describeWindows(rows) {
     span[1] - span[0] > 0.1 * span[1] ? `The traces last ${fmt(span[0], 3)} to ${fmt(span[1], 3)} s, so their changes are not over the same time.` : '',
     rows.some((r) => r.dark) ? `${rows.filter((r) => r.dark).length} of them do not rise above the level with the 488 off, so they have no change of light.` : '',
     rows.some((r) => r.off?.moved) ? 'Where the level with the 488 off differed before and after the light, each end has its own subtracted.' : '',
+    lit ? 'The mean level is over the whole time in between, above the level with the 488 off.' : 'The mean level is over the whole time in between.',
     'Errors come from the scatter within each window; a change of focus is not in them.'].filter(Boolean).join(' ');
 }
 export const windowNote = (pts) => describeWindows(pts.map((q) => levelsOf(q.p)).filter(Boolean));
@@ -412,14 +415,31 @@ export function prepare() {
   readLevels(set);
   return { c, set, traces };
 }
+// Runs in the order of the setting they were swept over, coloured along one scale when there are more than a few.
+export function orderBySetting(f, key) {
+  const files = comparisonFiles(f), at = (o) => settingValue(settingsOf(o.path), key);
+  commit('order by setting'); f.style.fileOrder = files.toSorted((a, b) => at(a) - at(b)).map((o) => o.path); delete f.style.seriesOrder;
+  if (files.length > 4 && (f.style.palette || 'lab') === 'lab') f.style.palette = 'viridis';
+}
+// The runs a summary names have just been opened: the trend goes against what was swept.
+export async function laySweep(f) {
+  const c = C(), paths = comparisonFiles(f).map((o) => o.path), found = await call('numeric_settings', { paths }, { quiet: true });
+  paths.forEach((p) => settingsRead.set(p, found[p] || {}));
+  const key = sweptSetting(paths.map(settingsOf)); Object.assign(c, { against: 'meta', metaKey: key, metaPicked: false });
+  if (key) orderBySetting(f, key);
+  if (/^laser\w*[Pp]ower/.test(key)) Object.assign(c, { norm: 'none', normPicked: true }); // how bright it gets is the question here
+  return key ? settingTitle(key) : '';
+}
 // One value of every run and what it is plotted against, in the unit it reads best in.
 export function trendNow(set) {
   const c = C(), traces = isTrace(compareFile(set[0])), values = new Map(set.map((p) => [p, trendValues(p)])), fitted = set.filter((p) => Object.keys(values.get(p)).length);
   // Fitted values first; for time traces the change comes first, because it needs no curve. Fitted parameters carry errors, so they go before what is derived from them.
+  const settings = c.against === 'meta' ? trendSettings(set) : [];
   const keys = [...new Set(fitted.flatMap((p) => Object.keys(values.get(p))))].sort((a, b) => (traces ? fitFree(b) - fitFree(a) : fitFree(a) - fitFree(b)));
   if (!c.param || !keys.includes(c.param) || (traces && !c.paramPicked)) c.param = keys.find((k) => k in TRACE_VALUES) || keys.find((k) => /^(T1|T2|T2_star|tau|x0|center_1|tau_s)$/.test(k)) || keys.find((k) => /center_1|pi_time_ns$|T2_ns|T1_ns|T2_star_ns|center_freq|tau_s/.test(k)) || keys[0] || '';
-  const settings = c.against === 'meta' ? trendSettings(set) : [];
-  if (c.against === 'meta' && (!c.metaPicked || !settings.includes(c.metaKey))) { c.metaKey = (fitName(c.param) && settings.find(isRfField)) || settings[0] || ''; c.metaPicked = false; }
+  if (c.against === 'meta' && (!c.metaPicked || !settings.includes(c.metaKey))) { c.metaKey = (fitName(c.param) && settings.find(isRfField)) || sweptSetting(set.map(settingsOf), settings) || ''; c.metaPicked = false; }
+  // Over a sweep of the laser power the question is how bright it gets, not how much each trace changes.
+  if (traces && !c.paramPicked && keys.includes('tt_level') && /^laser\w*[Pp]ower/.test(c.against === 'meta' ? c.metaKey : '')) c.param = 'tt_level';
   const native = trendNativeUnit(fitted, c.param), otherUnit = [];
   const raw = fitted.map((p) => { const q = values.get(p)[c.param] || {}, k = unitScale(trendNativeUnit([p], c.param), native); if (k === null) { otherUnit.push(itemLabel(p)); return null; }
     return { p, x: xValue(p, set.indexOf(p)), v: q.v * k, e: Number.isFinite(q.e) ? q.e * Math.abs(k) : q.e, r: scaleRange(q.r, k) }; }).filter((q) => q && Number.isFinite(q.x) && Number.isFinite(q.v));
@@ -428,10 +448,12 @@ export function trendNow(set) {
   const pts = raw.map((q) => ({ ...q, v: q.v * du.scale, e: Number.isFinite(q.e) ? q.e * du.scale : q.e, r: scaleRange(q.r, du.scale) }));
   const sel = countedPoints(pts, c.sel, trendStatus), bars = sel.map(statBars), xs = sel.map((q) => q.x), vs = sel.map((q) => q.v);
   const stats = sel.length > 1 ? trendStats(xs, vs, bars, c.trendWeighted !== false) : null, zero = stats && isRabiRate() ? throughZero(xs, vs, bars) : null;
+  // The level above the 488-off level starts from zero, so against the laser power it can be read as a saturation curve.
+  const curved = c.param === 'tt_level' && c.against === 'meta' && /^laser\w*[Pp]ower/.test(c.metaKey || '') && sel.length > 3, sat = curved && c.trendCurve !== 'line' ? fitSaturation(xs, vs) : null;
   // A checkpoint holds its final run's first iterations: both in one trend would count that run twice.
   const family = (p) => runKey(itemPath(p), S.files[itemPath(p)]?.info);
   const twice = pts.filter((q, i) => pts.some((o, j) => j !== i && family(o.p) === family(q.p) && itemPath(o.p) !== itemPath(q.p)));
-  return { keys, settings, pts, sel, stats, zero, reg: stats && stats.slope !== null ? stats : null, otherUnit, twice: [...new Set(twice.map((q) => basename(itemPath(q.p))))], left: c.sel ? 0 : pts.length - sel.length };
+  return { keys, settings, pts, sel, stats, zero, curved, sat, reg: stats && stats.slope !== null && !sat?.saturates ? stats : null, otherUnit, twice: [...new Set(twice.map((q) => basename(itemPath(q.p))))], left: c.sel ? 0 : pts.length - sel.length };
 }
 // Names for the window: what the run is, and its start or detector where two would read the same.
 export function namesOf(ids) {
