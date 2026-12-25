@@ -30,7 +30,8 @@ export const switchLine = (label, value, run, o = {}) => line(label, toggle(valu
 // Label above a control that needs the full width.
 export const over = (label, control, { title } = {}) => h('div', { class: 'u-over', title, role: 'group', 'aria-label': label }, h('span', { class: 'u-label' }, label), control);
 // A number or a word to type; commits on Enter or when left. unit is shown behind it.
-export const typed = (value, run, { unit, width, ...props } = {}) => h('span', { class: 'u-typed', style: width ? `width:${width}px` : null }, input(value, run, { class: 'u-input', ...props }), unit ? h('i', {}, unit) : null);
+export const typed = (value, run, { unit, width, ...props } = {}) => h('span', { class: 'u-typed', style: width ? `width:${width}px` : null }, input(value, run, { class: 'u-input', ...(props.numeric && MEASURED.test(unit || '') ? { unit } : {}), ...props }), unit ? h('i', {}, unit) : null);
+const MEASURED = /^(?:[pnuµμm]?s|[kMG]?Hz|[nuµμmkc]?m|[mµμu]?T|G|min|h)$/; // units a field also accepts typed: "1.5 us" in a field of ns
 export const facts = (rows) => h('dl', { class: 'u-facts' }, rows.filter((r) => r && r[1] !== null && r[1] !== undefined && r[1] !== '').map(([k, v, title]) => [h('dt', {}, k), h('dd', { title }, v)]));
 export const note = (...words) => h('p', { class: 'u-note' }, words);
 export const head = (title, ...right) => h('div', { class: 'u-head' }, h('b', {}, title), h('span', { class: 'u-gap' }), right);
@@ -84,3 +85,22 @@ export function pop(anchor, key, build, { cls = '', side = 'below', end = false,
 // A list of actions: { label, run, key?, on?, risk?, ic? }, null for a line between groups.
 export const actions = (items, close = closePop) => h('div', { class: 'u-acts' }, items.map((it) => (it === null ? h('hr') : it ? h('button', { type: 'button', class: it.risk ? 'risk' : '', disabled: !!it.disabled, title: it.title, 'aria-pressed': it.on === undefined ? null : String(!!it.on), onclick: () => { if (!it.stay) close(); it.run(); } },
   it.ic ? icon(it.ic, 15) : null, h('span', {}, it.label), it.note ? h('small', {}, it.note) : null, it.on !== undefined ? h('i', { class: `u-tick ${it.on ? 'on' : ''}` }) : null, it.key ? h('kbd', {}, it.key) : null) : null)));
+
+// The same as a menu where the pointer is.
+export function menuAt(e, key, items) { closePop(); const x = e.clientX, y = e.clientY; return pop({ left: x, right: x, top: y, bottom: y }, key, () => actions(items.filter((it) => it !== undefined)), { cls: 'menu' }); }
+
+// ---- inside a tool
+// One subject of a tool under its own small title.
+export const part = (title, ...children) => { const own = children.flat(Infinity).filter((c) => c !== null && c !== undefined && c !== false && c !== ''); return own.length ? h('section', { class: 'u-part' }, title ? (title instanceof Node ? title : head(title)) : null, own) : null; };
+export const care = (...words) => h('p', { class: 'u-note is-care' }, words);
+export const wrong = (...words) => h('p', { class: 'u-note is-wrong' }, words);
+export const waits = (words = '') => h('span', { class: 'u-waits' }, h('i'), words);
+// A button that says when it is at work.
+export const doing = (label, busy, run, o = {}) => btn(busy ? (busy === true ? 'Working…' : busy) : label, run, { kind: 'line', ...o, disabled: !!busy || o.disabled });
+// heads: words or [words, title]; rows: arrays of cells, or { cells, title, on, run }. The first column reads left, the rest are numbers.
+export const table = (heads, rows, { label = '', cls = '' } = {}) => h('div', { class: `u-table ${cls}` }, h('table', { 'aria-label': label || null },
+  heads ? h('thead', {}, h('tr', {}, heads.map((c) => (Array.isArray(c) ? h('th', { title: c[1], class: c[2] ? 'sorts' : '', onclick: c[2] }, c[0]) : h('th', {}, c))))) : null,
+  h('tbody', {}, rows.filter(Boolean).map((r) => { const { cells, title, on, run, ...rest } = Array.isArray(r) ? { cells: r } : r;
+    return h('tr', { title, class: `${on ? 'on' : ''} ${run ? 'runs-it' : ''}`, onclick: run, tabindex: run ? '0' : null, onkeydown: run ? (e) => { if (e.key === 'Enter' && e.target === e.currentTarget) run(e); } : null, ...rest }, cells.map((c) => (c?.tagName === 'TD' ? c : h('td', {}, c)))); }))));
+// A finding: how it looks (good, care, idle), what it is about, what it says, and what to do about it.
+export const finding = (state, name, says, ...right) => h('div', { class: `u-find is-${state}` }, h('i'), h('div', {}, h('b', {}, name), says ? h('span', {}, says) : null), right.filter(Boolean).length ? h('div', { class: 'u-row' }, right) : null);

@@ -7,7 +7,7 @@ import { h, mount, icon, contextMenu, toast, fmtTime, fmtDate, basename, dirname
 import { btn, iconBtn, pick, list, switchLine, line, over, facts, note, row, gap, pop, closePop } from './ui.js';
 import { settingsText } from './libsearch.js';
 import { runName, folderName } from './names.js';
-import { headline } from './headline.js';
+import { headline, headlineShort } from './headline.js';
 import { picture } from './previews.js';
 import { setUi } from './layout.js';
 import { tagName } from './mapmarks.js';
@@ -28,7 +28,7 @@ const change = (i) => { const c = i.change?.[0]?.value; return Number.isFinite(c
 export function keyFact(p, i) {
   const f = S.files[p], [done, target] = share(i);
   if (i.error) return i.stopped ? 'stopped, no data' : 'cannot be read';
-  const found = f && headline(f);
+  const found = f && headlineShort(f);
   if (found) return found;
   if (target > 0 && done < target) return `${done} of ${target} iterations`;
   if (i.grid) return mapSize(i).split(' · ').pop();

@@ -1,11 +1,8 @@
 // Main Analyze comparison controls; presentation belongs to the primary plot, not the source files.
-import { modelName } from './modelinfo.js';
-import { S, emit, commit, comparable, detLabel, syncOverlay, removeOverlay, currentResult, plotFile, byAcquisition } from './state.js';
-import { h, field, input, select, check, clone, toast, fmt } from './util.js';
+import { S, emit, commit, comparable, detLabel, syncOverlay, currentResult, byAcquisition } from './state.js';
+import { h, clone, toast, fmt } from './util.js';
 import { SERIES_SCALES, paletteColors, cycleColor, rampColor, baseStyle, resultLines, openRange } from './plotstyle.js';
-import { displayValue, unitOptions, unitScale, parameterUnit } from './unitdisplay.js';
-import { openOverlayPicker } from './overlaypicker.js';
-import { copyText } from './export.js';
+import { displayValue, unitScale, parameterUnit } from './unitdisplay.js';
 
 export const fileKeys = (f, path) => path === f.path ? ['data', 'fit'] : [`ov:${path}`, `ovfit:${path}`];
 export const seriesDetector = (f, o) => o.info.detectors.includes(f.detector) ? f.detector : o.detector;
@@ -130,7 +127,7 @@ export async function fitSeries(f, o, { recordUndo = true, robust, quiet = false
       o.fitSpec = clone(f.fitSpec);
     }
   }
-  const { runFit } = await import('./analyze.js');
+  const { runFit } = await import('./fitting.js');
   await runFit(o, { recordUndo: false, robust: robust ?? !!o.fitSpec.robust, quiet });
   const key = fileKeys(f, o.path)[1];
   f.style.series = f.style.series || {};
@@ -190,35 +187,6 @@ export function sortSeriesByTime(f, newestFirst = false) {
   commit('sort series newest first'); f.style.fileOrder = order; delete f.style.seriesOrder; emit();
 }
 
-export function seriesOptions(f, o) {
-  const cfg = filePresentation(f, o), set = (patch) => updateFilePresentation(f, o, patch);
-  const fit = currentResult(o,seriesDetector(f,o)), lines = resultLines(fit, o.info);
-  const selected = cfg.params ?? defaultLegendKeys(lines, o);
-  const resultUnits = [['auto', 'Auto'], ['native', 'Native (per parameter)'], ...new Map((lines.length ? lines : [{ unit: o.info.x_unit }]).flatMap((l) => unitOptions(l.unit)).filter(([u]) => u !== 'auto' && u !== 'native').map((v) => [v[0], v])).values()];
-  return h('div', { class: 'series-options' },
-    h('div', { class: 'g2' }, field('Data style', select([['lines+markers', 'Line + points'], ['markers', 'Points'], ['lines', 'Line']], cfg.mode, (mode) => set({ mode }))),
-      field('Marker', select(['circle', 'square', 'diamond', 'triangle-up', 'cross', 'x'], cfg.marker, (marker) => set({ marker })))),
-    h('div', { class: 'g2' }, field('Data line', select(['solid', 'dash', 'dot', 'dashdot', 'longdash'], cfg.dash, (dash) => set({ dash }))),
-      field('Fit line', select(['solid', 'dash', 'dot', 'dashdot', 'longdash'], cfg.fitDash, (fitDash) => set({ fitDash })))),
-    o !== f ? h('div', { class: 'g2' },
-      field('Y axis', select([['left', 'Left (shared)'], ['right', 'Right (own scale)']], cfg.axis || 'left', (axis) => set({ axis }), { title: 'Right: this series gets an independent right-hand y axis' })),
-      field('Display layers', select([['follow', 'Follow main plot'], ['own', 'This file’s own']], cfg.display, (display) => set({ display, err: cfg.err, smooth: cfg.smooth, iter: cfg.iter }),
-        { title: 'Follow: the ± error, Smoothed and Iterations chips above the plot apply to this file too' }))) : null,
-    o !== f ? h('div', { class: 'row wrap' },
-      field('Uncertainty', select([['none', 'None'], ['band', '±1σ band'], ['bars', '±1σ bars']], cfg.err, (err) => set({ display: 'own', err, smooth: cfg.smooth, iter: cfg.iter }), { title: 'This file\'s own errors (iteration SEM or shot noise, as chosen in the Plot tab); changing it sets Display layers to this file\'s own' })),
-      check('Smoothed', cfg.smooth, (smooth) => set({ display: 'own', err: cfg.err, smooth, iter: cfg.iter }), { title: 'Uses this file\'s own smoothing window (Process tab)' }),
-      check('Iterations', cfg.iter, (iter) => set({ display: 'own', err: cfg.err, smooth: cfg.smooth, iter }), { title: 'This file\'s selected iterations, pale in its colour' })) : null,
-    o !== f && cfg.axis === 'right' ? field('Right axis title', input(f.style.yRight?.title || '', (v) => { commit('right axis title'); f.style.yRight = { ...(f.style.yRight || {}), title: v || undefined }; emit(); }, { placeholder: 'auto (or double-click it on the plot)' })) : null,
-    field('Fit settings', select([['current', 'Current primary settings'], ['own', 'This file’s own settings']], cfg.fitSettings || 'current', (fitSettings) => set({ fitSettings }))),
-    o !== f ? h('button', { class: 'btn sm', onclick: () => { set({ fitSettings: 'own' }); import('./analyze.js').then((m) => m.openFitSettingsDialog(o)); } }, 'Edit this file’s fit settings…') : null,
-    h('div', { class: 'row wrap' }, check('In legend', cfg.legend, (v) => { commit('legend visibility'); const key = fileKeys(f, o.path)[0]; f.style.series ||= {}; f.style.series[key] = { ...(f.style.series[key] || {}), legend: v }; emit(); }),
-      check('Fit results in legend', cfg.result, (result) => set({ result }))),
-    field('Legend template', input(cfg.template || '{label}{results}', (template) => set({ template }), { title: '{label}, {results}, {model}, {detector}' })),
-    h('div', { class: 'g2' }, field('Precision (significant error digits)', input(cfg.precision, (v) => set({ precision: Math.max(1, Math.min(8, Number(v) || 2)) }))),
-      field('Result units', select(resultUnits, cfg.units, (units) => set({ units })))),
-    lines.length ? field('Legend parameters', h('div', { class: 'row wrap' }, lines.map((l) => check(l.label, selected.includes(l.key), (v) => set({ params: v ? [...selected, l.key] : selected.filter((k) => k !== l.key) }))))) : h('div', { class: 'note' }, 'Fit first to select result parameters. Display overrides never change fit values.'));
-}
-
 export function comparisonRows(f) {
   return comparisonFiles(f).flatMap((o) => {
     const det = seriesDetector(f, o), fit = currentResult(o,det), cfg = filePresentation(f, o);
@@ -239,58 +207,4 @@ export function comparisonCSV(f, delimiter = ',') {
 export function downloadComparison(f) {
   const a = h('a', { download: `${f.info.name.replace(/\.mat$/i, '')}_comparison.csv`, href: URL.createObjectURL(new Blob([comparisonCSV(f)], { type: 'text/csv;charset=utf-8' })) });
   a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-}
-export function seriesPanel(f) {
-  const files = comparisonFiles(f);
-  // Collapsed while only the primary is shown (opens automatically once comparisons are added); the user's choice sticks.
-  const open = f.display?.seriesPanel ?? files.length > 1;
-  return h('details', { class: 'series-panel', open, 'aria-label': 'Series panel', ontoggle: (e) => { if (e.target.open !== open) f.display.seriesPanel = e.target.open; } },
-    h('summary', {}, files.length > 1 ? `Series (${files.length}) · data / fit / style / legend` : 'Series · style & legend for this file · add comparisons'),
-    h('div', { class: 'row wrap', style: 'padding:6px 0' },
-      h('button', { class: 'btn sm', onclick: () => openOverlayPicker(f) }, 'Add comparison…'),
-      files.length > 1 ? h('button', { class: 'btn sm', title: 'Remove every compared file and keep only the main file (one Ctrl+Z restores them)', onclick: () => { commit('clear comparison'); S.overlays = []; emit(); } }, 'Main only') : null,
-      files.length > 1 ? select([['', f.style.fileOrder ? 'Order: manual' : 'Order: oldest first'], ['oldest', 'Oldest first (automatic)'], ['newest', 'Newest first']], '', (v) => {
-        if (v) sortSeriesByTime(f, v === 'newest');
-      }, { 'aria-label': 'Sort series by time', style: 'width:auto' }) : null,
-      files.length > 2 ? h('button', { class: `chip sm ${SERIES_SCALES[f.style.palette] ? 'on' : ''}`, 'aria-pressed': !!SERIES_SCALES[f.style.palette], title: 'Colour the files along one scale in the order above, e.g. for a dose or temperature series. Other scales: Edit plot > Colour palette. Colours set by hand stay.',
-        onclick: () => { commit('palette'); if (SERIES_SCALES[f.style.palette]) f.style.palette = 'lab'; else f.style.palette = 'viridis'; emit(); } }, 'Gradient') : null,
-      files.length > 1 ? h('button', { class: 'btn sm primary', disabled: f.compareFitting || files.some((o) => o.fitting), title: 'Fits every series below, each with the model shown on its row. Run fit / Ctrl+F does the same while the Fit tab says “All series”.', onclick: () => fitAllSeries(f) }, f.compareFitting ? 'Fitting…' : `Fit all ${files.length} series`) : null, h('span', { class: 'sp' }),
-      h('button', { class: 'btn sm', onclick: () => downloadComparison(f) }, 'Export table CSV'),
-      h('button', { class: 'btn sm', onclick: () => copyText(comparisonCSV(f, '\t'), 'Comparison results copied') }, 'Copy table')),
-    h('div', { class: 'series-rows' }, files.map((o, i) => {
-      const cfg = filePresentation(f, o), fit = currentResult(o,seriesDetector(f,o)), plan = fitPlan(f, o);
-      const planTitle = `Fit will use: ${plan.model}\nSettings: ${plan.source}${o === f ? '' : '\nChange under Style & legend → Fit settings'}${fit ? `\nCurrent result: ${modelName(fit.model, fit.params)} · ${fit.status}` : ''}`;
-      // Drag the ⋮⋮ grip onto another row to reorder (same as ↑/↓; legend and draw order follow).
-      return h('div', { class: `file-series ${o === f && files.length > 1 ? 'is-main' : ''}`, 'data-path': o.path,
-        ondragover: (e) => { if (e.dataTransfer.types.includes('application/x-sf-series')) { e.preventDefault(); e.currentTarget.classList.add('drop-row'); } },
-        ondragleave: (e) => e.currentTarget.classList.remove('drop-row'),
-        ondrop: (e) => {
-          const from = e.dataTransfer.getData('application/x-sf-series');
-          e.currentTarget.classList.remove('drop-row');
-          if (!from || from === o.path) return;
-          e.preventDefault(); e.stopPropagation();
-          const order = comparisonFiles(f).map((x) => x.path).filter((p) => p !== from);
-          order.splice(order.indexOf(o.path), 0, from);
-          commit('series order'); f.style.fileOrder = order; delete f.style.seriesOrder; emit();
-        } },
-        h('div', { class: 'file-series-row' },
-          h('span', { class: 'drag-grip', draggable: 'true', title: 'Drag to reorder', 'aria-label': `Reorder ${o.info.name}`,
-            ondragstart: (e) => { e.dataTransfer.setData('application/x-sf-series', o.path); e.dataTransfer.effectAllowed = 'move'; } }, '⋮⋮'),
-          h('input', { type: 'color', value: cfg.color, 'aria-label': `Colour ${o.info.name}`, onchange: (e) => updateFilePresentation(f, o, { color: e.target.value }) }),
-          input(cfg.label, (label) => updateFilePresentation(f, o, { label }), { 'aria-label': `Legend label ${o.info.name}`, title: `${o.path}${o === f ? ' · primary' : ''}` }),
-          check('Data', cfg.data, (v) => setFileVisible(f, o, 'data', v), { 'aria-label': `Data ${o.info.name}` }),
-          check('Fit', cfg.fit, (v) => setFileVisible(f, o, 'fit', v), { disabled: !fit, 'aria-label': `Fit ${o.info.name}` }),
-          h('span', { class: 'fit-plan', title: planTitle }, plan.model, h('span', { class: 'dim' }, o === f ? ' · Fit tab' : cfg.fitSettings === 'own' ? ' · own' : ' · primary’s'),
-            o !== f && procDiffers(f, o) ? h('span', { class: 'dim', title: `Processing differs from the main file (bin ${o.proc.bin}, smooth ${o.proc.smooth}). Process tab → Apply to compared files copies the main file's.` }, ' · own processing') : null),
-          h('button', { class: 'btn sm', title: planTitle, disabled: o.fitting || f.compareFitting, onclick: () => fitSeries(f, o) }, o.fitting ? 'Fitting…' : fit ? 'Refit' : 'Fit'),
-          h('button', { class: 'ibtn sm', disabled: i === 0, title: 'Move up (legend/draw order)', 'aria-label': `Move up ${o.info.name}`, onclick: () => moveFile(f, o, -1) }, '↑'),
-          h('button', { class: 'ibtn sm', disabled: i === files.length - 1, title: 'Move down (legend/draw order)', 'aria-label': `Move down ${o.info.name}`, onclick: () => moveFile(f, o, 1) }, '↓'),
-          o !== f ? h('button', { class: 'ibtn sm', title: 'Make primary: this file gets the inspector and fit settings; the current primary becomes a comparison', 'aria-label': `Make primary ${o.info.name}`, onclick: () => makePrimary(f, o) }, '★') : null,
-          h('button', { class: 'ibtn sm', title: o === f ? 'The primary stays loaded; hide its Data and Fit to remove it from the plot.' : 'Remove comparison', 'aria-label': `Remove ${o.info.name}`, disabled: o === f, onclick: () => { commit('remove comparison'); removeOverlay(o.path); } }, '✕')),
-        h('details', { class: 'series-detail', open: !!cfg.optionsOpen, ontoggle: (e) => { f.style.comparison ||= {}; f.style.comparison[o.path] = { ...(f.style.comparison[o.path] || {}), optionsOpen: e.target.open }; } }, h('summary', {}, `${o === f ? 'Primary · ' : ''}${fit ? fit.status + (o.fitStale ? ' · stale' : '') : 'Not fit'} · Style & legend…`), seriesOptions(f, o)));
-    })),
-    files.some((o) => currentResult(o,seriesDetector(f,o))) ? h('details', { class: 'comparison-table', open: !!f.display.tableOpen, ontoggle: (e) => { f.display.tableOpen = e.target.open; } }, h('summary', {}, 'Comparison results · all parameters ± errors'),
-      h('div', { style: 'overflow:auto;max-height:230px' }, h('table', { class: 'tbl', 'aria-label': 'Comparison results' },
-        h('thead', {}, h('tr', {}, ['File / detector', 'Parameter', 'Value ± error', 'Unit', 'Status'].map((x) => h('th', {}, x)))),
-        h('tbody', {}, comparisonRows(f).map((r) => h('tr', {}, h('td', { class: 'txt' }, `${r.label} · ${r.detector}`), h('td', {}, r.parameter || '—'), h('td', {}, r.formatted || 'Not fit'), h('td', {}, r.unit || '—'), h('td', {}, `${r.status}${r.stale ? ' · stale' : ''}`))))))) : null);
 }

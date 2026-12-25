@@ -3,11 +3,12 @@ import { S, active } from './state.js';
 import { h, mount, icon } from './util.js';
 import { setUi, motionOff } from './layout.js';
 import { VIEWS, viewHost, viewsFor, shownViews, refreshViews } from './views.js';
-import { sectionOf } from './sections.js';
-import { kindOf, sectionParts, liftOut } from './analyze.js';
+import { toolOf, nameOfTool } from './toolset.js';
+import { kindOf } from './fitting.js';
+import { liftOut, toolBody } from './side.js';
 
-const nameOf = (key, kind) => (key[0] === 'v' ? VIEWS[key.slice(2)]?.name : sectionOf(kind, key.slice(2))?.[2]);
-const fits = (key, kind) => (key[0] === 'v' ? VIEWS[key.slice(2)]?.kinds.includes(kind) : !!sectionOf(kind, key.slice(2)));
+const nameOf = (key, kind) => (key[0] === 'v' ? VIEWS[key.slice(2)]?.name : nameOfTool(kind, key.slice(2)));
+const fits = (key, kind) => (key[0] === 'v' ? VIEWS[key.slice(2)]?.kinds.includes(kind) : !!toolOf(kind, key.slice(2)));
 const setViews = (kind, list) => setUi({ views: { ...S.ui.views, [kind]: list } });
 
 export function renderDock(el) {
@@ -58,7 +59,7 @@ let layer = null;
 export const popLayer = () => (layer ||= h('div', { class: 'pops' }));
 const setPop = (key, patch, redraw = true) => { const pops = { ...S.ui.pops }; if (patch) pops[key] = { ...pops[key], ...patch }; else delete pops[key]; setUi({ pops }, { redraw }); };
 export function renderPops() {
-  const f = active(), kind = f && kindOf(f), box = popLayer(), show = f && S.view === 'analyze' ? Object.entries(S.ui.pops).filter(([k, p]) => p && !p.min && fits(k, kind)) : [], panes = {};
+  const f = active(), kind = f && kindOf(f), box = popLayer(), show = f && S.view === 'analyze' ? Object.entries(S.ui.pops).filter(([k, p]) => p && !p.min && fits(k, kind)) : [];
   const had = new Map([...box.children].map((el) => [el.dataset.pop, el]));
   for (const [key, el] of had) if (!show.some(([k]) => k === key)) el.remove();
   for (const [key, p] of show) {
@@ -68,7 +69,7 @@ export function renderPops() {
     el.style.cssText = `left:${x}px;top:${y}px;width:${p.w}px;${p.h ? `height:${p.h}px` : ''}`;
     mount(el, h('header', { 'data-lift': key }, h('b', { class: 'ellip' }, nameOf(key, kind)), h('button', { class: 'ibtn sm', title: 'Shrink to a button', 'aria-label': 'Shrink to a button', onclick: () => shrink(el, key) }, h('i', { class: 'dash' })),
       h('button', { class: 'ibtn sm', title: 'Put back in its panel', 'aria-label': 'Put back in its panel', onclick: () => putBack(key, kind) }, icon('close', 13))),
-    h('div', { class: view ? 'tile-body' : 'pop-body' }, view ? viewHost(key.slice(2)) : sectionParts(f, key.slice(2), panes)),
+    h('div', { class: view ? 'tile-body' : 'pop-body' }, view ? viewHost(key.slice(2)) : toolBody(f, key.slice(2))),
     h('i', { class: 'corner', title: 'Drag to resize', onpointerdown: (e) => { const w = el.offsetWidth, H = el.offsetHeight; follow(e, (q) => { el.style.width = `${Math.max(220, w + q.clientX - e.clientX)}px`; el.style.height = `${Math.max(130, H + q.clientY - e.clientY)}px`; }, () => setPop(key, { w: el.offsetWidth, h: el.offsetHeight }, false)); } }));
     if (!old) { box.append(el); if (!motionOff()) { el.animate([{ transform: 'scale(.93) translateY(8px)', opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: 300, easing: 'cubic-bezier(.2,1.25,.4,1)' }); } }
     const body = el.querySelector('.pop-body'); if (body) body.scrollTop = scroll;

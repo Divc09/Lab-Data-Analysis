@@ -1,7 +1,7 @@
 // The 488 light a scan's place had received before it, summed from the other files of its folder.
 import { call } from './api.js';
 import { emit } from './state.js';
-import { h, fmt, fmtDate, fmtTime, basename } from './util.js';
+import { fmt } from './util.js';
 import { span } from './runhistory.js';
 
 // As numbers a trend can run along. A place without light is a true zero, the start of a dose series.
@@ -19,18 +19,13 @@ export function doseFacts(d) {
   return out;
 }
 
-export function doseCard(f) {
+// Asked for once per file; undefined until it is there.
+export function doseOf(f) {
   if (f.path.startsWith('combined:') || !f.info.stage || !Number.isFinite(f.info.started) || /scan/.test(f.info.dim)) return null;
   const st = (f.lightDose ||= {});
   if (!('data' in st) && !st.loading) {
     st.loading = true;
     call('light_dose', { paths: [f.path] }, { quiet: true }).then((r) => { st.data = r[f.path] || null; }, () => { st.data = null; }).finally(() => { st.loading = false; emit('insp'); });
   }
-  const facts = doseFacts(st.data);
-  if (!facts.length) return null;
-  return h('div', { class: 'f' }, h('span', { class: 'lbl' }, '488 light before this run'), facts.map((t) => h('div', { class: 'note' }, t)),
-    st.data.exposures.length ? h('details', { open: st.open, ontoggle: (e) => { st.open = e.target.open; } }, h('summary', {}, 'Exposures'),
-      h('table', { class: 'tbl', style: 'margin-top:6px' }, h('tr', {}, ['Start', 's', 'mW', 'Note'].map((t) => h('th', {}, t))),
-        st.data.exposures.map((e) => h('tr', { title: `${basename(e.path)}${e.own ? '\nat the start of this run' : ''}` }, h('td', { class: 'txt' }, `${fmtDate(e.started)} ${fmtTime(e.started)}`), h('td', {}, fmt(e.seconds, 3)), h('td', {}, fmt(e.mW, 3)), h('td', { class: 'txt' }, e.note || '–'))))) : null,
-    h('div', { class: 'note dim' }, 'From the files in this folder with a stage position within 1 µm, followed from file to file.'));
+  return st.data;
 }

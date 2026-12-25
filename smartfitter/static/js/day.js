@@ -2,10 +2,10 @@
 // acquisition start (recorded in the file, else from its name, else the save time), with batch fitting and a summary.
 import { call } from './api.js';
 import { S, emit, openFile, acquisitionTime, commitFigure } from './state.js';
-import { h, mount, fmt, fmtPm, fmtDate, fmtTime, fmtStamp, toast, basename, tag, TAG_COLORS, typeName, fitToCard, seg, mapSize, fileLabel } from './util.js';
+import { h, mount, fmt, fmtDate, fmtTime, fmtStamp, toast, basename, tag, TAG_COLORS, typeName, fitToCard, seg, mapSize, fileLabel } from './util.js';
 import { displayValue } from './unitdisplay.js';
 import { resultLines, openRange } from './plotstyle.js';
-import { runFit, kindOf } from './analyze.js';
+import { runFit, kindOf } from './fitting.js';
 import { addCurrentPlot } from './figure.js';
 import { copyText } from './export.js';
 import { followPlaces, placeNames, runLabel } from './places.js';

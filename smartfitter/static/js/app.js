@@ -3,7 +3,10 @@
 import { call, onBusy, busyState } from './api.js';
 import { S, emit, subscribe, active, openFile, undo, redo, addOverlay, addCompareItem, isDirty, commit, commitFigure } from './state.js';
 import { h, mount, toast, contextMenu, basename, debounce, statusLine, reportError } from './util.js';
-import { renderAnalyze, renderInspector, runFitScoped, saveResults, copyFigure, resetView, ALT_TABS, tabLabel, kindOf, showSection, shownSection } from './analyze.js';
+import { renderAnalyze, copyFigure, resetView } from './analyze.js';
+import { runFitScoped, kindOf } from './fitting.js';
+import { renderSide, openTool } from './side.js';
+import { saveResults } from './tool_save.js';
 import { renderCompare, hasCompareTrend, hasCompareOverlay, saveCompareTrend, copyCompareOverlay } from './compare.js';
 import { renderFigure, exportFigure } from './figure.js';
 import { renderBatch, saveBatchSummary, copyBatchSummary } from './batch.js';
@@ -11,8 +14,7 @@ import { renderDay, hasDaySummary, saveDaySummary, copyDaySummary } from './day.
 import { renderStack, hasStackResults, saveStackResults, copyStackResults } from './stack.js';
 import { renderAutoFind, canExportAutoFind, exportAutoFind } from './autofind.js';
 import { workspaceActions } from './workspaceactions.js';
-import { toolsFor, reveal, locate } from './tools.js';
-import { sectionOf } from './sections.js';
+import { findable, nameOfTool, KEYS } from './toolset.js';
 import { comeIn, rememberMarks, slideMarks } from './motion.js';
 import { startTooltips } from './tooltip.js';
 import { readUi, setUi, applyUi } from './layout.js';
@@ -103,7 +105,7 @@ function render() {
 function renderInspectorOnly() {
   const f = active();
   if (S.view !== 'analyze' || !f) return render();
-  rememberMarks(); renderInspector(f, els.insp); slideMarks(); applyWidths(); renderPops();
+  rememberMarks(); renderSide(f, els.insp); slideMarks(); applyWidths(); renderPops();
 }
 function renderStatus() {
   const { count, label } = busyState();
@@ -143,7 +145,7 @@ const goTo = (view) => () => { S.view = view; emit(); };
 function commands() {
   const f = active(), page = currentWorkspaceActions(), work = S.view === 'analyze' && f;
   return [
-    ...(work ? toolsFor(kindOf(f), f.info.type).map((t) => ({ ...t, sub: tabLabel(kindOf(f), t.tab), run: () => showTool(f, t) })) : []),
+    ...(work ? findable(kindOf(f), f.info.type).map((t) => ({ ...t, sub: nameOfTool(kindOf(f), t.tool), run: () => openTool(t.tool, t.at) })) : []),
     ...[['Open files…', 'Ctrl O', () => openFilesDialog()], ['Add files…', 'Ctrl Shift O', () => openFilesDialog(true)], ['Choose data folder…', '', chooseFolder], ['Watch this folder', '', () => setWatching(!S.library.watching), 'acquire live follow stop'],
       f && ['Run fit', 'Ctrl F', () => runFitScoped(f)], f && ['Robust fit', 'Ctrl Shift F', () => runFitScoped(f, { robust: true })],
       [page.save.label, 'Ctrl S', () => performWorkspaceAction('save')], page.copy && [page.copy.label, 'Ctrl Shift C', () => performWorkspaceAction('copy')], ['Save session…', 'Ctrl Shift S', saveSessionAs], ['Open session…', 'Ctrl Alt O', openSessionDialog],
@@ -154,20 +156,6 @@ function commands() {
       ['Show or hide the runs', 'Ctrl B', () => togglePane('showLib')], ['Show or hide the pictures', 'Ctrl J', () => togglePane('showDock')], ['Show or hide the tools', 'Ctrl I', () => togglePane('showTools')], ['Only the plot', 'Ctrl .', toggleAll, 'focus hide everything'], ['Customize the window…', '', openCustomize, 'layout arrange theme colours'],
       ['Undo', 'Ctrl Z', undo], ['Redo', 'Ctrl Y', redo], ['Shortcuts', '?', openShortcuts, 'keyboard mouse help keys']].filter(Boolean).map(([label, kbd, run, words = '']) => ({ label, kbd, run, words })),
   ];
-}
-// Go to a tool of the inspector. Some sections are filled in a moment after the tab is drawn.
-function showTool(f, t) {
-  f.tab = t.tab; S.editor.open = false; setUi({ showTools: true, panelOpen: true });
-  let left = 12;
-  const look = () => {
-    const body = els.insp.querySelector('.insp-body');
-    const found = body && locate(body, t.at)?.closest('[data-sec]')?.dataset.sec;
-    if (found && S.ui.panel === 'tools' && shownSection(f) !== found && sectionOf(kindOf(f), found)) { showSection(f, found); emit('insp'); setTimeout(look, 60); return; }
-    if (active() !== f || (body && reveal(body, t.at))) return;
-    if (left--) setTimeout(look, 120);
-    else toast(t.tab === 'fit' && !f.fit?.[f.detector] ? `${t.label} needs a fit; run it first (Ctrl+F).` : `${t.label} is not available for this file.`);
-  };
-  requestAnimationFrame(look);
 }
 
 
@@ -268,14 +256,7 @@ document.addEventListener('keydown', (e) => {
   if (ctrl && k === 'y') { e.preventDefault(); redo(); return; }
   if (e.altKey && /^[1-8]$/.test(e.key) && f) {
     e.preventDefault();
-    const want = ALT_TABS[e.key];
-    const map2d = { fit: 'map', proc: 'map', plot: 'map', map: 'map', export: 'export', info: 'info' };
-    const mapTT = { fit: 'fit', proc: 'proc', plot: 'plot', map: 'stats', export: 'export', info: 'info' };
-    S.editor.open = false;
-    f.sect = { 2: 'start', 5: 'result' }[e.key] || null; S.ui.showTools = true; S.ui.panelOpen = true;
-    f.tab = kindOf(f) === '2d' ? (e.key === '6' ? 'spots' : map2d[want]) : kindOf(f) === 'tt' ? mapTT[want] : (want === 'map' ? 'fit' : want);
-    S.view = 'analyze';
-    emit();
+    openTool(KEYS[kindOf(f)][Number(e.key) - 1]);
     return;
   }
   if (e.key === 'Escape') {

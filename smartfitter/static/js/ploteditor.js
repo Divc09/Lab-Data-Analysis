@@ -1,10 +1,12 @@
 // Plot editor: in-place series popover, full editor drawer, and syncing of on-plot edits.
 import { call } from './api.js';
 import { S, emit, commit, currentResult, DEFAULT_LAYER_KEYS } from './state.js';
-import { h, mount, icon, seg, select, input, check, field, fmt, num, toast, clone, typeName } from './util.js';
-import { PALETTE_OPTIONS, paletteColors, PRESETS, baseStyle, seriesStyle, resultLines } from './plotstyle.js';
-import { currentFigure, plotDiv, kindOf, uncertaintyFields } from './analyze.js';
-import { seriesOptions, filePresentation, updateFilePresentation, comparisonFiles, seriesDetector, defaultLegendKeys, updateAllPresentations } from './seriescontrol.js';
+import { h, mount, icon, seg, select, input, check, field, num, toast, clone, typeName } from './util.js';
+import { PALETTE_OPTIONS, paletteColors, PRESETS, baseStyle, resultLines, seriesStyle } from './plotstyle.js';
+import { currentFigure, plotDiv } from './analyze.js';
+import { kindOf } from './fitting.js';
+import { errorLines } from './tool_look.js';
+import { filePresentation, updateFilePresentation, comparisonFiles, seriesDetector, defaultLegendKeys, updateAllPresentations } from './seriescontrol.js';
 import { unitOptions, xDisplay, displayValue } from './unitdisplay.js';
 import { setViewBound } from './plot2d.js';
 
@@ -61,7 +63,6 @@ export function openSeriesEditor(f, key, x, y) {
       h('div', { class: 'g3' }, field('Width', input(s.width, (v) => set({ width: num(v) ?? 1.5 }), { numeric: true })), field('Marker size', input(s.size, (v) => set({ size: num(v) ?? 6 }), { numeric: true })), field('Opacity', input(s.opacity, (v) => set({ opacity: Math.min(1, Math.max(0.05, num(v) ?? 1)) }), { numeric: true }))),
       h('div', { class: 'row wrap' }, check('On plot', s.visible !== false, (v) => set({ visible: v })), check('In legend', s.legend !== false, (v) => set({ legend: v })),
         h('span', { class: 'sp' }), h('button', { class: 'btn sm', onclick: () => { commit('reset series'); delete f.style.series[key]; emit(); draw(); } }, 'Reset')));
-    if (o) pop.append(h('details', {}, h('summary', {}, 'File-level legend template & fit settings'), seriesOptions(f, o)));
   };
   const pop = h('div', { class: 'popover', role: 'dialog' });
   pop.style.left = `${Math.min(x, innerWidth - 330)}px`;
@@ -196,30 +197,6 @@ export function applyStyle(files, style, label = 'paste style') {
   }
   emit();
 }
-let styleClipboard = null;
-export function styleTools(f) {
-  const templates = S.settings.style_templates || {};
-  const nameEl = h('input', { class: 'field', placeholder: 'Template name', 'aria-label': 'Style template name', style: 'width:150px' });
-  const save = async () => {
-    const name = nameEl.value.trim();
-    if (!name) { toast('Type a template name first.'); nameEl.focus(); return; }
-    const next = { ...templates, [name]: portableStyle(f.style) };
-    S.settings = await call('settings_set', { patch: { style_templates: next } }, { quiet: true });
-    toast(`Saved style template "${name}".`, 'ok'); emit();
-  };
-  const remove = async (name) => { const next = { ...templates }; delete next[name]; S.settings = await call('settings_set', { patch: { style_templates: next } }, { quiet: true }); emit(); };
-  const sameKind = () => Object.values(S.files).filter((o) => o !== f && kindOf(o) === kindOf(f));
-  return h('div', { class: 'card pad', style: 'display:flex;flex-direction:column;gap:6px' },
-    h('div', { class: 'row wrap' },
-      h('button', { class: 'btn sm', title: 'Copy fonts, sizes, palette, grid, ticks, legend/results layout and axis formatting (not titles, limits or annotations)', onclick: () => { styleClipboard = portableStyle(f.style); toast('Plot style copied.'); emit(); } }, 'Copy style'),
-      h('button', { class: 'btn sm', disabled: !styleClipboard, onclick: () => applyStyle([f], styleClipboard) }, 'Paste style'),
-      h('button', { class: 'btn sm', disabled: !sameKind().length, title: 'Apply this plot\'s look to every other open plot of the same kind', onclick: () => { applyStyle(sameKind(), f.style, 'apply style to all'); toast(`Style applied to ${sameKind().length} open plot(s).`, 'ok'); } }, `Apply to all open (${sameKind().length})`)),
-    h('div', { class: 'row wrap' },
-      select([['', Object.keys(templates).length ? 'Apply template…' : 'No saved templates'], ...Object.keys(templates).map((n) => [n, n])], '', (n) => n && applyStyle([f], templates[n], `template ${n}`)),
-      nameEl, h('button', { class: 'btn sm', onclick: save }, 'Save as template'),
-      Object.keys(templates).length ? select([['', 'Delete template…'], ...Object.keys(templates).map((n) => [n, n])], '', (n) => n && remove(n)) : null));
-}
-
 // ------------------------------------------------------------ editor drawer
 // Maps have no curves, legend or results box, so those sections are not offered for them.
 export const editorTabs = (f) => (kindOf(f) === '2d' ? [['axes', 'Axes & colour bar'], ['text', 'Text & marks'], ['style', 'Layout & style']]
@@ -332,7 +309,7 @@ function seriesTab(f) {
       }),
       h('div', { class: 'note' }, 'Click a colour swatch for line, marker and width options.')),
     field('Colour palette', select(PALETTE_OPTIONS, st.palette, (v) => { commit('palette'); f.style.palette = v; emit(); })),
-    kindOf(f) === '1d' ? uncertaintyFields(f) : null,
+    kindOf(f) === '1d' ? h('div', { class: 'u-group' }, errorLines(f)) : null,
     h('div', { class: 'g2' }, field('Default line width', input(st.line, (v) => { commit('line width'); f.style.line = num(v) ?? 1.6; emit(); }, { numeric: true })), field('Default marker size', input(st.marker, (v) => { commit('marker size'); f.style.marker = num(v) ?? 6; emit(); }, { numeric: true }))));
 }
 
@@ -550,6 +527,5 @@ function styleTab(f) {
     field('Background', seg([['white', 'White'], ['transparent', 'Transparent']], st.bg, (v) => set({ bg: v }))),
     kindOf(f) === '1d' ? check('Residual panel', f.layers.res, (v) => { f.layers.res = v; emit(); }) : null,
     h('div', { class: 'note' }, 'Grid, box frame (mirrored ticks) and tick direction are in Axes & ticks.'),
-    h('span', { class: 'lbl' }, 'Reuse this look'), styleTools(f),
     h('div', { class: 'note' }, 'Edits apply to this file. Copy/paste, templates and the "same type" and default buttons carry only the look (fonts, sizes, palette, grid, ticks, legend/results layout, axis formatting), never titles, limits or annotations.'));
 }

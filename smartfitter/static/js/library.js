@@ -173,7 +173,7 @@ export function onSameParticle(p) {
   return runs.length > 1 ? runs : [];
 }
 export async function toCompareSet(p) { const f = await openFile(p, { primary: false }); useCustomCompare(); addCompareItem(f); toast('Added to the custom Compare set.', 'ok'); emit(); }
-export async function asBaseline(p) { await openFile(p, { primary: false }); const f = active(), { setProc } = await import('./analyze.js'); setProc(f, { baseline: { path: p, detector: f.detector } }, 'baseline file'); }
+export async function asBaseline(p) { await openFile(p, { primary: false }); const f = active(), { setProc } = await import('./fitting.js'); setProc(f, { baseline: { path: p, detector: f.detector } }, 'baseline file'); }
 
 // ---- closing. Unsaved work is asked about first; nothing on the disk is ever touched.
 export function confirmDiscard(question, go, detail = '') {

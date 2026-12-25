@@ -64,7 +64,7 @@ function downloadCSV(f, result) {
 
 export async function runSensitivity(f) {
   if (f.fitting || f.iterationFitting || f.sensitivityFitting) return;
-  const { prepareFitSpec } = await import('./analyze.js');
+  const { prepareFitSpec } = await import('./fitting.js');
   const args = { path: f.path, detector: f.detector, mode: f.mode, proc: clone(f.proc), spec: prepareFitSpec(f) };
   const sourceRevision = f.sourceRevision || 0;
   commit('iteration sensitivity'); f.sensitivityFitting = true; emit('insp');
@@ -105,7 +105,7 @@ export async function applySensitivitySelection(f, result, view) {
   const omitted = [...new Set(view.omitted || [])].sort((a, b) => a - b);
   const retained = result.selected.filter((i) => !omitted.includes(i));
   if (!retained.length || omitted.some((i) => !result.selected.includes(i))) throw new Error('Retain at least one baseline iteration.');
-  const { runFit } = await import('./analyze.js');
+  const { runFit } = await import('./fitting.js');
   commit('exclude reviewed iterations and refit');
   const review = { baseline_selection: result.selected, omitted, retained, parameter: view.parameter, threshold_percent: view.threshold,
     sources: omitted.map((i) => result.sources[result.selected.indexOf(i)]), reason: view.reason?.trim() || `Sensitivity exclusion: |${view.parameter} change| ≥ ${view.threshold}% (user-adjustable rule).`, at: new Date().toISOString() };

@@ -1,7 +1,7 @@
 // Motion across redraws. A redraw replaces the page, so CSS alone cannot animate from the old state: the place of every
 // chosen option is noted before it, and the mark slides over from there afterwards.
 import { motionOff as calm } from './layout.js';
-const GROUPS = '.top nav, .u-pick, .seg, .tabs, .tcol';
+const GROUPS = '.top nav, .u-pick, .seg, .tabs, .t-column';
 let marks = new Map();
 
 function* chosen() {
@@ -22,7 +22,7 @@ export function slideMarks() {
   for (const [key, on, x, y, w, h] of chosen()) {
     const was = marks.get(key);
     if (!was || (was.y === y && was.x === x && was.w === w)) continue;
-    const far = key === 'run' || on.closest('.tcol'); // up and down only where the choices stand in a column
+    const far = key === 'run' || on.closest('.t-column'); // up and down only where the choices stand in a column
     if (was.y !== y && !far) continue;
     on.animate([{ transform: `translate(${was.x - x}px, ${far ? was.y - y : 0}px) scale(${was.w / w}, ${far ? was.h / h : 1})` }, { transform: 'none' }], { duration: far ? 380 : 260, easing: far ? 'cubic-bezier(.2,1.25,.35,1)' : 'cubic-bezier(.2,.9,.25,1)', pseudoElement: '::before' });
   }

@@ -2,10 +2,10 @@
 // have different contrasts; only contrasts of different course (not a straight line in each other) need two processes.
 import { call } from './api.js';
 import { emit, detLabel } from './state.js';
-import { h, fmt, stem } from './util.js';
+import { fmt, stem } from './util.js';
 import { displayValue, xDisplay } from './unitdisplay.js';
 import { friendlyAxis } from './plotstyle.js';
-import { chartModal, chartAxis, chartLayout } from './chartmodal.js';
+import { chartModal, chartLayout, chartAxis } from './chartmodal.js';
 
 export const hasColour = (f) => f.info.dim === 'time' && f.info.type !== 'TimeTrace' && f.info.type !== 'LineScan' && f.info.detectors.length > 1 && !f.info.reference_only;
 const pm = (v, e) => displayValue(v, e, '').withUnit;
@@ -50,19 +50,4 @@ export function openColour(f) {
       layout: { ...chartLayout, showlegend: false, xaxis: { ...chartAxis, type: log ? 'log' : 'linear', title: { text: title } }, yaxis: { ...chartAxis, title: { text: 'Colour shift<br>(D2/D1 signal) / (D2/D1 reference)' } },
         shapes: [{ type: 'line', xref: 'paper', x0: 0, x1: 1, y0: 1, y1: 1, line: { color: '#5B6472', dash: 'dash', width: 1 }, layer: 'below' }] } },
     note: `${colourText(d)} 1 (dashed) means the same contrast on ${one} and ${two}; below 1, the signal gate has fewer photons on ${two} than the reference gate. It equals (1 − C2)/(1 − C1) for the contrasts of the detectors. Error bars: ±1σ shot noise. Background is not subtracted.` });
-}
-
-export function colourCard(f) {
-  const d = hasColour(f) && loadColour(f);
-  if (!d) return null;
-  return h('div', { class: 'f' }, h('div', { class: 'row' }, h('span', { class: 'lbl', title: '(D2/D1 of the signal gate) / (D2/D1 of the reference gate)' }, 'Colour shift, D2/D1'), h('span', { class: 'sp' }), h('button', { class: 'btn sm', onclick: () => openColour(f) }, 'Plot…')),
-    h('div', { class: 'note' }, colourText(d)));
-}
-
-// Next to a T1 fit: only when the two detectors show different courses.
-export function colourNote(f) {
-  const d = f.info.type === 'T1' && hasColour(f) ? loadColour(f) : null;
-  if (!colourChanges(d) || !twoProcesses(d)) return null;
-  return h('div', { class: 'note' }, `The contrasts of the two detectors do not follow the same course (${fmt(Math.sqrt(d.same_course.chi2), 3)}× shot noise), so this decay is not one process alone: charge-state changes may add to the spin relaxation. `,
-    h('button', { class: 'btn sm', onclick: () => openColour(f) }, 'Plot…'));
 }

@@ -1,7 +1,7 @@
 // The part of the data that is fitted, marked on the plot: two handles that can be pulled, the rest veiled.
 // The range is stored in the units of the file; the plot may show others.
-import { h, fmt, toast } from './util.js';
-import { S, commit, emit, plotFile } from './state.js';
+import { h, fmt } from './util.js';
+import { commit, emit, plotFile } from './state.js';
 import { xDisplay, prettyUnit } from './unitdisplay.js';
 import { comparisonFiles } from './seriescontrol.js';
 import { finiteExtent } from './numeric.js';

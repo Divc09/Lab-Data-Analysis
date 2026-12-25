@@ -1,7 +1,7 @@
 // Everything that can be asked for by name: runs, commands, and the tools for the open file.
 import { S } from './state.js';
 import { h, mount, modal, basename, dirname, icon } from './util.js';
-import { rank } from './tools.js';
+import { rank } from './toolset.js';
 import { runName, folderName } from './names.js';
 import { picture } from './previews.js';
 import { infoOf, openPath } from './library.js';

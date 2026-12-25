@@ -1,5 +1,4 @@
 // Plot presentation model shared by every plot: defaults, user overrides, Plotly mapping.
-import { fmt, fmtPm } from './util.js';
 import { displayUnit, displayValue, parameterUnit, prettyUnit } from './unitdisplay.js';
 
 export const PALETTES = {

@@ -1,15 +1,16 @@
 // What happened while a scan ran: fluorescence, pauses and stage moves against the time each point was measured.
 import { call } from './api.js';
 import { emit, detLabel } from './state.js';
-import { h, fmt, stem } from './util.js';
-import { copyText } from './export.js';
+import { fmt, stem } from './util.js';
 import { chartModal, chartAxis, chartLayout } from './chartmodal.js';
 
 const DET = { detector1: '#1F5FBF', detector2: '#C2571A' }, AXIS = { X: '#2E9E4F', Y: '#B0489E', Z: '#7A4FD6' };
 export const hasHistory = (f) => f.info.dim === 'time' && f.info.type !== 'TimeTrace' && !f.path.startsWith('combined:');
 export const span = (s) => (s >= 5400 ? `${fmt(s / 3600, 3)} h` : s >= 90 ? `${fmt(s / 60, 3)} min` : `${fmt(s, 3)} s`);
 
-function load(f) {
+// What the run recorded about itself; undefined until it is read, null when there is nothing.
+export function historyOf(f) {
+  if (!hasHistory(f)) return null;
   const st = (f.history ||= {});
   if (!('data' in st) && !st.loading) {
     st.loading = true;
@@ -95,33 +96,9 @@ const table = (d) => [['time_s', 'iteration', 'point', ...Object.keys(d.level).m
   ...d.t.map((t, i) => [t, d.iteration[i] + 1, d.point[i] + 1, ...Object.values(d.level).map((v) => v[i]), ...Object.values(d.moved).map((v) => v[i])])];
 
 export function openRunHistory(f) {
-  const d = load(f);
+  const d = historyOf(f);
   if (!d) return;
   const name = (k) => detLabel(f, k);
   chartModal({ title: `During the run · ${stem(f.info.name)}`, fig: historyFigure(d, name), table: table(d),
     note: `${[...historyFacts(d, name), slipText(f.info.metadata)].filter(Boolean).join(' ')}${d.pauses.length ? ` Shaded: ${d.recentring ? 're-centring (breaks between points while optimization was on)' : 'breaks between points'}.` : ''}` });
-}
-
-// The MATLAB console output saved with the run, read when opened.
-export function logCard(f) {
-  if (f.path.startsWith('combined:')) return null;
-  const st = (f.runLog ||= { open: false });
-  if (st.open && !st.data && !st.loading && !st.error) {
-    st.loading = true;
-    call('run_log', { path: f.path }, { quiet: true }).then((r) => { st.data = r; }, (e) => { st.error = e.message; }).finally(() => { st.loading = false; emit('insp'); });
-  }
-  return h('details', { open: st.open, ontoggle: (e) => { if (e.target.open !== st.open) { st.open = e.target.open; emit('insp'); } } }, h('summary', {}, 'Run log (MATLAB console)'),
-    !st.open ? null : st.error ? h('div', { class: 'note', style: 'color:var(--bad)' }, st.error) : !st.data ? h('div', { class: 'note' }, 'Reading…')
-      : !st.data.text ? h('div', { class: 'note' }, 'No console output was saved with this file.')
-        : h('div', { style: 'display:flex;flex-direction:column;gap:6px;margin-top:6px' },
-          h('div', { class: 'row' }, h('span', { class: 'note', style: 'flex:1' }, st.data.short === st.data.text ? '' : 'Call stacks of warnings left out; Copy has them.'), h('button', { class: 'btn sm', onclick: () => copyText(st.data.text, 'Run log copied') }, 'Copy')),
-          h('pre', { class: 'runlog', tabindex: 0 }, st.data.short)));
-}
-
-export function runCard(f) {
-  if (!hasHistory(f)) return null;
-  const d = load(f);
-  if (!d) return null;
-  return h('div', { class: 'f' }, h('div', { class: 'row' }, h('span', { class: 'lbl sec' }, 'During the run'), h('span', { class: 'sp' }), h('button', { class: 'btn sm', onclick: () => openRunHistory(f) }, 'Plot…')),
-    [...historyFacts(d, (k) => detLabel(f, k)), slipText(f.info.metadata)].filter(Boolean).map((t) => h('div', { class: 'note' }, t)));
 }

@@ -6,9 +6,9 @@ import { comparisonFiles, seriesDetector, filePresentation, fitAllSeries } from 
 import { openOverlayPicker } from './overlaypicker.js';
 import { modelName, modelEquation } from './modelinfo.js';
 import { h, mount, seg, select, input, field, fmt, toast, modal, dialogHead, basename, tag, num, trendStats, fmtTime, fmtDate, fmtStamp, clone, throughZero, shortNames, typeName, fitToCard, runKey, fileLabel } from './util.js';
-import { PALETTES, cycleColor, baseStyle, friendlyAxis, MODE_LABEL } from './plotstyle.js';
+import { PALETTES, cycleColor, friendlyAxis, MODE_LABEL } from './plotstyle.js';
 import { copyText, renderImage, copyImage } from './export.js';
-import { varyingSettings, settingValue, settingName, settingTitle, rfFields, isRfField } from './trendsettings.js';
+import { varyingSettings, settingValue, settingName, settingTitle, isRfField, rfFields } from './trendsettings.js';
 import { doseSettings } from './lightdose.js';
 import { alignBy, lightEdges } from './ttlight.js';
 import { rolling } from './plot1d.js';

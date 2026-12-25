@@ -1,8 +1,9 @@
 // Figure composer: multi-panel figures at true physical size (WYSIWYG), exported as SVG/PNG/PDF.
 import { call } from './api.js';
-import { S, emit, active, sessionDoc, commitFigure, openFile } from './state.js';
-import { h, mount, icon, seg, select, input, field, check, toast, num, basename, dirname, stem, clone, fileLabel } from './util.js';
-import { currentFigure, kindOf } from './analyze.js';
+import { S, emit, active, commitFigure, openFile, sessionDoc } from './state.js';
+import { h, mount, icon, seg, select, input, field, toast, num, basename, dirname, stem, clone, fileLabel } from './util.js';
+import { currentFigure } from './analyze.js';
+import { kindOf } from './fitting.js';
 import { composeSvg, svgToPng, copyImage, renderImage } from './export.js';
 import { autoPlace } from './placement.js';
 import { placePanels } from './plot2d.js';

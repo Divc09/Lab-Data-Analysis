@@ -6,8 +6,7 @@ import { h, mount, check, input, field, select, modal, dialogHead, toast, fmt, f
 import { displayValue, parameterUnit, displayUnit, unitOptions, unitScale, prettyUnit } from './unitdisplay.js';
 import { filePresentation } from './seriescontrol.js';
 import { baseStyle, baseLayout, axisLayout, plotConfig } from './plotstyle.js';
-import { sensitivityActions } from './sensitivity.js';
-import { ITER_SCALES, DEFAULT_ITER_SCALE } from './plot2d.js';
+import { numberPicker } from './tool_data.js';
 
 export function parseIterationRange(text, count) {
   if (!text.trim()) return [];
@@ -52,44 +51,10 @@ export async function setIterationSelection(f, selection) {
   await loadData(f); emit();
 }
 
-function selectionControls(count, selection, onChange, prefix = 'Iteration', current = () => selection) {
-  const all = Array.from({ length: count }, (_, i) => i);
-  const sel = selection ?? all;
-  const chosen = new Set(sel);
-  const latest = () => current() ?? all;
-  const range = h('input', { class: 'field', value: formatIterationRange(sel), placeholder: '1-5,8', 'aria-label': `${prefix} range` });
-  const apply = () => { try { onChange(parseIterationRange(range.value, count)); } catch (e) { toast(e.message, 'err'); } };
-  range.addEventListener('keydown', (e) => { if (e.key === 'Enter') apply(); });
-  return h('div', { class: 'iteration-selection' },
-    h('div', { class: 'row wrap' },
-      h('button', { class: 'btn sm', onclick: () => onChange(null) }, 'Select all'),
-      h('button', { class: 'btn sm', onclick: () => onChange([]) }, 'Select none'),
-      h('button', { class: 'btn sm', onclick: () => onChange(all.filter((i) => !latest().includes(i))) }, 'Invert'),
-      h('button', { class: 'btn sm', onclick: () => onChange([count - 1]) }, 'Latest')),
-    h('div', { class: 'row' }, range, h('button', { class: 'btn sm', onclick: apply }, 'Apply range')),
-    h('div', { class: 'iteration-checks', role: 'group', 'aria-label': `${prefix} checkboxes` }, Array.from({ length: count }, (_, i) =>
-      check(String(i + 1), chosen.has(i), (v) => onChange(v ? [...new Set([...latest(), i])].sort((a, b) => a - b) : latest().filter((n) => n !== i)), { 'aria-label': `${prefix} ${i + 1}` }))));
-}
-export function iterationCard(f) {
-  const it = f.data[f.detector]?.iterations;
-  if (!it) return h('div', { class: 'note' }, 'No complete per-iteration matrix is available for this observable. The stored mean is used; no iterations are invented.');
-  return h('details', { class: 'card pad iteration-card', open: f.iterationView?.selectionOpen !== false, ontoggle: (e) => { (f.iterationView ||= {}).selectionOpen = e.target.open; } },
-    h('summary', {}, `Iterations used for mean + fit · ${it.selected.length}/${it.count}`),
-    selectionControls(it.count, f.proc.iterations ?? null, (s) => setIterationSelection(f, s), 'Iteration', () => f.proc.iterations),
-    h('div', { class: 'note' }, 'Only complete iterations are listed; unfinished or failed ones are left out. With none selected there is no mean and no fit.'),
-    h('div', { class: 'row wrap' }, check('Show iteration traces', f.layers.iter, (v) => { commit('iteration traces'); f.layers.iter = v; emit(); }),
-      check('Mean ± SD', f.layers.meanSd, (v) => { commit('iteration spread'); f.layers.meanSd = v; emit(); }),
-      h('label', { class: 'row', style: 'gap:4px', title: 'Colour iteration traces and individual fits by iteration number (early → late)' }, 'Colour',
-        select([...Object.keys(ITER_SCALES), 'gray'], f.iterationView?.cmap === 'gray' || ITER_SCALES[f.iterationView?.cmap] ? f.iterationView.cmap : DEFAULT_ITER_SCALE,
-          (v) => { commit('iteration colours'); (f.iterationView ||= {}).cmap = v; emit(); }, { style: 'width:92px;height:28px', 'aria-label': 'Iteration colour scale' }))),
-    h('details', {}, h('summary', {}, 'Exclude-outlier help / source iterations'),
-      h('div', { class: 'note' }, 'Sensitivity checks automatically uncheck iterations whose omission changes the selected parameter by at least the configured percentage, and refit the main plot. Recheck any iteration here to restore it to the mean; run a fit again to update the fit after a manual selection change. The sensitivity rule and excluded sources are recorded with the fit. Low R² or a large change alone does not prove an outlier.'),
-      h('div', { class: 'iteration-source-list' }, it.sources.map((s, i) => h('div', { title: s.path }, `${i + 1} → ${basename(s.path)} · acquisition iteration ${s.iteration}`)))));
-}
 export async function runIterationFits(f) {
   if (f.iterationFitting || f.fitting || f.sensitivityFitting) return;
   commit('fit individual iterations');
-  const { prepareFitSpec } = await import('./analyze.js');
+  const { prepareFitSpec } = await import('./fitting.js');
   const spec = prepareFitSpec(f), proc = clone(f.proc), det = f.detector, mode = f.mode;
   const signature = JSON.stringify([mode, proc, spec]);
   f.iterationFitting = true; emit('insp');
@@ -98,20 +63,7 @@ export async function runIterationFits(f) {
     (f.iterationFits ||= {})[det] = result;
     f.iterationFitsStale = signature !== JSON.stringify([f.mode, f.proc, prepareFitSpec(f)]);
     f.iterationView ||= {}; f.iterationView.parameter ||= result.rows.find((r) => r.fit)?.fit.params.find((p) => /^(T1|T2|tau|f|omega)/i.test(p.name))?.name || result.rows.find((r) => r.fit)?.fit.params[0]?.name;
-    emit(); openIterationResults(f);
   } finally { f.iterationFitting = false; emit(); }
-}
-export function iterationFitActions(f) {
-  const it = f.data[f.detector]?.iterations, result = f.iterationFits?.[f.detector];
-  if (!it) return null;
-  return h('div', { class: 'card pad', style: 'display:flex;flex-direction:column;gap:8px' },
-    h('strong', {}, `Individual iterations · ${it.selected.length} selected`),
-    h('div', { class: 'row wrap' }, h('button', { class: 'btn primary', disabled: f.fitting || f.iterationFitting || f.sensitivityFitting || !it.selected.length, onclick: () => runIterationFits(f) }, f.iterationFitting ? 'Fitting iterations…' : 'Fit each selected iteration'),
-      result ? h('button', { class: 'btn', onclick: () => openIterationResults(f) }, 'Iteration results…') : null),
-    result ? check('Overlay individual fit curves', f.layers.iterFits, (v) => { commit('iteration fit overlays'); f.layers.iterFits = v; emit(); }) : null,
-    result && f.iterationFitsStale ? h('div', { class: 'note' }, 'Individual fits are from earlier processing/settings. Refit to update.') : null,
-    h('div', { class: 'note' }, 'Uses the current model, range, seeds/bounds and smoothing setting. Single iterations have no across-iteration SEM.'),
-    sensitivityActions(f));
 }
 export function iterationRows(f, result = f.iterationFits?.[f.detector]) {
   const cfg = filePresentation(f, f);
@@ -215,7 +167,7 @@ export async function openCombineDialog(f = active()) {
       return h('div', { class: 'card pad', title: path }, check(label, !!run, (v) => choose(path, v), { disabled: busy, 'aria-label': `Combine ${label}` }),
         h('div', { class: 'note', style: 'margin:2px 0 0 24px' }, meta),
         run && it ? h('details', {}, h('summary', {}, `${run.iterations?.length ?? it.count}/${it.count} iterations · choose for this run`),
-          selectionControls(it.count, run.iterations, (iterations) => { run.iterations = iterations; draw(); }, `${info.name} iteration`)) : null);
+          numberPicker(it.count, run.iterations, (iterations) => { run.iterations = iterations; draw(); })) : null);
     }));
     const n = chosen.size;
     create.disabled = busy || n < 2;

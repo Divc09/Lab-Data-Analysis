@@ -1,10 +1,10 @@
-import {canonical} from './analysisidentity.js';
+import { canonical } from './analysisidentity.js';
 import { finiteExtent } from './numeric.js';
 // Stacks workspace: z-stack of 2D maps, spot trajectory through z, and drift across sequential maps.
 // Maps are shown at native resolution (no interpolation, no regridding) with equal axis scaling.
 import { call } from './api.js';
 import { S, emit, detLabel, recordResult, acquisitionTime } from './state.js';
-import { h, mount, select, field, num, fmt, fmtPm, toast, basename, dirname, tag, startPanel, fitToCard, fmtDate, fmtTime, mapSize, fileLabel } from './util.js';
+import { h, mount, select, field, num, fmt, fmtPm, toast, basename, tag, startPanel, fitToCard, fmtDate, fmtTime, mapSize, fileLabel } from './util.js';
 import { copyText } from './export.js';
 
 const UNITS = 'µm';

@@ -1,10 +1,10 @@
 // Following a measurement: new files of the watched folder, and open files that are written again.
 import { call } from './api.js';
 import { S, emit, reloadFile, followFinalFile } from './state.js';
-import { toast, basename } from './util.js';
+import { toast } from './util.js';
 import { requestPeeks, groupFiles, allFiles } from './library.js';
 import { runName } from './names.js';
-import { runFit } from './analyze.js';
+import { runFit } from './fitting.js';
 import { forgetPreview } from './previews.js';
 
 const TRIES = 5, waiting = {}; // path -> { mtime, tries }: seen changed, not yet read

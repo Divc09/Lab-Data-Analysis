@@ -1,6 +1,6 @@
 // Batch workspace: wraps nvfit.pro_batch with live progress and a filterable results table.
 import { call } from './api.js';
-import { S, emit, openFile, loadData, addCompareItem, useCustomCompare } from './state.js';
+import { S, emit, openFile, addCompareItem, useCustomCompare } from './state.js';
 import { h, mount, seg, select, input, field, check, toast, fmt, num, basename, clone, startPanel, shortNames, typeName, fmtDate, fmtTime } from './util.js';
 import { copyText } from './export.js';
 import { BATCH_STATUSES, comparableBatchRow, needsBatchRetry, batchTableText, batchResult } from './batchstatus.js';

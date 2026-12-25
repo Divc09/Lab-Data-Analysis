@@ -3,7 +3,7 @@ import { h, fmtStamp, fmtDate, fmtTime } from './util.js';
 import { displayValue } from './unitdisplay.js';
 import { call } from './api.js';
 import { finishedOnly } from './places.js';
-import { chartModal, chartAxis, chartLayout } from './chartmodal.js';
+import { chartModal, chartLayout, chartAxis } from './chartmodal.js';
 
 const RUN_COLORS = ['#1F5FBF', '#E07B39', '#2E9E4F', '#B0489E', '#8A6D3B', '#5B6B7F'];
 const SYMBOLS = ['circle', 'square', 'diamond', 'triangle-up', 'triangle-down', 'cross'];

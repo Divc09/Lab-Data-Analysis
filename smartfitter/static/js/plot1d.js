@@ -1,6 +1,6 @@
 // 1D figure builder (pulse experiments, line scans) and time-trace figure builder.
 import { S, detLabel, plotFile, errorBars } from './state.js';
-import { paletteColors, baseStyle, baseLayout, axisLayout, legendLayout, scatterTrace, resultsAnnotation, userDecorations, friendlyAxis, MODE_LABEL, seriesStyle, autoBoxes } from './plotstyle.js';
+import { paletteColors, baseStyle, baseLayout, legendLayout, scatterTrace, resultsAnnotation, userDecorations, friendlyAxis, MODE_LABEL, seriesStyle, autoBoxes, axisLayout } from './plotstyle.js';
 
 import { modelName } from './modelinfo.js';
 import { displaySpace, displaySeries, isNormalizedT1, isDirectT1, toOriginal, toNormalized, normScale } from './fitdisplay.js';

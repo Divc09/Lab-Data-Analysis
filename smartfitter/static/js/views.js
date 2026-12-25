@@ -1,11 +1,12 @@
 // Live pictures of the open file. Each shows what is measured or already calculated; none of them fits anything.
-import { S, active, emit, currentResult, detLabel, errorBars, openFile, commit } from './state.js';
-import { h, fmt, fmtCounts, fmtTime, clone, basename, toast } from './util.js';
+import { S, active, emit, currentResult, detLabel, errorBars, openFile } from './state.js';
+import { h, fmt, fmtCounts, fmtTime, basename, toast } from './util.js';
 import { Picture, run, colours, onColours } from './spring.js';
 import { resultLines, friendlyAxis } from './plotstyle.js';
 import { displayMap, peakCell, nearest } from './plot2d.js';
 import { displayUnit, displayValue, prettyUnit } from './unitdisplay.js';
 import { finiteExtent } from './numeric.js';
+import { restoreFit } from './fitting.js';
 import { modelName } from './modelinfo.js';
 import { ramp, wantPreview, drawMap, onPreviews } from './previews.js';
 
@@ -95,6 +96,7 @@ VIEWS.iters = { name: 'Iterations', kinds: ['1d'], weight: 1.35, hint: 'Click a 
 const siblings = (f) => Object.values(S.files).filter((o) => o.info.type === f.info.type && o.info.dim === f.info.dim).map((o) => ({ o, l: headline(currentResult(o, o.info.detectors.includes(f.detector) ? f.detector : o.detector), o.info) })).filter((x) => x.l)
   .sort((a, b) => (a.o.info.started ?? a.o.info.mtime) - (b.o.info.started ?? b.o.info.mtime));
 VIEWS.runs = { name: 'Across runs', kinds: ['1d', 'tt'], hint: 'The main fitted value of every open run of this type',
+  can: (f) => siblings(f).length > 1,
   at(p, x) { return p.xs?.reduce((best, v, i) => (Math.abs(v - x) < Math.abs((p.xs[best] ?? 1e9) - x) ? i : best), 0); },
   move(p, x) { const i = x > 0 && p.xs?.length ? this.at(p, x) : null; if (i !== p.hot) { p.hot = i; p.host.style.cursor = i === null ? '' : 'pointer'; } },
   click(p, x, y, f) { const s = siblings(f)[this.at(p, x)]; if (s && s.o !== f) openFile(s.o.path).then(() => emit()); },
@@ -175,7 +177,7 @@ VIEWS.where = { name: 'Where it was taken', kinds: ['1d', 'tt'], hint: 'The late
 
 // ---- every fit made on this file
 VIEWS.history = { name: 'Fit history', kinds: ['1d', 'tt'], hint: 'Click a fit to go back to it',
-  dom: (f) => h('div', { class: 'vhist' }, f.fitHistory.length ? f.fitHistory.map((e) => { const l = headline(e.res, f.info), on = f.fit[e.det] === e.res; return h('button', { class: on ? 'on' : '', title: 'Restore this fit and its settings (Ctrl+Z goes back)', onclick: () => { commit('restore fit'); f.fit[e.det] = e.res; f.fitSpec = clone(e.spec); emit(); } },
+  dom: (f) => h('div', { class: 'vhist' }, f.fitHistory.length ? f.fitHistory.map((e) => { const l = headline(e.res, f.info), on = f.fit[e.det] === e.res; return h('button', { class: on ? 'on' : '', title: 'Restore this fit and its settings (Ctrl+Z goes back)', onclick: () => restoreFit(f, e) },
     h('span', { class: 'ellip' }, `${e.at.slice(0, 5)} ${modelName(e.res.model, e.res.params)}${f.info.detectors.length > 1 ? `, ${detLabel(f, e.det).replace('Detector ', 'D')}` : ''}`), h('b', {}, l ? displayValue(l.value, l.err, l.unit === '-' ? '' : l.unit).withUnit : `R² ${fmt(e.res.r2, 3)}`)); }) : h('div', { class: 'note' }, 'Every fit you make is kept here.')) };
 
 // ---- maps: cuts through one cross that can be dragged here or on the map
