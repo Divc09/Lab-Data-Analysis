@@ -67,6 +67,12 @@ export function weightsNow(f, fam) {
   const missing = p && wanted !== 'none' && !p[wanted];
   return { wanted, missing: !!missing, now: missing ? 'none' : wanted, sem: !p || !!p.sem, shot: !!p?.shot };
 }
+// χ² per free point, where the error bars behind it are known: a SEM of fewer than five iterations is itself so
+// uncertain that dividing by it says nothing (the mean of χ² has no finite value up to three).
+export function chiOf(fit, f) {
+  const chi = fit?.extras?.reduced_chi2, n = f?.data[f.detector]?.iterations?.selected?.length;
+  return Number.isFinite(chi) && (fit.weights_from === 'shot' || !(n < 5)) ? chi : null;
+}
 // Which weighting this result used, in words.
 export function weightsUsed(fit) {
   const applied = fit?.extras?.sem_weights_applied, tail = fit?.extras?.tail_weights, kind = fit?.weights_from === 'shot' ? 'shot noise' : 'iteration SEM';

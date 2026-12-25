@@ -9,6 +9,7 @@ import { filePresentation, comparisonFiles, fewPoints } from './seriescontrol.js
 import { sweepOf, openNamed } from './library.js';
 import { rangeOf } from './series.js';
 import { mainLine } from './headline.js';
+import { chiOf } from './science.js';
 import { modelName, modelEquation } from './modelinfo.js';
 import { fitTargetLabel } from './iterations.js';
 import { planOf, isLocation, iterationsFor } from './planning.js';
@@ -50,7 +51,7 @@ export function resultCard(f) {
   const lines = resultLines(fit, f.info).filter((l) => l.key !== 'r2'), lead = mainLine(fit, f.info) || lines[0];
   const w = lead ? wordsOf(lead, f) : { label: 'R²', value: fmt(fit.r2, 4), err: '', unit: '' };
   const centres = lines.filter((l) => l.key.startsWith('p:x0_') && l.key !== lead?.key), rest = [...centres, ...lines.filter((l) => l.key !== lead?.key && !centres.includes(l))].slice(0, Math.max(3, centres.length));
-  const chi = fit.extras?.reduced_chi2;
+  const chi = chiOf(fit, f);
   return h('section', { class: `rc ${f.fitStale ? 'old' : ''}`, role: 'status', 'aria-label': 'Result' },
     big(w.label, w.value, w.err, w.unit, { title: w.title, right: [pill, run] }),
     lead ? gauge(f, fit, lead) : null,

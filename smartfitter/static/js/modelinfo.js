@@ -57,4 +57,8 @@ export const equationTerms = (text) => {
   return terms.map((t, i) => (i < terms.length - 1 ? `${t.trimEnd()}\u00a0` : t)).filter(Boolean);
 };
 // "" for a custom model, whose expression is in the Fit tab.
-export const modelEquation = (model) => (MODELS[model] ? pretty(MODELS[model][1]) : '');
+// One peak needs no sum: the bare formula of that peak.
+export const modelEquation = (model, params = null) => {
+  const eq = MODELS[model] ? pretty(MODELS[model][1]) : '';
+  return model === 'GaussianPeaks' && params?.length === 4 ? eq.replace(/Σ\((.*)\)$/, '$1').replaceAll('_i', '') : eq;
+};

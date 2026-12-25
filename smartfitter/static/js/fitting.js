@@ -93,7 +93,8 @@ export async function runFit(f, { robust = false, recordUndo = true, quiet = fal
     f.fitStale = signature !== JSON.stringify([f.mode, f.proc, prepareFitSpec(f)]);
     if (!f.layersTouched) { f.layers.fit = true; f.layers.results = kindOf(f) === '1d'; }
     const r = f.fit[f.detector];
-    if (r && !quiet && (r.status !== 'PASS' || r.elapsed_s > 3)) toast(`${modelName(r.model, r.params)}: R² ${fmt(r.r2, 4)} · ${r.status}${r.elapsed_s ? ` · ${r.elapsed_s.toFixed(1)} s` : ''}`, r.status === 'PASS' ? 'ok' : '');
+    // The card says how it went; only when it is out of sight does a message.
+    if (r && !quiet && !(S.view === 'analyze' && active() === f && document.querySelector('.rc'))) toast(`${runName(f.path, f.info)}: ${r.nothing_found ? `no ${r.nothing_found} found` : { FAIL: 'fitted, but do not use it', WARN: 'fitted, look at it again' }[r.status] || 'fitted'}`, r.status === 'PASS' ? 'ok' : '');
   } finally { f.fitting = false; emit(); }
 }
 

@@ -5,7 +5,7 @@ import { h, fmt, num, clone, toast, typeName } from './util.js';
 import { btn, iconBtn, pick, list, cards, line, switchLine, over, typed, facts, note, care, row, more, part, head, table, doing, waits } from './ui.js';
 import { kindOf, family, setSpec, restoreFit, runFitScoped, fitScopeAll, exprParams, xField } from './fitting.js';
 import { modelName, modelEquation, equationTerms } from './modelinfo.js';
-import { weightsKey, weightsNow, weightsUsed } from './science.js';
+import { chiOf, weightsKey, weightsNow, weightsUsed } from './science.js';
 import { trial, fitPicture, tryAll, triesAll } from './trials.js';
 import { resultLines, rangeText } from './plotstyle.js';
 import { displayValue, parameterUnit, prettyUnit, xDisplay } from './unitdisplay.js';
@@ -55,7 +55,7 @@ function curveCards(f, fam) {
 export function modelTool(f) {
   const s = f.fitSpec, fam = family(f), k = kindOf(f), fit = f.fit[f.detector], set = (patch, label) => setSpec(f, patch, label);
   const auto = s.model === 'Auto', files = comparisonFiles(f), all = fitScopeAll(f), busy = f.fitting || f.compareFitting, w = weightsNow(f, fam);
-  const eq = fit && !f.fitStale ? modelEquation(fit.model) : '';
+  const eq = fit && !f.fitStale ? modelEquation(fit.model, fit.params) : '';
   if (fewPoints(f) && !fit) return [note(`${f.data[f.detector]?.raw?.x?.length === 1 ? 'One point is' : `${f.data[f.detector]?.raw?.x?.length} points are`} too few for a curve: a fit needs at least five. The mean stands above; compare the run with its neighbours to see what changes.`)];
   const pictures = auto ? curveCards(f, fam) : null, choose = line('Curve', list([['Auto', usual(f, fam)], ['GaussianPeaks', 'Gaussian peaks'], ['CustomModel', 'My own formula']], s.model, (v) => set({ model: v }, 'model'), { label: 'Curve' }));
   const own = [];
@@ -73,7 +73,7 @@ export function modelTool(f) {
     eq ? h('div', { class: 't-eq', title: `${modelName(fit.model, fit.params)}. t or x is the scan axis in the file’s own units.` }, equationTerms(eq).map((t) => h('span', { class: t.length > 30 ? 'long' : '' }, t))) : null,
     f.info.dim === 'scan2d' || !(w.sem || w.shot || w.now !== 'none') ? null : over('Weights', pick([['none', 'Equal', 'Every point counts the same; errors come from the scatter around the curve'], w.sem || w.now === 'sem' ? ['sem', 'Iteration SEM', 'Points whose iterations disagree count less; errors come from the SEM, and χ² is reported'] : null, w.shot || w.now === 'shot' ? ['shot', 'Shot noise', 'By the photons counted at every point; works with one iteration too'] : null], w.now,
       (v) => set({ [weightsKey(fam)]: v !== 'none', weights_from: v === 'shot' ? 'shot' : undefined }), { label: 'Weights', cls: 'wide' }), { title: 'How much each point counts. The choices can give different values, so say which one a number came from.' }),
-    w.missing ? note(w.wanted === 'sem' ? 'Iteration SEM needs at least two iterations, which this file does not have.' : 'Shot noise needs the saved photon counts, which this file does not have.') : w.now === 'sem' && w.shot && f.data[f.detector]?.iterations?.selected?.length < 5 && f.mode === 'contrast' ? note('The SEM of so few iterations is itself rough. Shot noise is steadier here.') : null,
+    w.missing ? note(w.wanted === 'sem' ? 'Iteration SEM needs at least two iterations, which this file does not have.' : 'Shot noise needs the saved photon counts, which this file does not have.') : w.now === 'sem' && w.shot && f.data[f.detector]?.iterations?.selected?.length < 5 && f.mode === 'contrast' ? note(fam === 'Rabi' ? 'The SEM of so few iterations is itself rough, so every point counts almost the same.' : 'The SEM of so few iterations is itself rough. Shot noise is steadier here.') : null,
     s.fit_smoothed && w.now !== 'none' ? note('Weights are ignored while the smoothed data are fitted.') : null,
     files.length > 1 ? over('Runs', pick([['all', files.length === 2 ? 'Both runs' : `All ${files.length} runs`], ['primary', 'Only this one']], all ? 'all' : 'primary', (v) => { f.display.fitScope = v; emit('insp'); }, { label: 'Runs to fit', cls: 'wide' })) : null,
     row(doing(all ? `Fit all ${files.length}` : 'Fit', busy ? 'Fitting…' : false, () => runFitScoped(f), { kind: 'main', title: 'Ctrl+F' }), btn('Try harder', () => runFitScoped(f, { robust: true }), { kind: 'line', disabled: busy, title: 'Fits subsets of the data from many starts and keeps the curve that best describes all of it (Ctrl+Shift+F)' })),
@@ -197,7 +197,7 @@ export function resultTool(f) {
     more('goodness', 'Goodness of fit', facts([
       ['R²', fmt(fit.r2, 5), 'Share of the variation the curve explains. Near 1 is needed but not enough: a wrong curve also scores high on a large, clean signal.'],
       ['Typical distance (RMSE)', fmt(fit.rmse, 4), 'Root-mean-square distance of the points from the curve, in the units of the data'],
-      fit.extras?.reduced_chi2 != null ? ['χ² per free point', fmt(fit.extras.reduced_chi2, 4), 'About 1 is good; well above 1 the curve misses something or the errors are too small; well below 1 the errors are too large'] : null,
+      chiOf(fit, f) !== null ? ['χ² per free point', fmt(chiOf(fit, f), 4), 'About 1 is good; well above 1 the curve misses something or the errors are too small; well below 1 the errors are too large'] : null,
       fit.shot_check ? ['Scatter / shot noise', fmt(fit.shot_check.ratio, 3), `Scatter around the curve over the counting noise of ${fmt(fit.shot_check.sigma, 2)} per point. Expect 1 ± ${fmt(1 / Math.sqrt(2 * fit.shot_check.dof), 2)}.`] : null,
       ['Durbin–Watson', c ? `${fmt(c.dw, 3)} (expect ${fmt(c.dw_expected, 3)})` : fmt(fit.dw, 3), 'Whether neighbouring residuals are alike. Lower than expected: the curve misses a feature or a drift.'],
       ['AIC, BIC', `${fmt(fit.aic, 5)}, ${fmt(fit.bic, 5)}`.replaceAll('-', '−'), 'For choosing between curves on the same data: lower is better, 2 apart is a mild preference and 10 a strong one'],

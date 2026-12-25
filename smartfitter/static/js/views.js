@@ -136,7 +136,9 @@ VIEWS.resid = { name: 'Residuals', kinds: ['1d', 'tt'], hint: 'How far the point
   paint(p, g, w, H, f) {
     const C = colours(), fit = currentResult(f), r = fit?.residuals;
     if (!r?.length) return say(g, w, H, 'Run a fit to see how its residuals are spread.');
-    const bars = errorBars(f.data[f.detector], f.errorSource), scaled = bars && bars.values.length === r.length && bars.values.every((e, i) => r[i] === null || e > 0), rms = Math.sqrt(mean(r.filter(Number.isFinite).map((v) => v * v)));
+    const bars = errorBars(f.data[f.detector], f.errorSource), fits = bars && bars.values.length === r.length && bars.values.every((e, i) => r[i] === null || e > 0), rms = Math.sqrt(mean(r.filter(Number.isFinite).map((v) => v * v)));
+    // In units of the error bars, unless the points miss the curve by so much more that all of them would lie at the edge.
+    const scaled = fits && r.filter((v, i) => Math.abs(v) > 4 * bars.values[i]).length < .3 * r.length;
     const off = r.map((v, i) => (Number.isFinite(v) ? v / (scaled ? bars.values[i] : rms) : NaN)), t = off.filter(Number.isFinite), n = 14, step = 8 / n, bin = Array(n).fill(0);
     t.forEach((v) => bin[Math.max(0, Math.min(n - 1, Math.floor((v + 4) / step)))]++);
     const xs = f.data[f.detector]?.proc?.x;

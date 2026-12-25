@@ -382,9 +382,10 @@ export function refreshCompareItems() {
 // ---- undo / redo: snapshots of the analysis-relevant parts of the active file ----
 const undoStack = [], redoStack = [];
 // Error bars of one detector's plotted points: the scatter between iterations, or the shot noise of the saved photon
-// counts. `source` is 'sem' or 'shot'; the other one is used when a file has only that.
+// counts. `source` is 'sem' or 'shot' when chosen by hand; by itself the counts speak while there are fewer than five
+// iterations, whose scatter says little about each point. The other one is used when a file has only that.
 export function errorBars(d, source) {
-  const p = d?.proc, kind = (source === 'shot' ? ['shot', 'sem'] : ['sem', 'shot']).find((k) => p?.[k]);
+  const p = d?.proc, few = d?.iterations?.selected?.length < 5, kind = (source === 'shot' || (source !== 'sem' && few) ? ['shot', 'sem'] : ['sem', 'shot']).find((k) => p?.[k]);
   return kind ? { kind, values: p[kind], name: kind === 'shot' ? 'shot noise' : 'SEM' } : null;
 }
 

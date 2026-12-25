@@ -1,5 +1,5 @@
 // Look: how the plot is drawn and saved. The full plot editor has the rest.
-import { S, commit, emit } from './state.js';
+import { S, commit, emit, errorBars } from './state.js';
 import { call } from './api.js';
 import { h, num, toast } from './util.js';
 import { btn, iconBtn, line, switchLine, pick, list, cards, typed, note, row, gap, part, head, more, pop, actions } from './ui.js';
@@ -24,7 +24,7 @@ export function errorLines(f) {
   const p = f.data[f.detector]?.proc, noise = f.data[f.detector]?.noise, set = (patch) => { commit('error bars'); Object.assign(f, patch); f.layers.band = true; emit(); };
   if (!p?.sem && !p?.shot) return [note('This file has neither iterations nor photon counts, so there is no error to draw.')];
   return [line('Error drawn as', pick([['none', 'Nothing'], ['band', 'Band'], ['bars', 'Bars']], f.layers.band ? f.errorMode : 'none', (v) => { if (v === 'none') { commit('error bars'); f.layers.band = false; emit(); } else set({ errorMode: v }); })),
-    p.sem && p.shot ? line('It is', pick([['sem', 'the spread'], ['shot', 'shot noise']], f.errorSource === 'shot' ? 'shot' : 'sem', (errorSource) => set({ errorSource })), { title: 'The spread: how much the iterations differ, so drift counts too, but rough with few iterations.\nShot noise: from the photons counted at each point, the least error possible.' }) : null,
+    p.sem && p.shot ? line('It is', pick([['sem', 'the spread'], ['shot', 'shot noise']], errorBars(f.data[f.detector], f.errorSource).kind, (errorSource) => set({ errorSource })), { title: 'The spread: how much the iterations differ, so drift counts too, but rough with few iterations.\nShot noise: from the photons counted at each point, the least error possible.' }) : null,
     noise ? note(noiseText(noise)) : null];
 }
 let copied = null;

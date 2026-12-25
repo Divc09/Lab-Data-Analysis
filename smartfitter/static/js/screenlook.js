@@ -94,6 +94,8 @@ export function onScreen(fig, f, { map = false, alone = true } = {}) {
     }
     if (key === 'iter' && t.mode === 'lines') { t.opacity = Math.min(t.opacity ?? 1, .5); t.line = { ...t.line, width: 1.1 }; }
     if (/^(?:fit$|ovfit:)/.test(key) && !mine.dash) t.line = { ...t.line, dash: 'solid', width: 2.3 };
+    const of = key === 'fit' ? f : S.files[key.slice(6)], bad = /^(?:fit$|ovfit:)/.test(key) && of?.fit?.[of.detector]; // a curve that is not to be used steps back
+    if (bad && (bad.nothing_found || bad.status === 'FAIL')) Object.assign(t, { opacity: .5, line: { ...t.line, dash: mine.dash || 'dash', width: 1.8 } });
     if (t.name && names4) for (const [raw, nice] of names4) t.name = t.name.replace(raw, nice);
     if (LINES.has(key) && t.line) t.line = { ...t.line, shape: t.line.shape };
     if (key === 'res') stems(t);

@@ -29,7 +29,7 @@ export function findings(f) {
     else out.push(['good', 'Residuals look like noise', '']);
     if (c.outliers.length) out.push(['care', c.outliers.length === 1 ? 'One point is far off' : `${c.outliers.length} points are far off`, c.outliers.slice(0, 3).map((o) => `${at(o.x)} (${Math.abs(o.t) > 20 ? 'over 20' : fmt(Math.abs(o.t), 2)}σ)`).join(', ') + (c.outliers.length > 3 ? ' and more' : ''), btn('Mark', () => markOutliers(f, c.outliers), { kind: 'line', title: 'Pins them on the plot, where they can be left out' })]);
   }
-  const shot = fit.shot_check, chi = fit.extras?.reduced_chi2;
+  const shot = fit.shot_check, chi = sci.chiOf(fit, f);
   if (sci.failsShotNoise(fit)) out.push(['care', 'More than counting noise', `The points scatter ${fmt(shot.ratio, 3)}× their shot noise around the curve. ${noise && noise.ratio < 1.15 ? 'The iterations agree with each other, so the real curve has another shape.' : ''}`]);
   else if (shot && !smoothed) out.push(['good', 'Scatter matches the counting noise', `${fmt(shot.ratio, 2)}× the shot noise.`]);
   else if (Number.isFinite(chi)) out.push([chi > 3 ? 'care' : 'good', chi > 3 ? 'Points miss by more than their errors' : 'Scatter matches the error bars', `χ² per free point ${fmt(chi, 3)}.`]);

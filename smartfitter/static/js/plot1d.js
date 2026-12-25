@@ -274,7 +274,7 @@ export function figure1D(f, { forExport = false } = {}) {
       marker: { symbol: 'x-thin', size: 13, color: '#D62728', line: { width: 2.5, color: '#D62728' } }, meta: { key: 'picked' },
       hovertemplate: 'picked %{x:.7g}<extra></extra>' });
   }
-  if (L.peaks && fit) fit.params.filter((p) => /^(x0|center)(_\d+)?$/.test(p.name)).forEach((p) =>
+  if (L.peaks && fit && !fit.nothing_found) fit.params.filter((p) => /^(x0|center)(_\d+)?$/.test(p.name)).forEach((p) =>
     shapes.push({ type: 'line', xref: 'x', yref: 'paper', x0: TX([p.value])[0], x1: TX([p.value])[0], y0: domainMain[0], y1: 1, line: { color: '#E06A1B', width: 1, dash: 'dot' } }));
   if (f.measure && f.measure.length === 2) {
     const [a, b] = f.measure;
