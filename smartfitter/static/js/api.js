@@ -1,5 +1,5 @@
 // JSON API client. Every call shows in the status bar while it runs.
-import { reportError } from './util.js';
+import { reportError, errorSettled } from './util.js';
 
 const running = []; // labels of the calls in flight, oldest first
 const listeners = new Set();
@@ -25,6 +25,7 @@ export async function call(name, args = {}, { quiet = false, label = '', retry =
       err.trace = body.trace;
       throw err;
     }
+    if (label) errorSettled(label);
     return body.result;
   } catch (err) {
     err.reported = !quiet;

@@ -129,10 +129,21 @@ export function setTool(f, tool) {
   emit();
 }
 
+// Why the plot is empty, and the way back. Bare axes say nothing.
+function emptyWords(f) {
+  const d = f.data[f.detector], some = (v) => (v || []).some((e) => Number.isFinite(e));
+  if (kindOf(f) === '2d' || !d?.proc || some(d.proc.y)) return null;
+  const p = f.proc, cut = p.excluded?.length || p.exclusion_ranges?.length || p.roi_min != null || p.roi_max != null || p.bin > 1 || p.steps?.length || p.baseline;
+  return h('div', { class: 'pc-empty' }, h('b', {}, some(d.raw?.y) && cut ? 'These settings leave no point' : 'Nothing measured here yet'),
+    h('p', { class: 'u-note' }, some(d.raw?.y) && cut ? 'The run has values, but the range, the points left out or a transform take all of them away.' : `${MODE_LABEL[f.mode] || 'This'} has no value in this file.`),
+    some(d.raw?.y) && cut ? btn('Use every point again', () => setProc(f, { excluded: [], exclusion_ranges: [], roi_min: null, roi_max: null, bin: 1, steps: [], baseline: null }, 'use every point').catch(() => {}), { kind: 'main' }) : null);
+}
+
 function plotSection(f) {
   const card = h('section', { class: `plotcard ${asSaved() ? 'as-saved' : ''}`, 'aria-label': 'Plot', 'data-drop': kindOf(f) !== '2d' ? 'compare' : null }, plotDiv());
   const said = f.data[f.detector]?.baseline_note; if (said) card.append(h('span', { class: 'pc-remark' }, said));
-  if (f.fitStale) card.append(h('div', { class: 'pc-stale' }, h('span', {}, 'The curve is from earlier settings'), btn('Fit again', () => runFit(f), { kind: 'main' })));
+  if (f.fitStale && !emptyWords(f)) card.append(h('div', { class: 'pc-stale' }, h('span', {}, 'The curve is from earlier settings'), btn('Fit again', () => runFit(f), { kind: 'main' })));
+  const none = emptyWords(f); if (none) card.append(none);
   if (kindOf(f) === '2d') {
     const cuts = besideCuts(f) ? null : linecuts(f);
     // Maps keep their shape, so several side by side leave the height free: their cuts go below them, not beside them.
@@ -153,7 +164,7 @@ function drawPlot(f, now = false) {
   let fig;
   if (k === '1d') fig = figure1D(f);
   else if (k === 'tt') fig = figureTT(f);
-  else fig = dressMap(figureMaps(f, shownOverlay(f)), f);
+  else fig = dressMap(figureMaps(f, shownOverlay(f)), f, el.clientWidth || 900, el.clientHeight || 700);
   if (!fig) return;
   const pk = fig.fftPeak, sampling = fftAvailability(f), spectrum = k !== '1d' || !f.layers.fft ? '' : !sampling.ok ? `No FFT: ${sampling.reason}` : pk && Number.isFinite(pk.f) ? `FFT peak at ${fmt(pk.f, 5)} ${pk.unit || ''}` : '';
   const words = asSaved() ? {} : onScreen(fig, f, { map: k === '2d', alone: comparisonFiles(f).length < 2 });
@@ -169,6 +180,7 @@ function drawPlot(f, now = false) {
       return;
     }
     plotPending = false;
+    Object.assign(fig.layout, { width: el.clientWidth, height: el.clientHeight }); // left out, Plotly may keep the size of an earlier draw
     if (k !== '2d') autoPlace(fig, el.clientWidth, el.clientHeight); else { placePanels(fig, el.clientWidth, el.clientHeight); forgetConstraints(el); }
     // The double-click editor owns all text: native editing steals its second click and prints hints on empty titles.
     const before = k === '2d' ? null : snapshot(el);
@@ -358,7 +370,7 @@ function bindPlot(el) {
     const picked = ev.points.filter((p) => p.data.meta?.key === 'data');
     picked.forEach((p) => (d.proc.groups[p.pointIndex] || []).forEach((r) => idx.add(r)));
     const interpolated = picked.some((p) => d.proc.derived?.[p.pointIndex]);
-    toast(`Excluded ${ev.points.length} point(s)${interpolated ? '; interpolated points remove the measured points they were computed from' : ''}. Undo with Ctrl+Z.`);
+    toast(`${ev.points.length === 1 ? 'One point' : `${ev.points.length} points`} left out${interpolated ? '; interpolated points remove the measured points they were computed from' : ''}. Undo with Ctrl+Z.`);
     f.tool = 'zoom'; // one-shot: return to zoom after excluding
     setProc(f, { excluded: [...idx] }, 'exclude selection');
   });

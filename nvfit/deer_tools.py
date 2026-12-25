@@ -108,8 +108,8 @@ def deer_ratio(x, y_deer, x_ref, y_ref, sem_deer=None, sem_ref=None) -> dict:
         ref = np.interp(x, xr, yr)
         ref_s = None if sr is None else np.interp(x, xr, sr)
         interpolated = True
-        notes.append(f"Reference INTERPOLATED (linear) onto the DEER x grid; {int((~keep).sum())} DEER point(s) outside "
-                     f"the reference range [{lo:g}, {hi:g}] dropped. Reference sem interpolated linearly (approximate).")
+        notes.append(f"Reference INTERPOLATED (linear) onto the DEER x grid; DEER points left out because they lie outside "
+                     f"the reference range [{lo:g}, {hi:g}]: {int((~keep).sum())}. Reference SEM interpolated linearly (approximate).")
     good = keep & (ref != 0) & np.isfinite(ref) & np.isfinite(yd)
     r = np.full(x.size, np.nan)
     r[good] = yd[good] / ref[good]

@@ -533,7 +533,7 @@ class AutoFindStore:
             for s in unlogged:
                 s['t'] = max(0, s['finished'] - base)
             if has_log:
-                warn.append(f'{len(unlogged)} unlogged saved scan(s), including interrupted/checkpoint evidence; times estimated from when each was saved.')
+                warn.append(f'{len(unlogged)} saved scan{"" if len(unlogged) == 1 else "s"} not in the log, including interrupted/checkpoint evidence; times estimated from when each was saved.')
         scans.sort(key=lambda s: s['t'])
         prev = 0.0
         diag = {str(d.get('scan')): d for d in records(l.get('diag'))}

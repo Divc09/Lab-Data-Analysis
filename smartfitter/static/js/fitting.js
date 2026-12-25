@@ -80,7 +80,7 @@ export async function runFit(f, { robust = false, recordUndo = true, quiet = fal
   f.fitting = true; emit('insp');
   try {
     for (const det of dets) {
-      const res = await call('fit', { path: f.path, detector: det, mode, proc, spec }, { label: `Fitting ${runName(f.path, f.info)} · ${detLabel(f, det)}`, retry: () => runFit(f, { robust, recordUndo: false }) });
+      const res = await call('fit', { path: f.path, detector: det, mode, proc, spec }, { label: `Fitting ${runName(f.path, f.info)} · ${detLabel(f, det)}`, retry: () => runFit(f, { robust, recordUndo: false }), quiet });
       recordResult(f,res,{det,settings:spec});
       if (f.mode === mode) f.fit[det] = res;
       else { f.fitByMode ||= {}; (f.fitByMode[mode] ||= {})[det] = res; }

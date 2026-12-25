@@ -47,6 +47,8 @@ export function reportError({ title, message, trace = '', context = null, retry 
   else log.push({ id: `${Date.now()}-${log.length}`, at: new Date(), title, message, trace, context, retry, count: 1 });
   show(); return same || log[log.length - 1];
 }
+// The same thing worked after all: its message goes by itself.
+export function errorSettled(title) { const had = log.length; for (let i = log.length - 1; i >= 0; i--) if (log[i].title === title) log.splice(i, 1); if (log.length !== had) show(); }
 export function dismissError(id) { const i = log.findIndex((e) => e.id === id); if (i >= 0) log.splice(i, 1); show(); }
 const report = (e) => [`SmartFitter error · ${e.at.toLocaleString()}`, `${e.title}: ${e.message}`, e.context ? `Context: ${JSON.stringify(e.context)}` : '', e.trace ? `Trace:\n${e.trace}` : ''].filter(Boolean).join('\n');
 const button = (label, run, cls = '') => h('button', { type: 'button', class: `u-btn ${cls}`, onclick: run }, label);

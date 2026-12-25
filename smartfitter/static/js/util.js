@@ -162,7 +162,7 @@ export const clone = (o) => (o === undefined ? undefined : JSON.parse(JSON.strin
 export const debounce = (fn, ms = 200) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; };
 export const num = (v) => { if (v === '' || v === null || v === undefined) return null; const n = Number(String(v).replace(/[^\d.eE+\-−]/g, '').replace('−', '-')); return Number.isFinite(n) ? n : null; };
 
-export { toast, statusLine, errors, reportError, dismissError } from './messages.js';
+export { toast, statusLine, errors, reportError, dismissError, errorSettled } from './messages.js';
 
 // text/number input committing on Enter or blur (keeps focus stable during re-renders)
 // props.numeric validates the text before committing (see parseNumber); props.unit is the field's native unit,
@@ -224,6 +224,7 @@ export function fitToCard(el) {
   new ResizeObserver(() => {
     const L = el._fullLayout;
     if (!el.data || el.clientWidth <= 40 || el.clientHeight <= 40 || (L && Math.abs(L.width - el.clientWidth) < 1 && Math.abs(L.height - el.clientHeight) < 1)) return;
+    if (el.again) { el.again(); return; } // a page knows how to lay its plot out for a new size
     Plotly.Plots.resize(el).then(() => Plotly.redraw(el)).catch(() => {});
   }).observe(el);
   return el;

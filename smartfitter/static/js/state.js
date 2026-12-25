@@ -1,6 +1,6 @@
 // Application state, file loading and undo/redo history.
 import { call } from './api.js';
-import { clone, toast, reportError } from './util.js';
+import { clone, toast, reportError, errorSettled } from './util.js';
 import { unitScale } from './unitdisplay.js';
 import { runName } from './names.js';
 import { canonical, scientificRevision, sourcePath, analysisDescriptor, analysisId, resultEnvelope, remapReferences, persistentValue, fitSettings } from './analysisidentity.js';
@@ -148,6 +148,7 @@ export async function loadData(f, { all = true, retry = null } = {}) {
     throw e;
   }
   if (!current()) return false;
+  errorSettled(`Loading ${called(f)}`);
   dets.forEach((d, i) => { f.data[d] = results[i]; });
   f.info = results[0].info;
   return true;
@@ -219,7 +220,7 @@ export async function addOverlay(path, f = active()) {
 export function removeOverlay(path) { S.overlays = S.overlays.filter((p) => p !== path); emit(); }
 export async function syncOverlays(f) {
   for (const p of S.overlays.filter((p) => p !== f.path && S.files[p])) {
-    try { await syncOverlay(S.files[p], f); } catch (e) { toast(`Overlay skipped: ${e.message}`, 'err'); }
+    try { await syncOverlay(S.files[p], f); } catch (e) { toast(`Not compared: ${e.message}`, 'err'); }
   }
 }
 
@@ -628,6 +629,6 @@ export async function applySession(doc) {
   if (doc.library?.folder) S.library.folder = doc.library.folder;
   S.library.extra = (doc.library?.extra || []).map((p) => moved[p] || p);
   S.view = S.primary ? 'analyze' : 'home';
-  if ((doc.changed || []).length) toast(`${doc.changed.length} file(s) changed since the session was saved; showing current data.`);
+  if ((doc.changed || []).length) toast(`${doc.changed.length === 1 ? 'One file' : `${doc.changed.length} files`} changed since the session was saved; showing current data.`);
   emit();
 }

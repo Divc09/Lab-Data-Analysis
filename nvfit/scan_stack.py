@@ -363,8 +363,8 @@ def build_stack(
         ref = kept[0]
         apart = [s.file_name for s in kept[1:] if not _overlap(s, ref)]
         if apart:
-            warnings.append(f"{len(apart)} map(s) do not overlap {ref.file_name} at all, so they show other places, not other "
-                            f"heights of one place: {', '.join(apart[:3])}{', …' if len(apart) > 3 else ''}.")
+            warnings.append(f"{len(apart)} {'map does' if len(apart) == 1 else 'maps do'} not overlap {ref.file_name} at all and show{'s' if len(apart) == 1 else ''} another place, not another "
+                            f"height of the same place: {', '.join(apart[:3])}{', …' if len(apart) > 3 else ''}.")
         for s in kept:
             if s.axes != ref.axes:
                 warnings.append(f"{s.file_name}: axis order {s.axes} differs from {ref.axes} (kept native; positions are keyed by axis name).")
@@ -379,7 +379,7 @@ def build_stack(
             warnings.append("Duplicate third-axis values present (repeat maps at the same position).")
         heur = [s.file_name for s in kept if "assumed" in s.third_source]
         if heur:
-            warnings.append(f"{len(heur)} slice(s) use the trailing filename number as {ref.third_axis} (assumed, not verified).")
+            warnings.append(f"{len(heur)} {'map uses' if len(heur) == 1 else 'maps use'} the trailing filename number as {ref.third_axis} (assumed, not verified).")
     return ScanStack(
         detector=detector, mode=mode, source=source,
         plane_axes=ref.axes if kept else ("", ""), plane_keys=ref.axis_keys if kept else ("", ""),

@@ -7,13 +7,14 @@ import { displayMap, sourceFile, sourceSwap, nearest, axisExtent } from './plot2
 import { cross, refreshViews } from './views.js';
 import { finiteExtent } from './numeric.js';
 
-const ROOM = 58; // pixels for a curve
+let ROOM = 58; // pixels for a curve; less on a small plot, so that the map keeps most of the space, and none on a tiny one
 const isH = (M) => M.linecut === 'h' || M.linecut === 'cross', isV = (M) => M.linecut === 'v' || M.linecut === 'cross';
 export const besideCuts = (f) => (f.map.cutStyle || 'beside') === 'beside' && (isH(f.map) || isV(f.map));
 
 // Makes room for the curves and takes the drawn cross out of the figure: here it is drawn on top, so it can move freely.
-export function dressMap(fig, f) {
+export function dressMap(fig, f, width = 900, height = 700) {
   if (!fig || !besideCuts(f)) return fig;
+  const fits = Math.min(58, width / (6 * Math.max(1, fig.panels?.length || 1)), height / 6.5); ROOM = fits < 24 ? 0 : Math.round(fits);
   const M = f.map, L = fig.layout, up = isH(M) ? ROOM : 0;
   L.margin = { ...L.margin, t: L.margin.t + up }; L.meta = { ...L.meta, cutTop: up, cutRoom: isV(M) ? ROOM : 0 };
   for (const a of L.annotations) if (a.name === 'panel-title') a.yshift = (a.yshift || 0) + up;

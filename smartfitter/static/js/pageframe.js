@@ -52,9 +52,11 @@ export const nothing = (title, words, ...rest) => h('div', { class: 'p-none' }, 
 // ---- a plot that belongs to a page: made once, drawn again with every change, dressed for the window
 export const plotHost = () => fitToCard(h('div', { class: 'plot' }));
 // fig is what gets saved or copied (kept in el.figure); move: points run to their new places
-export function drawPlot(el, fig, { move = false, view = '', edits = null, zoom = true, rename = null, ...room } = {}) {
-  el.figure = fig;
+export function drawPlot(el, fig, { move = false, ...how } = {}) {
+  const { view = '', edits = null, zoom = true, rename = null, ...room } = how;
+  el.figure = fig; el.again = () => drawPlot(el, fig, how);
   const from = move && el.data ? snapshot(el) : null, d = dressed(fig, room); d.layout.uirevision = view;
+  if (el.clientWidth > 40 && el.clientHeight > 40) Object.assign(d.layout, { width: el.clientWidth, height: el.clientHeight });
   if (rename) for (const a of d.layout.annotations) if (rename.has(a.name)) a.text = rename.get(a.name); // small plots carry the name of their run
   const maps = !!d.layout.meta?.panelRoom; if (maps) placePanels(d, el.clientWidth, el.clientHeight); // maps side by side need room for their colour scales
   Plotly.react(el, d.data, d.layout, { responsive: false, displayModeBar: false, scrollZoom: zoom, doubleClick: 'reset', ...(edits ? { edits } : {}) }).then(() => { if (maps) fitColorbars(el); });

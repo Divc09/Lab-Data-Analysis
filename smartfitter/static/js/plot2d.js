@@ -180,7 +180,7 @@ function stackPanels(fig, width, height) {
   const W = Math.max(1, width - L.margin.l - L.margin.r), H = Math.max(1, height - L.margin.t - L.margin.b), size = (w, h) => Math.min(...spans.map(([x, y]) => Math.min(w / x, h / y)));
   const side = Math.max(...room.map((r, i) => (i === n - 1 ? r.after : Math.max(r.after, room[n - 1].after)))) + cut, gap = cutTop + Math.round(1.9 * base) + (linked ? 6 : Math.round(3.2 * base));
   const wide = W - side, high = (H - gap * (n - 1)) / n;
-  if (wide < 60 || high < 60 || (arrange !== 'column' && size(wide, high) < 1.12 * size((W - room.reduce((s, r) => s + r.before + r.after + cut, 0)) / n, H))) return false;
+  if (wide < 60 || high < 36 || (arrange !== 'column' && size(wide, high) < 1.12 * size((W - room.reduce((s, r) => s + r.before + r.after + cut, 0)) / n, H))) return false;
   const bars = fig.data.filter((t) => t.type === 'heatmap'), named = bars.map((t) => t.colorbar.title.text).filter(Boolean).at(-1);
   bars.forEach((t) => { t.colorbar.x = (wide + 2 + cut) / W; if (!t.colorbar.title.text && named) t.colorbar.title.text = named; });
   for (let i = 0; i < n; i++) {
@@ -495,14 +495,16 @@ export function mapRelayoutView(gd, ev) {
 export function fitColorbars(gd) {
   const fl = gd._fullLayout;
   if (!fl) return Promise.resolve();
-  const idx = [], xs = [], ys = [], lens = [], cut = gd.layout?.meta?.cutRoom || 0;
+  const idx = [], xs = [], ys = [], lens = [], few = [], cut = gd.layout?.meta?.cutRoom || 0;
   gd.data.forEach((t, i) => {
     if (t.type !== 'heatmap') return;
     const ax = fl[`yaxis${(t.yaxis || 'y').slice(1)}`];
     const across = fl[`xaxis${(t.xaxis || 'x').slice(1)}`];
     if (!ax?.domain || !across?.domain) return;
     idx.push(i); xs.push(across.domain[1] + (2 + cut) / Math.max(fl._size.w, 1)); ys.push((ax.domain[0] + ax.domain[1]) / 2); lens.push(ax.domain[1] - ax.domain[0]);
+    const px = (ax.domain[1] - ax.domain[0]) * fl._size.h, letter = t.colorbar?.tickfont?.size || fl.font?.size || 12;
+    few.push(px < 8 * letter ? Math.max(2, Math.floor(px / (1.9 * letter)) + 1) : 0); // a short scale gets fewer numbers, or they lie on each other
   });
   if (!idx.length) return Promise.resolve();
-  return Plotly.restyle(gd, { 'colorbar.x': xs, 'colorbar.y': ys, 'colorbar.len': lens, 'colorbar.yanchor': idx.map(() => 'middle') }, idx);
+  return Plotly.restyle(gd, { 'colorbar.x': xs, 'colorbar.y': ys, 'colorbar.len': lens, 'colorbar.nticks': few, 'colorbar.yanchor': idx.map(() => 'middle') }, idx);
 }
