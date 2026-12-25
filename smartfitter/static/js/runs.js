@@ -242,6 +242,13 @@ function backToPlace() {
   const el = was.key && [...box.querySelectorAll('.run')].find((r) => keyOf(r) === was.key);
   box.scrollTop = el ? el.offsetTop - box.offsetTop - was.off : was.top; fillSeen();
 }
+// A run opened from somewhere else comes into view in the list.
+let shownRun = null;
+function showOpenRun() {
+  if (S.primary === shownRun || !box.clientHeight) return;
+  shownRun = S.primary; const row = [...box.querySelectorAll('.run')].find((el) => el.dataset.path === shownRun); if (!row) return;
+  const y = row.offsetTop - box.offsetTop; if (y < box.scrollTop || y + row.offsetHeight > box.scrollTop + box.clientHeight - 20) { box.scrollTop = y - (box.clientHeight - row.offsetHeight) / 2; fillSeen(); }
+}
 function emptyWords(seen) {
   const l = S.library, here = l.listing;
   if (!here) return h('div', { class: 'runs-none' }, h('p', {}, 'Choose the folder with your runs, or drop .mat files anywhere on the window.'), btn('Choose folder…', lib.chooseFolder, { kind: 'main' }));
@@ -278,6 +285,6 @@ export function renderRuns(el = root) {
   anyFilter && here ? h('p', { class: 'runs-count' }, `${seen.shown} of ${seen.total}`, h('button', { type: 'button', onclick: () => { lib.clearFilter(); const s = document.getElementById('lib-filter'); if (s) s.value = ''; } }, 'Clear')) : null,
   box,
   picked.size ? h('div', { class: 'runs-picked' }, h('b', {}, `${picked.size} chosen`), btn('Compare', lib.comparePicked, { kind: 'main', title: 'Lay them over each other, oldest first' }), iconBtn('close', 'Choose none', () => { picked.clear(); renderRuns(); }, { size: 13 })) : null);
-  backToPlace();
+  backToPlace(); showOpenRun();
   if (heldPath) box.querySelector(`.run[data-path="${CSS.escape(heldPath)}"]`)?.focus({ preventScroll: true });
 }

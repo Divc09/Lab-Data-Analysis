@@ -116,13 +116,27 @@ VIEWS.runs = { name: 'Across runs', kinds: ['1d', 'tt'], hint: 'The main fitted 
   } };
 
 // ---- residuals of the fit against pure noise
+// With room to spare: the same distances along the scan, and the bars turned to stand beside them on the same scale.
+function alongX(p, g, w, H, f, { off, xs, bin, step, count, unit }) {
+  const C = colours(), side = Math.min(190, w * .27), end = w - side - 14, Y = lin(-4, 4, H - 24, 6), log = !!f.style.x?.log && xs.every((v) => v > 0), tx = (v) => (log ? Math.log10(v) : v), [lo, hi] = finiteExtent(xs.map(tx)), X = lin(lo, hi, 46, end - 6), in4 = (v) => Math.max(-4, Math.min(4, v));
+  g.fillStyle = C.d1; g.globalAlpha = .07; g.fillRect(36, Y(2), end - 36, Y(-2) - Y(2)); g.globalAlpha = 1;
+  for (const v of [-2, 0, 2]) { g.strokeStyle = v ? C.grid : C.mut; g.lineWidth = 1; g.beginPath(); g.moveTo(36, Y(v)); g.lineTo(end, Y(v)); g.stroke(); text(g, short(v), 30, Y(v) + 4, 'right'); }
+  off.forEach((v, i) => { if (!Number.isFinite(v)) return; const y = Y(in4(p.s(`o${i}`, v, 0))); g.strokeStyle = g.fillStyle = Math.abs(v) > 2.5 ? C.note : C.d1; g.globalAlpha = .35; g.beginPath(); g.moveTo(X(tx(xs[i])), Y(0)); g.lineTo(X(tx(xs[i])), y); g.stroke(); g.globalAlpha = 1; g.beginPath(); g.arc(X(tx(xs[i])), y, off.length > 150 ? 1.8 : 2.8, 0, 7); g.fill(); });
+  const ideal = (v) => count * step * Math.exp(-v * v / 2) / Math.sqrt(2 * Math.PI), top = Math.max(ideal(0), ...bin) * 1.08, B = lin(0, top, end + 12, w - 10);
+  bin.forEach((c, i) => { const v = p.s(`h${i}`, c, 0), y = -4 + i * step; g.fillStyle = Math.abs(y + step / 2) > 2.5 ? C.note : C.d1; g.globalAlpha = .78; g.beginPath(); g.roundRect(B(0), Y(y + step) + 1, Math.max(0, B(v) - B(0)), Y(y) - Y(y + step) - 2, 3); g.fill(); });
+  g.globalAlpha = 1; g.strokeStyle = C.mut; g.lineWidth = 1.4; g.beginPath(); for (let i = 0; i < 70; i++) { const v = -4 + i * 8 / 69; g.lineTo(B(ideal(v)), Y(v)); } g.stroke();
+  const u = displayUnit(Math.max(...xs.map(Math.abs)), f.info.x_unit || ''); text(g, short(xs[0] * u.scale), 46, H - 5); text(g, `${short(xs.at(-1) * u.scale)} ${prettyUnit(u.unit)}`, end - 6, H - 5, 'right');
+  cap(g, [`distance from the fit (${unit})`, `off the fit (${unit})`], (46 + end) / 2, H - 5, end - 170); text(g, 'how many', (end + 12 + w - 10) / 2, H - 5, 'center');
+}
 VIEWS.resid = { name: 'Residuals', kinds: ['1d', 'tt'], hint: 'How far the points are from the fit; the line is what pure noise would give',
   paint(p, g, w, H, f) {
     const C = colours(), fit = currentResult(f), r = fit?.residuals;
     if (!r?.length) return say(g, w, H, 'Run a fit to see how its residuals are spread.');
     const bars = errorBars(f.data[f.detector], f.errorSource), scaled = bars && bars.values.length === r.length && bars.values.every((e, i) => r[i] === null || e > 0), rms = Math.sqrt(mean(r.filter(Number.isFinite).map((v) => v * v)));
-    const t = r.map((v, i) => (Number.isFinite(v) ? v / (scaled ? bars.values[i] : rms) : NaN)).filter(Number.isFinite), n = 14, step = 8 / n, bin = Array(n).fill(0);
+    const off = r.map((v, i) => (Number.isFinite(v) ? v / (scaled ? bars.values[i] : rms) : NaN)), t = off.filter(Number.isFinite), n = 14, step = 8 / n, bin = Array(n).fill(0);
     t.forEach((v) => bin[Math.max(0, Math.min(n - 1, Math.floor((v + 4) / step)))]++);
+    const xs = f.data[f.detector]?.proc?.x;
+    if (w > 480 && xs?.length === off.length) return alongX(p, g, w, H, f, { off, xs, bin, step, count: t.length, unit: scaled ? bars.name : 'rms' });
     const X = lin(-4, 4, 12, w - 12), ideal = (x) => t.length * step * Math.exp(-x * x / 2) / Math.sqrt(2 * Math.PI), top = Math.max(ideal(0), ...bin) * 1.12, Y = lin(0, top, H - 32, 8);
     bin.forEach((c, i) => { const v = p.s(`b${i}`, c, 0), x = -4 + i * step; g.fillStyle = Math.abs(x + step / 2) > 2.5 ? C.note : C.d1; g.globalAlpha = .78; g.beginPath(); g.roundRect(X(x) + 1, Y(v), X(step) - X(0) - 2, Math.max(0, Y(0) - Y(v)), 3); g.fill(); });
     g.globalAlpha = 1; line(g, Array.from({ length: 70 }, (_, i) => ideal(-4 + i * 8 / 69)), (i) => X(-4 + i * 8 / 69), Y, C.mut, 1.4);
