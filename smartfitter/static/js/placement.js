@@ -115,9 +115,21 @@ function fitNames(data, layout, auto, room) {
     shortNames(labels, max).forEach((n, i) => { plain[i].name = n + names[i][1]; });
     if (legendSize(data, layout).w <= room) return;
   }
+  // Still too wide: the results go on a line of their own, and R² goes last of all.
+  if (!names.some(([, rest]) => rest.startsWith(' — '))) return;
+  for (const keepR2 of [true, false]) {
+    for (let max = Math.max(...labels.map((n) => n.length)); max >= 12; max--) {
+      shortNames(labels, max).forEach((n, i) => { const rest = names[i][1].replace(/^ — /, '<br>'); plain[i].name = n + (keepR2 ? rest : rest.replace(/; R² = [^;<]*/, '')); });
+      if (legendSize(data, layout).w <= room) return;
+    }
+  }
 }
-// A legend entry is a file name, then perhaps its results or its detector.
-const labelParts = (name) => { const at = name.search(/ [—·] /); return at < 0 ? [name, ''] : [name.slice(0, at), name.slice(at)]; };
+// A legend entry is the run's name, then perhaps its results or its detector. A readable name has dots of its own.
+function labelParts(name) {
+  let at = name.indexOf(' — ');
+  if (at < 0) at = /_/.test(name) ? name.search(/ · /) : name.search(/ · D(etector)? ?\d/i);
+  return at < 0 ? [name, ''] : [name.slice(0, at), name.slice(at)];
+}
 // Leaves out what every file name ends in; true when that changed anything.
 function dropCommon(data, auto) {
   const plain = data.filter((t) => t.name && t.showlegend !== false && !/[<&]/.test(t.name) && !String(t.meta?.key).startsWith('detstyle:')), parts = plain.map((t) => labelParts(t.name));
@@ -125,6 +137,13 @@ function dropCommon(data, auto) {
   if (!short.some((n, i) => n !== parts[i][0])) return false;
   auto.names ||= data.map((t) => t.name ?? null);
   short.forEach((n, i) => { plain[i].name = n + parts[i][1]; });
+  return true;
+}
+
+function namesOnly(data, auto) {
+  const own = data.filter((t) => t.name && t.showlegend !== false && / — |<br>/.test(t.name)); if (!own.length) return false;
+  auto.names ||= data.map((t) => t.name ?? null);
+  for (const t of own) t.name = t.name.split(/ — |<br>/)[0];
   return true;
 }
 
@@ -155,7 +174,10 @@ export function autoPlace(fig, width, height) {
   let best = null;
   const crowded = (list) => !list.length || Math.min(...list.map((c) => c.hits)) > CROWDED;
   if (legend && crowded(L) && dropCommon(fig.data, auto)) { legend = legendSize(fig.data, layout); L = spots(); }
-  const flat = legend?.row && legend.row.w < pw ? legend.row : legend && legend.h >= height * 0.3 ? inColumns(legend.columns, pw) : null;
+  const sideways = () => (legend?.row && legend.row.w < pw ? legend.row : legend && legend.h >= height * 0.3 ? inColumns(legend.columns, pw) : null);
+  let flat = sideways();
+  // No clear place inside and too tall to go above: names only, rather than a box of results over the data.
+  if (legend && crowded(L) && (flat || legend).h >= height * 0.3 && namesOnly(fig.data, auto)) { legend = legendSize(fig.data, layout); L = spots(); flat = sideways(); }
   const above = legend && crowded(L) && (flat || legend).h < height * 0.3;
   const oneLine = results && { ...results, text: sideBySideRows(results, pw) };
   const lineSize = results && annotationSize(oneLine), resultsAbove = results && crowded(R) && lineSize.w < pw && lineSize.h < height * 0.2;

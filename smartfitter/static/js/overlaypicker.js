@@ -33,7 +33,7 @@ export function comparableRuns(f, { q = '', all = false } = {}, use = null) {
   const mine = acquisitionTime(f.info, f.path), words = q.toLowerCase().split(/\s+/).filter(Boolean);
   const every = [...new Set([...Object.keys(S.files), ...S.library.extra, ...S.overlays, ...(S.library.listing?.files || []).map((r) => r.path)])].filter((p) => use || !same(p, f.path)), finals = new Set([f.path, ...every].filter((p) => !isCheckpoint(p)).map(runFamily));
   return every.filter((p) => !isCheckpoint(p) || !finals.has(runFamily(p)) || (use ? use.has(p) : S.overlays.includes(p))).map((p) => ({ p, i: infoOf(p) }))
-    .filter(({ p, i }) => !i.error && (f.info.type ? comparable(i, f.info) : i.dim && i.dim !== 'scan2d') && (all || !f.info.type || i.type === f.info.type) && words.every((w) => `${p} ${runName(p, i)} ${typeName(i.type)}`.toLowerCase().includes(w)))
+    .filter(({ p, i }) => !i.error && (f.info.type ? comparable(i, f.info) : i.dim && (use?.maps || i.dim !== 'scan2d')) && (all || !f.info.type || i.type === f.info.type) && words.every((w) => `${p} ${runName(p, i)} ${typeName(i.type)}`.toLowerCase().includes(w)))
     .map((r) => ({ ...r, away: Math.abs(acquisitionTime(r.i, r.p) - mine), on: use ? use.has(r.p) : S.overlays.includes(r.p) })).sort((a, b) => (a.away || 0) - (b.away || 0));
 }
 // The choice itself, for the Compare tool and the small window over the plot. draw() shows it again.
@@ -48,7 +48,7 @@ export function runPicker(f, draw, own = null) {
       picture(r.p, 'pick'), h('b', {}, runName(r.p, r.i)), h('small', {}, [r.i.type !== f.info.type ? typeName(r.i.type) : '', dirname(r.p) !== folder ? folderName(basename(dirname(r.p))) : '', when(r)].filter(Boolean).join(', ')))))
       : note(v.q ? 'No run fits these words.' : 'No other run of this kind in this folder.'),
     row(runs.length > shown.length ? btn(`Show more (${runs.length - shown.length})`, () => { v.n += 24; draw(); }) : null, shown.filter((r) => !r.on).length > 1 && v.q ? btn(`Add these ${shown.filter((r) => !r.on).length}`, async () => { await use.add(shown.filter((r) => !r.on).map((r) => r.p)); draw(); }) : null),
-    switchLine('Other kinds of measurement too', v.all, (all) => { v.all = all; v.n = 12; draw(); })];
+    f.info.type ? switchLine('Other kinds of measurement too', v.all, (all) => { v.all = all; v.n = 12; draw(); }) : null];
 }
 export function openOverlayPicker(f, anchor) {
   const at = anchor?.getBoundingClientRect ? anchor : document.querySelector('.pc-pair, .pc-head') || document.body;

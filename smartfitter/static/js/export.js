@@ -44,7 +44,7 @@ export function composeSvg(panels, W, H) {
   const parts = panels.map((p) => {
     const inner = p.svg.replace(/^<\?xml[^>]*>/, '').replace(/<svg\b([^>]*)>/, (_, attrs) =>
       `<svg${attrs.replace(/\s+(?:x|y|width|height)=("[^"]*"|'[^']*')/g, '')} x="${p.x}" y="${p.y}" width="${p.w}" height="${p.h}">`);
-    const label = p.label ? `<text x="${p.x + 4}" y="${p.y + 16}" font-family="Arial" font-weight="bold" font-size="${p.labelSize || 16}">${p.label}</text>` : '';
+    const label = p.label ? `<text x="${p.x + 2}" y="${p.y + Math.round(0.95 * (p.labelSize || 16))}" font-family="${p.labelFont || 'Arial'}" font-weight="bold" font-size="${p.labelSize || 16}">${p.label}</text>` : '';
     return inner + label;
   });
   return `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}"><rect width="100%" height="100%" fill="white"/>${parts.join('')}</svg>`;

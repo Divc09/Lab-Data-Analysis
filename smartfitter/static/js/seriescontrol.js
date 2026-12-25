@@ -1,6 +1,7 @@
 // Main Analyze comparison controls; presentation belongs to the primary plot, not the source files.
-import { S, emit, commit, comparable, detLabel, syncOverlay, currentResult, byAcquisition } from './state.js';
-import { h, clone, toast, fmt } from './util.js';
+import { S, emit, commit, comparable, detLabel, syncOverlay, currentResult, byAcquisition, acquisitionTime } from './state.js';
+import { runName } from './names.js';
+import { h, clone, toast, fmt, fmtStamp } from './util.js';
 import { SERIES_SCALES, paletteColors, cycleColor, rampColor, baseStyle, resultLines, openRange } from './plotstyle.js';
 import { displayValue, unitScale, parameterUnit } from './unitdisplay.js';
 
@@ -12,6 +13,13 @@ export function comparisonFiles(f) {
   const paths = byAcquisition([f.path, ...S.overlays.filter((p) => p !== f.path && S.files[p] && comparable(S.files[p].info, f.info))]);
   const order = f.style.fileOrder || [], fallback = new Map(paths.map((p, i) => [p, i]));
   return paths.sort((a, b) => (order.includes(a) ? order.indexOf(a) : order.length + fallback.get(a)) - (order.includes(b) ? order.indexOf(b) : order.length + fallback.get(b))).map((p) => p === f.path ? f : S.files[p]);
+}
+// The name in legends, on the screen and in what is saved: what the run is, or its file name if names are shown that way.
+// Two runs that read the same are told apart by their time.
+function givenName(f, o) {
+  const stem = o.info.name.replace(/\.mat$/i, ''); if (S.ui?.fileNames !== 'short') return stem;
+  const name = runName(o.path, o.info), twin = comparisonFiles(f).some((x) => x !== o && runName(x.path, x.info) === name), t = twin ? acquisitionTime(o.info, o.path) : NaN;
+  return !twin ? name : Number.isFinite(t) ? `${name}, ${fmtStamp(t / 1000).slice(5, 16)}` : stem;
 }
 export function filePresentation(f, o) {
   const st = baseStyle(f.style), primary = o.path === f.path;
@@ -28,7 +36,7 @@ export function filePresentation(f, o) {
   const display = primary ? 'follow' : cfg.display || (cfg.err !== undefined ? 'own' : 'follow');
   const layers = display === 'own' ? { err: cfg.err || 'none', smooth: !!cfg.smooth, iter: !!cfg.iter }
     : { err: f.layers.band ? (f.errorMode === 'bars' ? 'bars' : 'band') : 'none', smooth: !!f.layers.smooth, iter: !!f.layers.iter };
-  return { label: o.info.name.replace(/\.mat$/i, ''), color,
+  return { label: givenName(f, o), color,
     marker: primary ? 'circle' : ['diamond', 'square', 'triangle-up', 'cross', 'x', 'triangle-down'][slot % 6],
     mode: f.styleMode === 'pts' ? 'markers' : f.styleMode === 'line' ? 'lines' : 'lines+markers',
     dash: primary || scale ? 'solid' : ['solid', 'dot', 'dashdot', 'longdash'][Math.floor(slot / colors.length) % 4], fitDash: 'dash',
