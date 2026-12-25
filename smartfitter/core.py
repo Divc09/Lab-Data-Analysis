@@ -61,7 +61,7 @@ from nvfit.ramsey import fit_ramsey_physics_first
 from nvfit.scan_spots import SpotFit, detect_fluorescent_spots, match_offset, pixel_noise
 from nvfit import planning, pro_batch
 
-from .files import publish, write_file
+from .files import patiently, publish, write_file, write_own
 from .params import param_meta
 
 
@@ -235,12 +235,18 @@ DEFAULT_SETTINGS: dict[str, Any] = {
 }
 
 
-def load_settings() -> dict[str, Any]:
+def load_settings(before_saving: bool = False) -> dict[str, Any]:
     data = dict(DEFAULT_SETTINGS)
     try:
-        data.update(json.loads(SETTINGS_PATH.read_text(encoding="utf-8")))
-    except Exception:
-        pass
+        data.update(json.loads(patiently(lambda: SETTINGS_PATH.read_text(encoding="utf-8"))))
+    except OSError as exc:
+        if before_saving and not isinstance(exc, FileNotFoundError):
+            raise  # saving now would put the defaults over settings that are only held for a moment
+    except (ValueError, TypeError):  # damaged: start fresh, but keep what was there
+        try:
+            os.replace(SETTINGS_PATH, SETTINGS_PATH.with_name("settings.damaged.json"))
+        except OSError:
+            pass
     return data
 
 
@@ -249,12 +255,9 @@ _SETTINGS_LOCK = threading.RLock()
 
 def save_settings(patch: dict[str, Any]) -> dict[str, Any]:
     with _SETTINGS_LOCK:
-        data = load_settings()
+        data = load_settings(before_saving=True)
         data.update(patch or {})
-        SETTINGS_DIR.mkdir(parents=True, exist_ok=True)
-        tmp = SETTINGS_PATH.with_suffix(".tmp")
-        tmp.write_text(json.dumps(clean(data), indent=2), encoding="utf-8")
-        os.replace(tmp, SETTINGS_PATH)
+        write_own(SETTINGS_PATH, json.dumps(clean(data), indent=2))
         return data
 
 
@@ -563,11 +566,7 @@ class Workspace:
             if not self._disk_dirty or self._disk is None or time.monotonic() - self._disk_saved < min_interval:
                 return
             try:
-                SETTINGS_DIR.mkdir(parents=True, exist_ok=True)
-                path = SETTINGS_DIR / PEEK_CACHE_NAME
-                tmp = path.with_suffix(".tmp")
-                tmp.write_text(json.dumps(self._disk), encoding="utf-8")
-                os.replace(tmp, path)
+                write_file(SETTINGS_DIR / PEEK_CACHE_NAME, json.dumps(self._disk))
                 self._disk_dirty = False
             except Exception:
                 pass

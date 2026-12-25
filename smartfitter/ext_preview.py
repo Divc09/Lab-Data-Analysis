@@ -11,6 +11,7 @@ from pathlib import Path
 import numpy as np
 
 from . import core
+from .files import write_file
 
 VERSION = 2  # raise it when the pictures change, so stored ones are made again
 MAX_KEPT = 6000
@@ -38,10 +39,7 @@ def _save() -> None:
         while len(kept) > MAX_KEPT:
             kept.pop(next(iter(kept)))
         try:
-            _path.parent.mkdir(parents=True, exist_ok=True)
-            tmp = _path.with_suffix(".tmp")
-            tmp.write_text(json.dumps(kept, separators=(",", ":")), encoding="utf-8")
-            os.replace(tmp, _path)
+            write_file(_path, json.dumps(kept, separators=(",", ":")))
         except OSError:
             pass  # a picture that cannot be kept is made again next time
 

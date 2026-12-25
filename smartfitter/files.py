@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import time
 import uuid
 from pathlib import Path
 
@@ -65,3 +66,22 @@ def write_file(path: str | Path, data: bytes | str) -> Path:
     finally:
         temporary.unlink(missing_ok=True)
     return target
+
+
+def patiently(do, seconds: float = 1.0):
+    """Do it again for a moment while Windows says another program has the file: a second SmartFitter window, or a sync."""
+    until = time.monotonic() + seconds
+    while True:
+        try:
+            return do()
+        except OSError as exc:
+            if not isinstance(exc, (PermissionError, FileInUse)):
+                raise
+        if time.monotonic() >= until:
+            return do()
+        time.sleep(0.02)
+
+
+def write_own(path: Path, text: str) -> None:
+    """The app's own small files (settings, kept pictures), which two open windows may write at the same time."""
+    patiently(lambda: write_file(path, text))
