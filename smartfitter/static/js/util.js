@@ -209,6 +209,11 @@ export function input(value, onCommit, props = {}) {
 export const isCheckpoint = (name) => /__?checkpoint\d*(\.mat)?$/i.test(name);
 // One key per run: a checkpoint carries the start time of its finished run (same in all 29 December pairs); older files go by name.
 export const runKey = (path, info) => (Number.isFinite(info?.started) ? `@${Math.round(info.started)}` : runFamily(path));
+// Of runs that read the same: null when only its own checkpoints share the name, 'checkpoint' for such a checkpoint, else ''.
+export function twinWord(path, info, twins) {
+  const key = runKey(path, info), mine = twins.filter((o) => runKey(o.path, o.info) === key);
+  return isCheckpoint(path) && mine.some((o) => !isCheckpoint(o.path)) ? 'checkpoint' : twins.length && mine.length === twins.length && twins.every((o) => isCheckpoint(o.path)) ? null : '';
+}
 export const runFamily = (name) => basename(name).replace(/\.mat$/i, '').replace(/__?checkpoint\d*$/i, '').toLowerCase();
 
 // Type names as shown; the others read well as they are.

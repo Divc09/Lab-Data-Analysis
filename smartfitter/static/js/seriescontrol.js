@@ -1,7 +1,7 @@
 // Main Analyze comparison controls; presentation belongs to the primary plot, not the source files.
 import { S, emit, commit, comparable, detLabel, syncOverlay, currentResult, byAcquisition, acquisitionTime } from './state.js';
 import { runName } from './names.js';
-import { h, clone, toast, fmt, fmtStamp } from './util.js';
+import { h, clone, toast, fmt, fmtStamp, twinWord } from './util.js';
 import { SERIES_SCALES, paletteColors, cycleColor, rampColor, baseStyle, resultLines, openRange } from './plotstyle.js';
 import { displayValue, unitScale, parameterUnit } from './unitdisplay.js';
 
@@ -15,11 +15,11 @@ export function comparisonFiles(f) {
   return paths.sort((a, b) => (order.includes(a) ? order.indexOf(a) : order.length + fallback.get(a)) - (order.includes(b) ? order.indexOf(b) : order.length + fallback.get(b))).map((p) => p === f.path ? f : S.files[p]);
 }
 // The name in legends, on the screen and in what is saved: what the run is, or its file name if names are shown that way.
-// Two runs that read the same are told apart by their time.
+// Two runs that read the same are told apart by their time, a finished run and its checkpoint by that word.
 function givenName(f, o) {
   const stem = o.info.name.replace(/\.mat$/i, ''); if (S.ui?.fileNames !== 'short') return stem;
-  const name = runName(o.path, o.info), twin = comparisonFiles(f).some((x) => x.path !== o.path && runName(x.path, x.info) === name), t = twin ? acquisitionTime(o.info, o.path) : NaN;
-  return !twin ? name : Number.isFinite(t) ? `${name}, ${fmtStamp(t / 1000).slice(5, 16)}` : stem;
+  const name = runName(o.path, o.info), twins = comparisonFiles(f).filter((x) => x.path !== o.path && runName(x.path, x.info) === name), word = twins.length ? twinWord(o.path, o.info, twins) : null, t = acquisitionTime(o.info, o.path);
+  return word === null ? name : word ? `${name}, ${word}` : Number.isFinite(t) ? `${name}, ${fmtStamp(t / 1000).slice(5, 16)}` : stem;
 }
 export function filePresentation(f, o) {
   const st = baseStyle(f.style), primary = o.path === f.path;
@@ -143,10 +143,12 @@ export async function fitSeries(f, o, { recordUndo = true, robust, quiet = false
   if (o !== f) f.display.overlayFits = true;
   emit();
 }
-export async function fitAllSeries(f, { robust } = {}) {
+export const unfitted = (files) => files.filter((o) => !currentResult(o) && !fewPoints(o));
+// left: only those without a fit that still holds
+export async function fitAllSeries(f, { robust, left = false } = {}) {
   if (f.compareFitting) return;
   commit('fit all compared files'); f.compareFitting = true; emit();
-  const files = comparisonFiles(f), count = {};
+  const files = left ? unfitted(comparisonFiles(f)) : comparisonFiles(f), count = {};
   try {
     for (const o of files) {
       try {

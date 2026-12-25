@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+import os
+from pathlib import Path
+
 from . import core
+from .ext_days import FOLDERS_MAX, neighbours
 
 from nvfit.autofind import AutoFindStore
 
@@ -19,6 +23,35 @@ def _store(ws):
 @core.plain_endpoint
 def autofind_discover(ws, path):
     return clean(_store(ws).discover(path))
+
+
+@core.plain_endpoint
+def autofind_near(ws, folders):
+    """Which of the folders in use and of their neighbours hold searches, there or one level inside; the newest first.
+
+    Opens no file. The search with the largest log stands for its folder: it went on longest.
+    """
+    seen, found = set(), {}
+    todo = [(p, p, 1) for f in folders[:12] for p in neighbours(Path(f))]
+    for top, folder, deeper in todo:
+        key = os.path.normcase(str(folder))
+        if key in seen or len(seen) > 8 * FOLDERS_MAX:
+            continue
+        seen.add(key)
+        try:
+            entries = list(os.scandir(folder))
+        except OSError:
+            continue
+        for e in entries:
+            low = e.name.lower()
+            if deeper and e.is_dir() and not low.startswith((".", "__")):
+                todo.append((top, Path(e.path), deeper - 1))
+            # RH_*_log.mat are logs of re-honing, not of a search
+            elif low.endswith("_log.mat") and not low.startswith("rh_"):
+                st = e.stat()
+                found.setdefault(str(top), []).append((st.st_mtime, st.st_size, e.path))
+    return sorted(({"folder": top, "name": Path(top).name, "n": len(logs), "first": min(logs)[0], "last": max(logs)[0], "source": max(logs, key=lambda q: q[1])[2]}
+                   for top, logs in found.items()), key=lambda r: -r["last"])
 
 
 @core.plain_endpoint

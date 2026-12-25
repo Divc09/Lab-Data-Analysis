@@ -1,10 +1,11 @@
 // The AutoFind page: a particle search on one map. Play it through, pick a spot it looked at, and see below what it saw there.
 import { S, emit } from './state.js';
-import { h, icon, fmt, basename } from './util.js';
+import { h, icon, fmt, fmtDate, basename } from './util.js';
 import { btn, iconBtn, pick, list, line, switchLine, toggle, note, care, row, gap, table, facts, doing, more, menuAt, part } from './ui.js';
 import { pageSide, pageDock, sheet, nothing, plotHost, drawPlot } from './pageframe.js';
 import { big } from './resultcard.js';
 import { picture } from './previews.js';
+import { folderName } from './names.js';
 import { renderImage, copyImage, copyText } from './export.js';
 import * as P from './searchplots.js';
 import * as K from './searchset.js';
@@ -118,11 +119,11 @@ function spotsTool(spots) {
 }
 
 // ---------------------------------------------------------------- Searches
-function sketch(source) {
+function sketch(source, dot = 1) {
   const s = K.sketches.get(source); if (!s?.tiles.length) return h('span', { class: 'a-sketch' });
   const xs = s.tiles.flatMap((t) => [t[0], t[1]]).concat(s.pins.map((p) => p[0])), ys = s.tiles.flatMap((t) => [t[2], t[3]]).concat(s.pins.map((p) => p[1])), x0 = Math.min(...xs), y1 = Math.max(...ys), w = Math.max(...xs) - x0 || 1, t = y1 - Math.min(...ys) || 1, k = Math.min(60 / w, 40 / t), X = (v) => ((60 - w * k) / 2 + (v - x0) * k + 3).toFixed(1), Y = (v) => ((40 - t * k) / 2 + (y1 - v) * k + 3).toFixed(1);
   const el = h('span', { class: 'a-sketch', 'aria-hidden': 'true' });
-  el.innerHTML = `<svg viewBox="0 0 66 46"><g>${s.tiles.map(([a, b, c, d]) => `<rect x="${X(a)}" y="${Y(d)}" width="${((b - a) * k).toFixed(1)}" height="${((d - c) * k).toFixed(1)}"/>`).join('')}</g>${s.pins.toSorted((a) => (a[2] === 'sure' ? 1 : -1)).map(([x, y, st]) => `<circle class="is-${st}" cx="${X(x)}" cy="${Y(y)}" r="${st === 'sure' ? 2.6 : 1.4}"/>`).join('')}</svg>`;
+  el.innerHTML = `<svg viewBox="0 0 66 46"><g>${s.tiles.map(([a, b, c, d]) => `<rect x="${X(a)}" y="${Y(d)}" width="${((b - a) * k).toFixed(1)}" height="${((d - c) * k).toFixed(1)}"/>`).join('')}</g>${s.pins.toSorted((a) => (a[2] === 'sure' ? 1 : -1)).map(([x, y, st]) => `<circle class="is-${st}" cx="${X(x)}" cy="${Y(y)}" r="${(st === 'sure' ? 2.6 : 1.4) * dot}"/>`).join('')}</svg>`;
   return el;
 }
 function runsTool() {
@@ -203,10 +204,15 @@ function togetherDock(dock) {
 }
 
 // ---------------------------------------------------------------- nothing open yet
+// A folder with searches: where the longest of them went.
+const nearCard = (r) => h('button', { type: 'button', class: 'a-near', title: r.folder, onclick: () => K.discover(r.folder, r.source) }, sketch(r.source, .55), h('b', {}, folderName(r.name)),
+  h('small', {}, `${K.plural(r.n, 'search').replace('searchs', 'searches')}, ${fmtDate(r.first)}${fmtDate(r.first) === fmtDate(r.last) ? '' : ` – ${fmtDate(r.last)}`}`));
 function welcome(main, side, dock) {
   const folder = ST.root || S.library.folder || '', looked = ST.looked !== null && !ST.busy;
+  if (looked) queueMicrotask(K.lookAround); const near = ST.near.filter((r) => r.folder !== ST.root);
   main.replaceChildren(sheet({ title: 'AutoFind', body: nothing('See what a particle search did', 'Where it looked, what it looked at more closely, and which particles it kept, from its log and its scans.',
     ST.busy ? note(`${ST.busy} in ${basename(folder)}…`) : null, looked && !ST.runs.length ? care(ST.errors[0] || `There is no search in ${basename(folder) || 'this folder'}.`) : null,
-    row(doing('Choose a folder…', false, K.browse, { kind: 'main', disabled: !!ST.busy, title: 'One search, or a folder that holds several' }), S.library.folder && S.library.folder !== ST.root && looked ? btn(`Look in ${basename(S.library.folder)}`, () => K.discover(S.library.folder)) : null, gap())) }));
+    row(doing('Choose a folder…', false, K.browse, { kind: 'main', disabled: !!ST.busy, title: 'One search, or a folder that holds several' }), S.library.folder && S.library.folder !== ST.root && looked ? btn(`Look in ${basename(S.library.folder)}`, () => K.discover(S.library.folder)) : null, gap()),
+    looked && near.length ? h('div', { class: 'p-choose' }, h('h2', {}, 'Searches so far'), h('div', { class: 'a-nears' }, near.map(nearCard))) : null) }));
   dock.replaceChildren(); side.replaceChildren();
 }

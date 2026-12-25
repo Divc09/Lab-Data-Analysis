@@ -3,7 +3,7 @@ import { call } from './api.js';
 import { S, emit, comparable, addOverlay, removeOverlay, commit, acquisitionTime, active } from './state.js';
 import { h, icon, basename, dirname, toast, typeName, fmtDate, isCheckpoint, runFamily } from './util.js';
 import { btn, switchLine, note, row, gap, pop } from './ui.js';
-import { runName, folderName } from './names.js';
+import { runName, runKind, folderName } from './names.js';
 import { picture } from './previews.js';
 
 const same = (a, b) => a.replaceAll('/', '\\').toLowerCase() === b.replaceAll('/', '\\').toLowerCase();
@@ -38,14 +38,16 @@ export function comparableRuns(f, { q = '', all = false } = {}, use = null) {
 }
 // The choice itself, for the Compare tool and the small window over the plot. draw() shows it again.
 export function runPicker(f, draw, own = null) {
-  const use = own || onPlot(f), v = viewOf(f), runs = comparableRuns(f, v, own), shown = runs.slice(0, v.n), folder = dirname(f.path);
+  const use = own || onPlot(f), v = viewOf(f), runs = comparableRuns(f, v, own), shown = runs.slice(0, v.n);
+  const count = {}; for (const r of shown) count[dirname(r.p)] = (count[dirname(r.p)] || 0) + 1;
+  const most = Object.keys(count).sort((a, b) => count[b] - count[a])[0]; // only runs from elsewhere say where they are
   learn((S.library.listing?.files || []).map((r) => r.path).slice(0, 400)).then(() => { if (!v.learned) { v.learned = true; draw(); } }).catch(() => {});
   const when = (r) => { const t = acquisitionTime(r.i, r.p); return Number.isFinite(t) ? `${fmtDate(t / 1000)} ${new Date(t).toTimeString().slice(0, 5)}` : ''; };
   const flip = async (r) => { if (v.busy) return; if (r.on) use.remove(r.p); else await use.add([r.p]); draw(); };
   const find = h('label', { class: 'u-find-in' }, icon('search', 14), h('input', { type: 'search', placeholder: 'Find a run', value: v.q, 'aria-label': 'Find a run to compare', oninput: (e) => { v.q = e.target.value; v.n = 12; draw(); } }));
   return [row(find, btn('From disk…', async () => { await browseOverlays(f, use); draw(); })),
     shown.length ? h('div', { class: 't-runs', role: 'listbox', 'aria-multiselectable': 'true', 'aria-label': 'Runs to compare' }, shown.map((r) => h('button', { type: 'button', role: 'option', 'aria-selected': String(r.on), class: r.on ? 'on' : '', title: `${r.p}\n${when(r)}`, onclick: () => flip(r) },
-      picture(r.p, 'pick'), h('b', {}, runName(r.p, r.i)), h('small', {}, [r.i.type !== f.info.type ? typeName(r.i.type) : '', dirname(r.p) !== folder ? folderName(basename(dirname(r.p))) : '', when(r)].filter(Boolean).join(', ')))))
+      picture(r.p, 'pick'), h('b', {}, runName(r.p, r.i)), h('small', {}, [r.i.type !== f.info.type && !runKind(r.i) ? typeName(r.i.type) : '', dirname(r.p) !== most ? folderName(basename(dirname(r.p))) : '', when(r)].filter(Boolean).join(', ')))))
       : note(v.q ? 'No run fits these words.' : 'No other run of this kind in this folder.'),
     row(runs.length > shown.length ? btn(`Show more (${runs.length - shown.length})`, () => { v.n += 24; draw(); }) : null, shown.filter((r) => !r.on).length > 1 && v.q ? btn(`Add these ${shown.filter((r) => !r.on).length}`, async () => { await use.add(shown.filter((r) => !r.on).map((r) => r.p)); draw(); }) : null),
     f.info.type ? switchLine('Other kinds of measurement too', v.all, (all) => { v.all = all; v.n = 12; draw(); }) : null];

@@ -1,6 +1,6 @@
 // The Figure page: several plots on one slide or paper figure, at true size. What stands on the page is what is saved.
-import { S, emit, active, commitFigure, openFile } from './state.js';
-import { h, basename } from './util.js';
+import { S, emit, active, commitFigure, openFile, acquisitionTime } from './state.js';
+import { h, basename, fmtDate, fmtTime } from './util.js';
 import { btn, iconBtn, pick, list, line, cards, typed, note, care, row, more, actions, menuAt, pop } from './ui.js';
 import { pageSide, sheet, nothing, showTool } from './pageframe.js';
 import { big } from './resultcard.js';
@@ -103,11 +103,12 @@ function plotsTool() {
     note(f.panels.length > 1 ? 'Drag to change the order, here or on the page; double-click one there to open it. A plot follows its run: change the fit or the look in Analyze and it changes here.' : 'The plot follows its run: change the fit or the look in Analyze and it changes here.'),
     row(btn('Add plots', () => showTool('figure', 'add'), { kind: 'line', ic: 'plus' }), btn('Empty the page', () => { commitFigure('clear figure panels'); f.panels = []; emit(); }, { kind: 'risk' }))];
 }
+const started = (p) => { const t = acquisitionTime(S.files[p.path].info, p.path); return Number.isFinite(t) ? `${fmtDate(t / 1000)}, ${fmtTime(t / 1000)}` : 'follows its run'; };
 function plotLine(p, i, g) {
-  const open = p.id === chosen, live = !!S.files[p.path], old = isOld(p), state = kept(p) ? 'from Compare, kept as it was' : !live ? 'the run is closed, kept as it was' : !p.frozen ? 'follows its run' : old ? 'kept; the run has changed since' : 'kept as it was';
+  const open = p.id === chosen, live = !!S.files[p.path], old = isOld(p), state = kept(p) ? 'from Compare, kept as it was' : !live ? 'the run is closed, kept as it was' : !p.frozen ? started(p) : old ? 'kept; the run has changed since' : 'kept as it was';
   const edge = (on) => () => hosts.get(p.id)?.classList.toggle('lit', on);
   return h('div', { class: `f-line ${open ? 'open' : ''}`, onmouseenter: edge(true), onmouseleave: edge(false) },
-    h('div', { class: 'c-run', draggable: 'true', ...drag(i) }, h('button', { type: 'button', class: 'c-text f-pick', 'aria-expanded': String(open), title: p.path, onclick: () => choose(p.id) }, h('img', { 'data-panel': p.id, src: p.thumb, alt: '' }), h('span', {}, h('b', {}, [F.label(i), nameOf(p)].filter(Boolean).join('  ')), h('small', { class: old ? 'warn' : '' }, state))),
+    h('div', { class: 'c-run', draggable: 'true', ...drag(i) }, h('button', { type: 'button', class: 'c-text f-pick', 'aria-expanded': String(open), title: p.path, onclick: () => choose(p.id) }, h('img', { 'data-panel': p.id, src: p.thumb, alt: '' }), h('span', {}, h('b', {}, F.label(i) ? h('i', { class: 'f-abc' }, F.label(i)) : null, nameOf(p)), h('small', { class: old ? 'warn' : '' }, state))),
       iconBtn('dots', `More for ${nameOf(p)}`, (e) => pop(e.currentTarget, `f:${p.id}`, () => actions(things(p, i)), { end: true }), { size: 15 })),
     open ? h('div', { class: 'e-set' }, line('Title', typed(p.title, (v) => { commitFigure('panel title'); p.title = v; emit(); }, { placeholder: 'none', width: 190, 'aria-label': 'Title above the plot' })),
       g.cols > 1 ? line('Width', pick(Array.from({ length: g.cols }, (_q, k) => [k + 1, k ? `${k + 1} columns` : '1 column']), g.spans[i], (v) => widen(i, v)), { title: p.span ? '' : 'Chosen by itself so that the page has no hole' }) : null,

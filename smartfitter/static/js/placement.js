@@ -140,15 +140,20 @@ function dropCommon(data, auto) {
   return true;
 }
 
-function namesOnly(data, auto) {
+// Every entry as the name of its run alone: whole again, then without what all of them share, then cut to the room there is.
+function namesOnly(data, layout, auto, room) {
   const own = data.filter((t) => t.name && t.showlegend !== false && / — |<br>/.test(t.name)); if (!own.length) return false;
   auto.names ||= data.map((t) => t.name ?? null);
-  for (const t of own) t.name = t.name.split(/ — |<br>/)[0];
+  for (const t of own) t.name = labelParts(auto.names[data.indexOf(t)])[0];
+  dropCommon(own, { names: [] });
+  const whole = own.map((t) => t.name);
+  for (let max = Math.max(...whole.map((n) => n.length)) - 1; max >= 12 && legendSize(data, layout).w > room; max--) shortNames(whole, max).forEach((n, i) => { own[i].name = n; });
   return true;
 }
 
 // A box that cannot avoid the data inside the axes goes in a strip above them (results side by side, in as many rows as they need).
-const CROWDED = 1.5;
+// In a small panel the strip may take more of the height than elsewhere, because the other choice is a box over the curves.
+const CROWDED = 1.5, STRIP = 0.42;
 
 export function autoPlace(fig, width, height) {
   const layout = fig?.layout, auto = layout?.meta?.auto;
@@ -177,8 +182,8 @@ export function autoPlace(fig, width, height) {
   const sideways = () => (legend?.row && legend.row.w < pw ? legend.row : legend && legend.h >= height * 0.3 ? inColumns(legend.columns, pw) : null);
   let flat = sideways();
   // No clear place inside and too tall to go above: names only, rather than a box of results over the data.
-  if (legend && crowded(L) && (flat || legend).h >= height * 0.3 && namesOnly(fig.data, auto)) { legend = legendSize(fig.data, layout); L = spots(); flat = sideways(); }
-  const above = legend && crowded(L) && (flat || legend).h < height * 0.3;
+  if (legend && crowded(L) && (flat || legend).h >= height * 0.3 && namesOnly(fig.data, layout, auto, pw - 16)) { legend = legendSize(fig.data, layout); L = spots(); flat = sideways(); }
+  const above = legend && crowded(L) && (flat || legend).h < height * STRIP;
   const oneLine = results && { ...results, text: sideBySideRows(results, pw) };
   const lineSize = results && annotationSize(oneLine), resultsAbove = results && crowded(R) && lineSize.w < pw && lineSize.h < height * 0.2;
   if (above || resultsAbove) {

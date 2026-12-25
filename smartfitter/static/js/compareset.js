@@ -5,7 +5,7 @@ import { S, emit, commit, sampleSelection, detLabel, compareFile, addCompareItem
 import { comparisonFiles, seriesDetector, filePresentation, fewPoints } from './seriescontrol.js';
 import { crowdsAtStart, finiteExtent, maxAbs } from './numeric.js';
 import { modelName, modelEquation } from './modelinfo.js';
-import { fmt, toast, basename, trendStats, fmtTime, fmtDate, fmtStamp, clone, throughZero, shortNames, runKey } from './util.js';
+import { fmt, toast, basename, trendStats, fmtTime, fmtDate, fmtStamp, clone, throughZero, shortNames, isCheckpoint, runKey, twinWord } from './util.js';
 import { PALETTES, cycleColor, MODE_LABEL, resultLines, lopsided, unevenError } from './plotstyle.js';
 import { varyingSettings, sweptSetting, settingValue, settingTitle, isRfField, rfFields } from './trendsettings.js';
 import { doseSettings } from './lightdose.js';
@@ -83,7 +83,7 @@ export const compareSignature = (id) => {
   const f = compareFile(id);
   return f ? envelopeFor(f, f.detector, compareSpec(f)).signature : '';
 };
-export const gfSignature = () => JSON.stringify(visibleSet().map((id) => compareSignature(id)));
+export const gfSignature = () => JSON.stringify(fitSet().map((id) => compareSignature(id)));
 
 
 export const GF_MODELS = {
@@ -97,7 +97,13 @@ export const GF_TYPE = { SpinEcho: 'Echo', RamseySimple: 'Ramsey', RabiCosine: '
 export const gfModel = (m) => m.replace('T1Norm', 'T1Decay');
 export const gfLabel = (m) => `${GF_TYPE[m] || 'T1'}: ${modelName(gfModel(m)).toLowerCase().replace('lorentzian', 'Lorentzian').replace('gaussian peaks', 'Gaussian peak')}`;
 export const visibleSet = () => C().set.filter((p) => compareFile(p) && !C().hidden.includes(p));
-export const gfKey = () => visibleSet().join('|');
+// A checkpoint holds the first iterations of its run: where the finished file is there too, that run would count twice.
+export function repeated(ids) {
+  const run = (p) => runKey(itemPath(p), S.files[itemPath(p)]?.info), done = new Set(ids.filter((p) => !isCheckpoint(itemPath(p))).map(run));
+  return ids.filter((p) => isCheckpoint(itemPath(p)) && done.has(run(p)));
+}
+export const fitSet = () => { const all = visibleSet(), again = repeated(all); return all.filter((p) => !again.includes(p)); };
+export const gfKey = () => fitSet().join('|');
 
 export function colorFor(i) { return cycleColor(PALETTES.lab, i); }
 
@@ -301,7 +307,7 @@ export function globalTable(res) {
 }
 
 export async function runGlobal() {
-  const c = C(), vis = visibleSet();
+  const c = C(), vis = fitSet();
   const signature = gfSignature();
   const items = vis.map((p) => ({ path: itemPath(p), detector: compareFile(p).detector, mode: compareFile(p).mode, proc: compareFile(p).proc }));
   c.gfBusy = true; emit();
@@ -351,8 +357,8 @@ export const trendStatus = (p) => (fitFree(C().param) ? undefined : statusOf(p))
 // Points that count in the mean and the line: the ones picked by hand, else every fit that did not fail.
 export function countedPoints(pts, picked, status) {
   if (picked) return pts.filter((q) => picked.includes(q.p));
-  const good = pts.filter((q) => status(q.p) !== 'FAIL');
-  return good.length ? good : pts;
+  const once = pts.filter((q) => !q.again), good = once.filter((q) => status(q.p) !== 'FAIL');
+  return good.length ? good : once.length ? once : pts;
 }
 export const trendLabel = () => `${C().param ? valueName(C().param) : ''}${C().trendUnit ? ` [${C().trendUnit}]` : ''}`;
 
@@ -388,9 +394,10 @@ export async function saveCsv(pts) {
   toast('Saved trend table', 'ok');
 }
 
-export async function fitAll() {
-  const c = C();
-  const set = c.set.filter((p) => compareFile(p));
+// left: only the runs without a fit that still holds
+export const unfitted = (set) => set.filter((p) => !freshResult(p) && !fewPoints(compareFile(p)));
+export async function fitAll({ left = false } = {}) {
+  const c = C(), all = c.set.filter((p) => compareFile(p)), set = left ? unfitted(all) : all;
   for (const [i, p] of set.entries()) {
     const f = compareFile(p);
     c.fitting = `${i + 1}/${set.length}`; emit();
@@ -457,26 +464,25 @@ export function trendNow(set) {
   // Over a sweep of the laser power the question is how bright it gets, not how much each trace changes.
   if (traces && !c.paramPicked && keys.includes('tt_level') && /^laser\w*[Pp]ower/.test(c.against === 'meta' ? c.metaKey : '')) c.param = 'tt_level';
   const native = trendNativeUnit(fitted, c.param), otherUnit = [];
-  const raw = fitted.map((p) => { const q = values.get(p)[c.param] || {}, k = unitScale(trendNativeUnit([p], c.param), native); if (k === null) { otherUnit.push(itemLabel(p)); return null; }
+  const raw = fitted.map((p) => { const q = values.get(p)[c.param]; if (!q) return null; const k = unitScale(trendNativeUnit([p], c.param), native); if (k === null) { otherUnit.push(p); return null; }
     return { p, x: xValue(p, set.indexOf(p)), v: q.v * k, e: Number.isFinite(q.e) ? q.e * Math.abs(k) : q.e, r: scaleRange(q.r, k) }; }).filter((q) => q && Number.isFinite(q.x) && Number.isFinite(q.v));
   const du = displayUnit(maxAbs(raw.map((q) => q.v)), native);
   c.trendUnit = prettyUnit(du.unit);
-  const pts = raw.map((q) => ({ ...q, v: q.v * du.scale, e: Number.isFinite(q.e) ? q.e * du.scale : q.e, r: scaleRange(q.r, du.scale) }));
+  const again = repeated(raw.map((q) => q.p));
+  const pts = raw.map((q) => ({ ...q, again: again.includes(q.p), v: q.v * du.scale, e: Number.isFinite(q.e) ? q.e * du.scale : q.e, r: scaleRange(q.r, du.scale) }));
   const sel = countedPoints(pts, c.sel, trendStatus), bars = sel.map(statBars), xs = sel.map((q) => q.x), vs = sel.map((q) => q.v);
   const stats = sel.length > 1 ? trendStats(xs, vs, bars, c.trendWeighted !== false) : null, zero = stats && isRabiRate() ? throughZero(xs, vs, bars) : null;
   // The level above the 488-off level starts from zero, so against the laser power it can be read as a saturation curve.
   const curved = c.param === 'tt_level' && c.against === 'meta' && /^laser\w*[Pp]ower/.test(c.metaKey || '') && sel.length > 3, sat = curved && c.trendCurve !== 'line' ? fitSaturation(xs, vs) : null;
   const peak = stats && !zero && !sat && !curved && c.against !== 'time' && c.trendCurve !== 'line' ? fitPeak(xs, vs, c.trendWeighted !== false ? bars : []) : null;
-  // A checkpoint holds its final run's first iterations: both in one trend would count that run twice.
-  const family = (p) => runKey(itemPath(p), S.files[itemPath(p)]?.info);
-  const twice = pts.filter((q, i) => pts.some((o, j) => j !== i && family(o.p) === family(q.p) && itemPath(o.p) !== itemPath(q.p)));
-  return { keys, settings, pts, sel, stats, zero, curved, sat, peak, reg: stats && stats.slope !== null && !sat?.saturates && !peak?.found ? stats : null, otherUnit, twice: [...new Set(twice.map((q) => basename(itemPath(q.p))))], left: c.sel ? 0 : pts.length - sel.length };
+  return { keys, settings, pts, sel, stats, zero, curved, sat, peak, reg: stats && stats.slope !== null && !sat?.saturates && !peak?.found ? stats : null, otherUnit, twice: c.sel ? 0 : pts.filter((q) => q.again && !sel.includes(q)).length, left: c.sel ? 0 : pts.filter((q) => !q.again && !sel.includes(q)).length };
 }
 // Names for the window: what the run is, and its start or detector where two would read the same.
 export function namesOf(ids) {
   const files = ids.map(compareFile), one = files.map((f, i) => (!f || S.ui.fileNames === 'file' ? itemLabel(ids[i]).split(' · ')[0] : runName(f.path, f.info)));
   const twice = (list, i) => list.filter((v) => v === list[i]).length > 1, days = new Set(ids.map((id) => new Date(fileTime(id).ms).toDateString())).size > 1;
   const when = (id) => { const { ms } = fileTime(id); return Number.isFinite(ms) ? `${days ? `${fmtDate(ms / 1000)} ` : ''}${fmtTime(ms / 1000)}` : ''; };
-  const two = one.map((n, i) => (twice(one, i) ? `${n}, ${when(ids[i])}` : n)), three = two.map((n, i) => (twice(two, i) && files[i] ? `${n}, ${detLabel(files[i], files[i].detector)}` : n));
+  const word = (i) => (files[i] ? twinWord(files[i].path, files[i].info, files.filter((o, j) => o && one[j] === one[i] && o.path !== files[i].path)) : '');
+  const two = one.map((n, i) => { if (!twice(one, i)) return n; const w = word(i); return w === null ? n : `${n}, ${w || when(ids[i])}`; }), three = two.map((n, i) => (twice(two, i) && files[i] ? `${n}, ${detLabel(files[i], files[i].detector)}` : n));
   return new Map(ids.map((id, i) => [id, twice(three, i) && files[i] ? `${three[i]}, ${MODE_LABEL[files[i].mode] || files[i].mode}` : three[i]]));
 }

@@ -53,7 +53,7 @@ export function renderCompare({ main, side, dock }) {
   const swap = c.view === 'trend', fig = overlayFigure(set, names), runsBox = h('section', { class: 'plotcard' }, runsPlot), trendBox = h('section', { class: 'plotcard' }, trendPlot);
   const kind = [...new Set(set.map((p) => typeWords(compareFile(p).info.type)))], many = `${set.length} ${kind.length === 1 ? `${kind[0]} ` : ''}run${set.length === 1 ? '' : 's'}`;
   const subject = shared.split(' · ').slice(1).join(' · '); // what the runs have in common, without their kind
-  const about = [h('span', {}, [subject ? many : '', span(set)].filter(Boolean).join(' · ')), ...[...fig.notes, ...(t.otherUnit.length ? [`Another unit, not in the trend: ${t.otherUnit.join(', ')}`] : []), ...(t.twice.length ? [`The same run twice, as checkpoint and finished: ${t.twice.join(', ')}`] : [])].flatMap((w) => [' · ', h('em', { title: w }, w)])];
+  const about = [h('span', {}, [subject ? many : '', span(set)].filter(Boolean).join(' · ')), ...[...fig.notes, ...(t.otherUnit.length ? [`Another unit, not in the trend: ${t.otherUnit.map((p) => names.get(p)).join(', ')}`] : [])].flatMap((w) => [' · ', h('em', { title: w }, w)])];
   const runsRight = [pick([['overlaid', 'Together', 'All in one plot'], ['waterfall', 'Stacked', 'Each above the one before'], ['grid', 'Side by side', 'One small plot each']], c.layout, (v) => { c.layout = v; emit(); }, { label: 'Arrangement' }), iconBtn('figure', 'Put it on the Figure page', () => toFigure('runs')), iconBtn('copy', 'Copy the picture (Ctrl+Shift+C)', copyCompareOverlay)];
   const trendRight = [iconBtn('figure', 'Put the trend on the Figure page', () => toFigure('trend')), iconBtn('copy', 'Copy the picture', () => copyPlot(trendPlot, 6, 3.6, names))], flip = iconBtn('swap', swap ? 'Put the runs in the large card' : 'Put the trend in the large card', () => { c.view = swap ? 'split' : 'trend'; c.viewFor = null; emit(); });
   main.replaceChildren(swap
@@ -66,7 +66,7 @@ export function renderCompare({ main, side, dock }) {
     set.length > 1 ? ['apart', 'Differs', 'process', () => apartTool(alike.map((p) => ({ path: K.itemPath(p), name: names.get(p), color: K.colorOf(p, set.indexOf(p)), on: pointed(p) })), compareFile(set[0]).info.type, (k) => K.trendAgainst(set, k)), { hint: 'The settings that are not the same in all runs' }] : null,
     ['values', 'Values', 'result', () => valuesTool(c, set, names, t, traces), { hint: 'One value of every run, its mean and trend' }],
     ['together', 'One fit', 'layers', () => togetherTool(c, names), { hint: 'One curve through all runs, with values they share' }],
-  ], { above: summary(c, set, f, follow, t) });
+  ], { above: summary(c, set, names, f, follow, t) });
   drawPlot(runsPlot, fig, { rename: names, move: !swap, view: JSON.stringify([c.norm, !!c.logx, c.align, c.layout, c.set, c.hidden]), bottom: 38, top: c.layout === 'grid' ? 24 : 12, edits: { axisTitleText: true } });
   drawPlot(trendPlot, trendFigure(t.pts, t, names), { view: JSON.stringify([c.param, c.against, c.metaKey, c.set]), bottom: 34, top: 8, left: 52, edits: { axisTitleText: true } });
   whenPointed(runsPlot, (run) => point(run)); whenPointed(trendPlot, (run, e) => point(e?.points?.[0]?.customdata ?? null));
@@ -118,11 +118,12 @@ const unitNow = (c) => (c.trendUnit && c.trendUnit !== 'dimensionless' ? c.trend
 function fitButton(c, set, f, follow) {
   const busy = follow ? f?.compareFitting : c.fitting, none = !set.some(K.freshResult);
   if (set.every((p) => fewPoints(compareFile(p)))) return null; // nothing to fit
-  return doing(none ? `Fit all ${set.length}` : 'Fit again', busy && (follow ? 'Fitting…' : `Fitting ${c.fitting}`), () => (follow ? fitAllSeries(f) : K.fitAll()), { kind: none ? 'main' : '', title: follow ? 'Fits each run as it would be in Analyze' : 'Fits each run of this set' });
+  const n = none ? 0 : K.unfitted(set).length, how = { left: n > 0 };
+  return doing(none ? `Fit all ${set.length}` : n ? `Fit the other ${n}` : 'Fit again', busy && (follow ? 'Fitting…' : `Fitting ${c.fitting}`), () => (follow ? fitAllSeries(f, how) : K.fitAll(how)), { kind: none || n ? 'main' : '', title: n ? 'Fits the runs that have no fit yet; the others stay as they are' : follow ? 'Fits each run as it would be in Analyze' : 'Fits each run of this set' });
 }
-function summary(c, set, f, follow, t) {
+function summary(c, set, names, f, follow, t) {
   const run = fitButton(c, set, f, follow), s = t.stats, u = unitNow(c), name = c.param && K.valueName(c.param);
-  if (!s) { const q = t.sel[0]; return h('section', { class: 'rc' }, q ? big(name, pm(q.v, q.e).split(' ± ')[0], pm(q.v, q.e).split(' ± ')[1] ? `± ${pm(q.v, q.e).split(' ± ')[1]}` : '', u, { right: [run] }) : big('', set.length > 1 ? 'Not fitted' : 'One run', '', '', { right: set.length ? [run] : [] }), q || set.length < 2 ? note('Add a second run to see how it changes.') : null); }
+  if (!s) { const q = t.sel[0]; return h('section', { class: 'rc' }, q ? big(name, pm(q.v, q.e).split(' ± ')[0], pm(q.v, q.e).split(' ± ')[1] ? `± ${pm(q.v, q.e).split(' ± ')[1]}` : '', u, { right: [run] }) : big('', set.length > 1 ? 'Not fitted' : 'One run', '', '', { right: set.length ? [run] : [] }), set.length < 2 ? note('Add a second run to see how it changes.') : q && K.unfitted(set).length ? note(`Only ${names.get(q.p)} has this value so far.`) : null); }
   if (t.sat?.saturates) { const { A, p, eA, eP } = t.sat, top = Math.max(...t.sel.map((q) => q.x)), w = settingName(c.metaKey || '')[1] || '', [v, e] = pm(p, eP).split(' ± ');
     return h('section', { class: 'rc', role: 'status', 'aria-label': 'All runs together' }, big(`Saturation power, from ${s.n} runs`, v, e ? `± ${e}` : '', w, { right: [run] }),
       facts([['Highest level', `${pm(A, eA)} ${u}`, 'What the brightness tends to at very high power'], [`Reached at ${fmt(top, 4)} ${w}`, `${fmt(100 * top / (top + p), 2)} %`, 'Of the highest level']]),
@@ -139,7 +140,8 @@ function summary(c, set, f, follow, t) {
     t.sat ? note('No saturation yet: up to the highest power the brightness grows in step with it.') : null,
     note(t.zero ? 'On resonance the Rabi frequency grows with √power (dotted line). Below it at high power, the amplifier saturates; above it at low power, the drive is off resonance.'
       : sigma === null ? '' : sigma < 2 ? `No clear trend: the change is ${fmt(sigma, 2)} times its error${s.mean_chi2r > 2 ? ', but the runs differ by more than their error bars' : ''}.` : `The change is ${fmt(sigma, 2)} times its error.`),
-    t.left ? care(`${t.left} failed fit${t.left > 1 ? 's are' : ' is'} not counted (hollow). Click ${t.left > 1 ? 'one' : 'it'} to count it.`) : null);
+    t.left ? care(`${t.left} failed fit${t.left > 1 ? 's are' : ' is'} not counted (hollow). Click ${t.left > 1 ? 'one' : 'it'} to count it.`) : null,
+    t.twice ? note(`${t.twice > 1 ? `${t.twice} checkpoints do` : 'A checkpoint does'} not count: the finished run is here too.`) : null);
 }
 
 // ---------------------------------------------------------------- Runs
@@ -212,13 +214,14 @@ function valuesTool(c, set, names, t, traces) {
 
 // ---------------------------------------------------------------- One fit through all runs
 function togetherTool(c, names) {
-  const g = c.gf, vis = K.visibleSet(), res = c.global?.res, params = K.GF_MODELS[g.model], against = res?.sharing_p != null && res.sharing_p < 0.05, separate = res && /not supported/.test(res.verdict), file = (i) => names.get(c.global.ids[i]) || basename(res.datasets[i].path), own = res ? res.param_names.filter((n) => !res.shared_names.includes(n)).slice(0, 3) : [];
+  const g = c.gf, vis = K.fitSet(), res = c.global?.res, params = K.GF_MODELS[g.model], against = res?.sharing_p != null && res.sharing_p < 0.05, separate = res && /not supported/.test(res.verdict), file = (i) => names.get(c.global.ids[i]) || basename(res.datasets[i].path), own = res ? res.param_names.filter((n) => !res.shared_names.includes(n)).slice(0, 3) : [];
   const cell = (n, v, e) => { const [a, b] = K.gfText(res, n, v, e).split(' ± '); return b ? [a, h('small', { class: 'below' }, `± ${b}`)] : a; };
   return [
     line('Curve', list(Object.keys(K.GF_MODELS).map((m) => [m, K.gfLabel(m)]), g.model, (v) => { Object.assign(g, { model: v, userSet: true, shared: [K.GF_DEFAULT_SHARED[v]] }); c.global = null; emit(); }, { label: 'Curve' })),
     h('div', { class: 't-eq' }, modelEquation(K.gfModel(g.model)).replace(/^background \+ Σ\((.*)\)$/, 'background + $1').replaceAll('_i', '')),
     h('div', { class: 'u-over' }, h('span', { class: 'u-label' }, 'The same in all runs'), h('div', { class: 't-tags', role: 'group', 'aria-label': 'Shared values' }, params.map((n) => { const on = g.shared.includes(n); return h('button', { type: 'button', class: on ? 'on' : '', 'aria-pressed': String(on), onclick: () => { g.shared = on ? g.shared.filter((q) => q !== n) : [...g.shared, n]; emit('insp'); } }, n); }))),
     row(doing(vis.length > 1 ? `Fit ${vis.length} runs together` : 'Fit runs together', c.gfBusy && 'Fitting…', K.runGlobal, { kind: 'main', disabled: vis.length < 2, title: vis.length < 2 ? 'Needs two runs or more' : 'Hidden runs are left out' })),
+    K.visibleSet().length > vis.length ? note('A checkpoint is left out: the finished run is here too.') : null,
     !res ? note('Points are weighted by their error over 5 or more iterations, else by the photon counts. Without either, a run with more noise counts less.') : null,
     res ? part('Shared', res.shared_names.length ? facts(res.shared_names.map((n) => [n, K.gfText(res, n, res.shared[n].value, res.shared[n].error)])) : note('Nothing shared: every run has its own values.'),
       h('div', { class: 't-finds' }, finding(against || separate ? 'care' : 'good', against ? 'One shared value is misleading' : separate ? 'Better fitted one by one' : 'Sharing fits', [res.verdict, against ? 'The runs differ by more than their noise explains.' : ''].filter(Boolean).join(' ')),

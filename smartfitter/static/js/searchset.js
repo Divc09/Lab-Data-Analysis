@@ -7,7 +7,7 @@ import { fmt, fmtDate, fmtTime, toast, basename } from './util.js';
 import { copyText } from './export.js';
 
 export const ST = { root: '', looked: null, runs: [], errors: [], source: '', run: null, spot: '', step: '', focus: '', mode: 'metric', scale: 'linear', contours: false,
-  hide: { finds: true }, until: null, busy: '', chosen: [], together: false, loaded: [], exportDir: '', exported: null, log: {} };
+  hide: { finds: true }, until: null, busy: '', chosen: [], together: false, loaded: [], exportDir: '', exported: null, log: {}, near: [], asked: '' };
 export const cache = new Map(); // maps of a search in one quantity
 export const scanCache = new Map(); // single scans
 export const sketches = new Map(); // source -> the search as a few rectangles and points
@@ -19,7 +19,8 @@ export const mapsState = (source) => { const c = cache.get(key(source, ST.mode))
 const newest = {}, begin = (what) => (newest[what] = (newest[what] || 0) + 1), current = (what, n) => newest[what] === n;
 
 // ---------------------------------------------------------------- which searches there are
-export async function discover(path) {
+// open: the search to begin with, else the one that says most
+export async function discover(path, open = '') {
   const n = begin('folder'); ST.root = path; ST.looked = path; ST.busy = 'Looking for searches'; emit();
   try {
     const d = await call('autofind_discover', { path }, { quiet: true });
@@ -28,11 +29,19 @@ export async function discover(path) {
     ST.chosen = ST.chosen.filter((p) => d.runs.some((r) => r.source === p));
     if (!d.runs.length) Object.assign(ST, { run: null, source: '', spot: '' });
     emit(); sketchAll(n);
-    if (d.runs.length && !d.runs.some((r) => r.source === ST.source)) await openRun(mainRun(d.runs).source);
+    if (d.runs.length && !d.runs.some((r) => r.source === ST.source)) await openRun(d.runs.some((r) => r.source === open) ? open : mainRun(d.runs).source);
   } catch (e) { if (current('folder', n)) { Object.assign(ST, { busy: '', runs: [], run: null, source: '', errors: [e.message] }); emit(); } }
 }
 // Open on the newest run that found something, else the one that scanned most; the newest log is often a start that was stopped at once.
 export const mainRun = (runs) => runs.find((r) => r.definitive) || runs.find((r) => r.particles) || runs.reduce((a, b) => (b.scans > a.scans ? b : a));
+// The searches of the folders in use and of those beside them, to choose from where the open folder has none.
+export async function lookAround() {
+  const folders = [...new Set([S.library.folder, ...(S.settings.recent_folders || [])].filter(Boolean))], asked = folders.join('|');
+  if (!folders.length || ST.asked === asked) return; ST.asked = asked;
+  try { ST.near = await call('autofind_near', { folders }, { quiet: true }); } catch { ST.near = []; }
+  if (!ST.run) emit();
+  for (const r of ST.near.slice(0, 24)) { if (S.view !== 'autofind' || ST.run) { ST.asked = ''; return; } await sketchOne(r.source); if (!ST.run) emit(); }
+}
 export async function browse() {
   const p = await call('dialog', { kind: 'open_folder', title: 'Choose a search folder, or a folder that holds several', directory: ST.root || S.library.folder || '' }).catch(() => null);
   if (p) await discover(p);
@@ -40,11 +49,13 @@ export async function browse() {
 // New searches, and more scans of one that is still running.
 export async function refresh() { const keep = ST.source; cache.clear(); scanCache.clear(); sketches.clear(); await discover(ST.root); if (keep && ST.runs.some((r) => r.source === keep)) await openRun(keep, { keep: true }); }
 const sketchOf = (run) => ({ tiles: run.scans.filter((s) => s.kind === 'coarse' && s.xLim && s.yLim).map((s) => [...s.xLim, ...s.yLim]), pins: spotsOf(run).filter((p) => p.at).map((p) => [p.at[0], p.at[1], p.state]) });
+async function sketchOne(source) {
+  if (sketches.has(source)) return;
+  try { sketches.set(source, sketchOf(await call('autofind_run', { source }, { quiet: true }))); } catch { sketches.set(source, null); }
+}
 async function sketchAll(n) {
-  for (const r of ST.runs.slice(0, 60)) {
-    if (sketches.has(r.source)) continue;
-    try { const run = await call('autofind_run', { source: r.source }, { quiet: true }); if (!current('folder', n)) return; sketches.set(r.source, sketchOf(run)); } catch { sketches.set(r.source, null); }
-  }
+  for (const r of ST.runs.slice(0, 60)) { if (!current('folder', n)) return; await sketchOne(r.source); }
+  if (!current('folder', n)) return;
   emit();
 }
 
