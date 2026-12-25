@@ -72,7 +72,7 @@ function buildShell() {
 }
 
 // ------------------------------------------------------------------ drawing
-const FRAMED = { compare: renderCompare, figure: renderFigure }; // pages that stand in the same frame as Analyze: { main, side, dock }
+const FRAMED = { compare: renderCompare, figure: renderFigure, day: renderDay }; // pages that stand in the same frame as Analyze: { main, side, dock }
 let queued = false, runsQueued = false, shownView = null;
 function redrawRuns() { if (runsQueued || queued) return; runsQueued = true; requestAnimationFrame(() => { runsQueued = false; if (!queued) { renderRuns(els.lib); updateTop(); } }); }
 function render() {
@@ -93,7 +93,6 @@ function render() {
     else if (middle && !work) { renderHome(els.main); mount(els.insp); }
     else if (work) renderAnalyze(els.main, els.insp);
     else if (v === 'batch') renderBatch(els.full);
-    else if (v === 'day') renderDay(els.full);
     else if (v === 'stack') renderStack(els.full);
     else if (v === 'autofind') renderAutoFind(els.full);
     performance.measure('sf:view', 'sf:view'); performance.mark('sf:chrome');

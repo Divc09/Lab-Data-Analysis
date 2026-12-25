@@ -12,7 +12,7 @@ import { openShortcuts } from './help.js';
 import { errors } from './util.js';
 
 export const PAGES = [['analyze', 'Analyze'], ['compare', 'Compare'], ['figure', 'Figure'], ['day', 'Day'], ['stack', 'Stacks'], ['autofind', 'AutoFind'], ['batch', 'Batch']];
-const FRAMED_PAGES = ['compare', 'figure']; // pages with pictures and tools of their own
+const FRAMED_PAGES = ['compare', 'figure', 'day']; // pages with pictures and tools of their own
 let el = null, use = {};
 export const runsShown = () => S.ui.showLib && ['analyze', 'home'].includes(S.view) && !runsNarrow();
 

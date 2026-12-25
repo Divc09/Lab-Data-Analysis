@@ -1,11 +1,10 @@
 // The runs of each particle side by side: what a first run gave, and what every later run of the same kind gave.
-import { h, fmtStamp, fmtDate, fmtTime } from './util.js';
+import { fmtStamp, fmtDate, fmtTime } from './util.js';
 import { displayValue } from './unitdisplay.js';
-import { call } from './api.js';
 import { finishedOnly } from './places.js';
-import { chartModal, chartLayout, chartAxis } from './chartmodal.js';
+import { chartLayout, chartAxis } from './chartmodal.js';
 
-const RUN_COLORS = ['#1F5FBF', '#E07B39', '#2E9E4F', '#B0489E', '#8A6D3B', '#5B6B7F'];
+export const RUN_COLORS = ['#1F5FBF', '#E07B39', '#2E9E4F', '#B0489E', '#8A6D3B', '#5B6B7F'];
 const SYMBOLS = ['circle', 'square', 'diamond', 'triangle-up', 'triangle-down', 'cross'];
 const ok = (q) => (q && Number.isFinite(q.v) ? q : null);
 const det = (s, d) => s.change?.find((c) => c.detector === d && !c.dark);
@@ -75,7 +74,7 @@ export function againstFirst(particles, q) {
   const groups = [...new Set(pairs.map((x) => x.group))].sort(), runs = [...new Set(pairs.map((x) => x.run))].sort((a, b) => a - b), rows = [];
   for (const run of runs) {
     const own = pairs.filter((x) => x.run === run);
-    const parts = groups.map((g) => [g, own.filter((x) => x.group === g)]).filter(([, part]) => part.length > 1 || own.length === 1);
+    const parts = groups.map((g) => [g, own.filter((x) => x.group === g)]).filter(([, part]) => part.length > 1);
     if (groups.length > 1 && parts.length > 1) parts.forEach(([g, part]) => rows.push(line(g, run, part)));
     if (own.length > 1 || run === runs[0]) rows.push(line('All', run, own));
   }
@@ -83,7 +82,7 @@ export function againstFirst(particles, q) {
 }
 
 // What a run is plotted against besides its order. `light`: Map path -> {seconds, joules, exposures} (endpoint light_dose).
-const AGAINST = {
+export const AGAINST = {
   run: { label: 'Run order' },
   joules: { label: '488 energy before', title: '488 energy before the run, at the laser head [J]', of: (s, p, light) => { const d = light?.get(s.path); return d && d.exposures.every((e) => e.joules != null) ? d.joules : null; } },
   seconds: { label: '488 time before', title: '488 light before the run [s]', of: (s, p, light) => light?.get(s.path)?.seconds ?? null },
@@ -112,7 +111,7 @@ export function seriesFigure(particles, q, against, share, light) {
     const pts = p.runs.filter((s) => alike(q, s, p.runs[0])).map((s) => ({ s, x: AGAINST[against].of(s, p, light), v: ok(q.of(s)) })).filter((d) => d.v && Number.isFinite(d.x)).sort((a, b) => a.x - b.x);
     if (pts.length < 2) return;
     pts.forEach((d) => all.push({ p: i, x: d.x, y: d.v.v / unit }));
-    lines.push({ type: 'scatter', mode: 'lines+markers', name: p.name, showlegend: false, opacity: 0.55, x: pts.map((d) => d.x), y: pts.map((d) => d.v.v / unit), line: { width: 1.2, color: RUN_COLORS[i % RUN_COLORS.length] }, marker: { size: 5 },
+    lines.push({ type: 'scatter', mode: 'lines+markers', name: p.name, showlegend: false, opacity: 0.55, x: pts.map((d) => d.x), y: pts.map((d) => d.v.v / unit), line: { width: 1.2, color: RUN_COLORS[i % RUN_COLORS.length] }, marker: { size: 5 }, customdata: pts.map((d) => d.s.path),
       text: pts.map((d) => `${p.name}, run ${p.runs.indexOf(d.s) + 1}<br>${displayValue(d.v.v, d.v.e ?? null, q.unit).withUnit}<br>${d.s.name}`), hovertemplate: '%{text}<extra></extra>' });
   });
   const shared = averages(all);
@@ -126,7 +125,7 @@ export function repeatsFigure(particles, q, share = false) {
   const most = Math.max(...particles.map((p) => p.runs.length)), step = Math.min(0.24, 0.7 / most);
   const at = (i, k, p) => i + (k - (p.runs.length - 1) / 2) * step;
   const link = { type: 'scatter', mode: 'lines', x: [], y: [], line: { color: '#B9C2D0', width: 1.5 }, hoverinfo: 'skip', showlegend: false };
-  const runs = Array.from({ length: most }, (_, k) => ({ type: 'scatter', mode: 'markers', name: `Run ${k + 1}`, x: [], y: [], text: [], error_y: { type: 'data', array: [], thickness: 1.2, width: 3 },
+  const runs = Array.from({ length: most }, (_, k) => ({ type: 'scatter', mode: 'markers', name: `Run ${k + 1}`, x: [], y: [], text: [], customdata: [], error_y: { type: 'data', array: [], thickness: 1.2, width: 3 },
     marker: { size: 8, color: RUN_COLORS[k % RUN_COLORS.length], symbol: SYMBOLS[k % SYMBOLS.length] }, hovertemplate: `%{text}<extra>Run ${k + 1}</extra>` }));
   particles.forEach((p, i) => {
     const unit = reference(p, q, share);
@@ -134,7 +133,7 @@ export function repeatsFigure(particles, q, share = false) {
       const v = ok(q.of(s)); if (!v || unit === null || (share && !alike(q, s, p.runs[0]))) return;
       const x = at(i, k, p), t = runs[k];
       t.x.push(x); t.y.push(v.v / unit); t.error_y.array.push((v.e ?? 0) / unit); link.x.push(x); link.y.push(v.v / unit);
-      t.text.push(`${p.name}<br>${displayValue(v.v, v.e ?? null, q.unit).withUnit}<br>${fmtDate(s.time)} ${fmtTime(s.time)}<br>${s.name}`);
+      t.customdata.push(s.path); t.text.push(`${p.name}<br>${displayValue(v.v, v.e ?? null, q.unit).withUnit}<br>${fmtDate(s.time)} ${fmtTime(s.time)}<br>${s.name}`);
     });
     link.x.push(null); link.y.push(null);
   });
@@ -143,38 +142,14 @@ export function repeatsFigure(particles, q, share = false) {
     yaxis: { ...chartAxis, zeroline: !q.relative, zerolinecolor: '#B9C2D0', rangemode: q.relative ? 'tozero' : 'normal', title: { text: share ? `${q.name} [% of run 1]` : `${q.name}${q.unit ? ` [${q.unit}]` : ''}` } } } };
 }
 
-function summaryTable(kind, q) {
-  const { rows, skipped } = againstFirst(kind.particles, q), show = (v, e, u) => (v == null ? '–' : displayValue(v, e, u).withUnit), mean = (v) => show(Number(v.toPrecision(3)), null, q.unit);
-  const signed = (r) => `${r.d > 0 ? '+' : ''}${show(r.d, r.e, q.relative ? '%' : q.unit)}${!q.relative && q.unit === '%' ? ' points' : ''}`.replaceAll('-', '−');
-  const above = kind.kind === 'TimeTrace' ? ' Levels and changes are above the level with the 488 off, where that was measured.' : '';
-  return [rows.length ? h('table', { class: 'tbl', style: 'margin-bottom:8px' }, h('tr', {}, ['Particles', 'Run', 'Pairs', 'Mean of the first run', 'Mean of this run', q.relative ? 'Change from the first run' : 'Difference from the first run', 'Higher / lower'].map((t) => h('th', {}, t))),
-    rows.map((r) => h('tr', { style: r.group === 'All' ? 'font-weight:600' : '' }, h('td', { class: 'txt' }, r.group), h('td', {}, r.run), h('td', {}, r.n), h('td', {}, mean(r.first)), h('td', {}, mean(r.later)), h('td', {}, signed(r)), h('td', {}, `${r.up} / ${r.n - r.up}`)))) : null,
-  `Errors in the table come from the scatter between particles, so they say how well the average is known.${above} Particles are recognised by their recorded stage position${rows.length > 1 ? ' and grouped by the letters their labels start with' : ''}.`,
-  skipped.length ? ` Not in the table, because ${kind.kind === 'TimeTrace' ? 'the 488 power or filter' : 'the scan or its pulses'} differed from the first run: ${skipped.join(', ')}.` : ''];
-}
-
 // The filters behind the light a set of runs had received; energies behind different ones do not add up on the sample.
-function filterNote(particles, light) {
+export function filterNote(particles, light) {
   const notes = [...new Set(particles.flatMap((p) => p.runs.flatMap((s) => (light?.get(s.path)?.exposures || []).map((e) => e.note).filter(Boolean))))];
-  return notes.length > 1 ? ` The 488 filter notes differ (${notes.slice(0, 4).join(', ')}${notes.length > 4 ? ', …' : ''}), so the same energy at the laser head is not the same light on the sample.` : notes.length ? ` Filter note of the 488: ${notes[0]}.` : ' No filter is noted with the 488 exposures.';
+  return notes.length > 1 ? `The 488 filter notes differ (${notes.slice(0, 4).join(', ')}${notes.length > 4 ? ', …' : ''}), so the same energy at the laser head is not the same light on the sample.` : notes.length ? `Filter note of the 488: ${notes[0]}.` : 'No filter is noted with the 488 exposures.';
 }
-
-export function openRepeats(kinds) {
-  const choices = kinds.flatMap((k) => quantitiesOf(k.particles.flatMap((p) => p.runs)).map((q) => ({ k, q })));
-  let against = 'run', share = false, light = null;
-  const m = chartModal({ title: 'Repeats on the same particle', height: 3.7, choiceLabel: 'Quantity', choices: choices.map(({ k, q }) => (kinds.length > 1 ? `${k.type}: ${q.name}` : q.name)),
-    controls: (redraw) => [
-      h('select', { class: 'field', style: 'min-width:0;max-width:190px', 'aria-label': 'Against', title: 'What the runs are plotted against', onchange: (e) => { against = e.target.value; redraw(); } }, Object.entries(AGAINST).map(([k, a]) => h('option', { value: k }, a.label))),
-      h('label', { class: 'ck', style: 'white-space:nowrap', title: 'Every run in percent of the first run of its particle' }, h('input', { type: 'checkbox', onchange: (e) => { share = e.target.checked; redraw(); } }), 'Run 1 = 100 %')],
-    build: (i) => {
-      const { k, q } = choices[i], note = summaryTable(k, q), dose = against === 'joules' || against === 'seconds';
-      const fig = against === 'run' ? repeatsFigure(k.particles, q, share) : seriesFigure(k.particles, q, against, share, light);
-      if (dose) note.unshift(!light ? h('div', {}, 'Reading the 488 exposures of the folder…') : h('div', { style: 'margin-bottom:8px' }, `${fig.count} of ${k.particles.length} particles have two or more comparable runs with a known dose. Light is counted from the exposures recorded in this folder.${filterNote(k.particles, light)}`));
-      return { fig, note, table: [['particle', 'run', 'start', `${q.name}${q.unit ? ` [${q.unit}]` : ''}`, 'error', '488_before_s', '488_before_J_at_laser_head', 'file'],
-        ...k.particles.flatMap((p) => p.runs.map((s, n) => { const v = ok(q.of(s)), d = light?.get(s.path); return [p.name, n + 1, fmtStamp(s.time), v?.v ?? '', v?.e ?? '', d?.seconds ?? '', AGAINST.joules.of(s, p, light) ?? '', s.name]; }))] };
-    } });
-  const paths = [...new Set(choices.flatMap(({ k }) => k.particles.flatMap((p) => p.runs.map((s) => s.path))))];
-  call('light_dose', { paths }, { quiet: true }).then((r) => { light = new Map(Object.entries(r)); }, () => { light = new Map(); }).finally(() => { if (m.box.isConnected) m.redraw(); });
-}
+// Everything behind the plot, one line per run.
+export const repeatsTable = (k, q, light) => [['particle', 'run', 'start', `${q.name}${q.unit ? ` [${q.unit}]` : ''}`, 'error', '488_before_s', '488_before_J_at_laser_head', 'file'],
+  ...k.particles.flatMap((p) => p.runs.map((s, n) => { const v = ok(q.of(s)), d = light?.get(s.path); return [p.name, n + 1, fmtStamp(s.time), v?.v ?? '', v?.e ?? '', d?.seconds ?? '', AGAINST.joules.of(s, p, light) ?? '', s.name]; }))];
+export const repeatChoices = (kinds) => kinds.flatMap((k) => quantitiesOf(k.particles.flatMap((p) => p.runs)).map((q) => ({ k, q, id: `${k.kind}|${q.name}`, name: kinds.length > 1 ? `${k.type}: ${q.name}` : q.name })));
 // Kinds that have something to compare.
 export const comparableKinds = (kinds) => kinds.filter((k) => quantitiesOf(k.particles.flatMap((p) => p.runs)).length);

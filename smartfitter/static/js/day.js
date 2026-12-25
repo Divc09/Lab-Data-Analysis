@@ -1,274 +1,232 @@
-// Day workspace: what was acquired in the current library folder on one day (or all of them), grouped by experiment type in order of
-// acquisition start (recorded in the file, else from its name, else the save time), with batch fitting and a summary.
+// The Day page: everything measured on one day, along a time line and as pictures, and how its values changed over the day.
+import { S, emit, openFile } from './state.js';
 import { call } from './api.js';
-import { S, emit, openFile, acquisitionTime, commitFigure } from './state.js';
-import { h, mount, fmt, fmtDate, fmtTime, fmtStamp, toast, basename, tag, TAG_COLORS, typeName, fitToCard, seg, mapSize, fileLabel } from './util.js';
+import { h, icon, fmt, fmtDate, fmtTime, basename } from './util.js';
+import { btn, iconBtn, pick, list, line, over, switchLine, note, row, gap, table, doing, finding } from './ui.js';
+import { pageSide, pageDock, sheet, nothing, plotHost, drawPlot, toolShown, showTool } from './pageframe.js';
+import { big } from './resultcard.js';
+import { picture } from './previews.js';
+import { copyText, renderImage, copyImage } from './export.js';
 import { displayValue } from './unitdisplay.js';
-import { resultLines, openRange } from './plotstyle.js';
-import { runFit, kindOf } from './fitting.js';
-import { addCurrentPlot } from './figure.js';
-import { copyText } from './export.js';
 import { followPlaces, placeNames, runLabel } from './places.js';
 import { span } from './runhistory.js';
-import { driftOf, openDrift } from './drift.js';
-import { overviewPanel } from './dayoverview.js';
-import { comparableKinds, openRepeats, repeatsOf } from './repeats.js';
+import { runMenu, peeks, hidePeek, nameOf, mark } from './runs.js';
+import * as lib from './library.js';
+import { overview, dots, show, rangeText as valueRange, valueFigure, quantityName } from './dayoverview.js';
+import { driftOf, driftFigure, driftName, driftTable, COLOR } from './drift.js';
+import { AGAINST, RUN_COLORS, comparableKinds, repeatsOf, repeatChoices, againstFirst, repeatsFigure, seriesFigure, repeatsTable, filterNote } from './repeats.js';
+import * as A from './dayset.js';
 
-const D = { fitting: '', adding: false, onlyFitted: false, steps: false, by: 'type', day: null, folder: null }; // day: a dayKey, 'all', or null for the newest
-// The scans a re-hone took on its way to a particle: many per run, so they are listed only on request.
-const isStep = (r) => r.step;
-const withoutSteps = (files) => (D.steps || files.every(isStep) ? files : files.filter((r) => !isStep(r)));
-const dayFiles = () => withoutSteps(shownDay(folderFiles()));
-const daySummaryRows = () => dayFiles().map(summaryOf).filter((s) => !D.onlyFitted || s.value !== null);
-export const hasDaySummary = () => !!daySummaryRows().length;
-export const saveDaySummary = () => saveCsv(daySummaryRows());
-export const copyDaySummary = () => copyText(tableText(daySummaryRows()), 'Day summary copied');
-let stripEl;
+const { D } = A;
+export const hasDaySummary = () => !!A.daySummaryRows().length;
+export const saveDaySummary = () => A.saveCsv(A.daySummaryRows());
+export const copyDaySummary = () => copyText(A.tableText(A.daySummaryRows()), 'Day summary copied');
 
-const infoFor = (m) => S.library.peeks[m.path] || S.files[m.path]?.info || null;
-const timed = (m) => ({ mtime: m.mtime, started: infoFor(m)?.started ?? m.started });
-// Seconds. `from` says where the acquisition start was found; empty when only the save time is known.
-function startOf(m) {
-  const t = acquisitionTime(timed(m), m.path) / 1000;
-  const from = Number.isFinite(timed(m).started) ? 'recorded' : Number.isFinite(t) && t !== m.mtime ? 'file name' : '';
-  return { t: Number.isFinite(t) ? t : m.mtime, from };
+let chart = null, room = null, scrolled = 0, shownKey = '', roomSays = '';
+let sorted = ['time', 1]; // of the table
+const R = { id: '', against: 'run', share: false, light: null, asked: '' }, F = { place: 0 }; // what the repeats and the drift show
+const open = (p) => { hidePeek(); openFile(p).catch(() => {}); };
+const pm = (t) => String(t).replace(/(^|[\s(])-(?=[\d.])/g, '$1−');
+// A run pointed at anywhere stands out everywhere.
+function point(path) {
+  document.querySelectorAll('[data-day-run]').forEach((e) => e.classList.toggle('is-pointed', path != null && e.dataset.dayRun === path));
+  if (!chart?.isConnected || !chart._fullLayout) return;
+  const hits = path == null ? [] : (chart.data || []).flatMap((t, c) => { const i = t.customdata?.indexOf?.(path) ?? -1; return i < 0 ? [] : [{ curveNumber: c, pointNumber: i }]; });
+  try { hits.length ? Plotly.Fx.hover(chart, hits.slice(0, 1)) : Plotly.Fx.unhover(chart); } catch { /* not drawn yet */ }
 }
-const dayKey = (t) => new Date(t * 1000).toDateString();
-// "Oct 27 04:13 PM – 10:16 PM"; the second date appears only when it differs.
-function rangeText(a, b, always = false) {
-  const same = dayKey(a) === dayKey(b);
-  const first = `${always || !same ? `${fmtDate(a)} ` : ''}${fmtTime(a)}`;
-  return a === b ? first : `${first} – ${same ? '' : `${fmtDate(b)} `}${fmtTime(b)}`;
-}
+const pointed = (p) => { const card = peeks(p); return { 'data-day-run': p, onpointerenter: (e) => { point(p); card.onpointerenter(e); }, onpointerleave: (e) => { point(null); card.onpointerleave(e); } }; };
 
-const dayOf = (r) => dayKey(r.start.t);
-// Days of the folder, oldest first, with their number of files.
-export function daysOf(files) {
-  const days = new Map();
-  files.forEach((r) => days.set(dayOf(r), { key: dayOf(r), t: days.get(dayOf(r))?.t ?? r.start.t, n: (days.get(dayOf(r))?.n || 0) + 1 }));
-  return [...days.values()];
-}
-function currentDay(days) {
-  if (D.folder !== S.library.folder) { D.folder = S.library.folder; D.day = null; }
-  return D.day === 'all' ? 'all' : days.some((d) => d.key === D.day) ? D.day : days[days.length - 1]?.key;
-}
-function shownDay(files) {
-  const day = currentDay(daysOf(files));
-  return day === 'all' ? files : files.filter((r) => dayOf(r) === day);
-}
-function dayPicker(all) {
-  const days = daysOf(all);
-  if (days.length < 2) return null;
-  const at = currentDay(days), i = days.findIndex((d) => d.key === at), go = async (key) => {
-    D.day = key; emit();
-    (await import('./library.js')).requestPeeks(shownDay(all).map((r) => r.path)); // the chosen day before the rest of the folder
-  };
-  const step = (by, label) => h('button', { class: 'btn sm', title: label, 'aria-label': label, disabled: at === 'all' || !days[i + by] || !!D.fitting, onclick: () => go(days[i + by].key) }, by < 0 ? '‹' : '›');
-  return h('div', { class: 'row', style: 'gap:4px' }, step(-1, 'Previous day'),
-    h('select', { class: 'field', style: 'flex:1;min-width:0', 'aria-label': 'Day', disabled: !!D.fitting, onchange: (e) => go(e.target.value) },
-      days.slice().reverse().map((d) => h('option', { value: d.key, selected: d.key === at }, `${fmtDate(d.t)} (${d.n})`)), h('option', { value: 'all', selected: at === 'all' }, `All ${days.length} days (${all.length})`)),
-    step(1, 'Next day'));
-}
-
-function folderFiles() {
-  const lst = S.library.listing;
-  if (!lst) return [];
-  // Rehone_* run scans (listed under their parent folder in the Library) belong to the same day's timeline.
-  const runs = S.library.mergeRehone === false ? [] : (lst.groups || []).flatMap((g) => g.files.map((f) => ({ ...f, step: true })));
-  return [...lst.files, ...runs].map((m) => ({ ...m, start: startOf(m), info: infoFor(m) }))
-    .sort((a, b) => a.start.t - b.start.t || a.name.localeCompare(b.name, undefined, { numeric: true }));
-}
-
-// Main fitted quantity for a file (first non-R² result line of its current detector's fit).
-function summaryOf(row) {
-  const f = S.files[row.path];
-  const info = row.info || {};
-  const out = { info, time: row.start.t, saved: info.ended ?? row.mtime, level: info.level, change: info.change, stopped: info.stopped || (info.run_status === 'aborted' ? 'reason not recorded' : ''), from: row.start.from, path: row.path, name: basename(row.path), type: typeName(info.type) || 'Not read yet', kind: info.type || '', tag: info.tag, qty: '', value: null, err: null, unit: '', r2: null, status: '', lines: [] };
-  if (info.light) out.light = `488 light ${span(Math.round(info.light.seconds))}${info.light.mW == null ? '' : ` at ${fmt(info.light.mW, 3)} mW`}${info.light.note ? `, ${info.light.note}` : ''}`;
-  if (info.error) { out.status = info.stopped ? 'no data' : 'unreadable'; return out; }
-  if (info.dim === 'scan2d') { out.status = '2D map (not fitted here)'; out.nothing = mapSize(info); return out; }
-  const fit = f?.fit?.[f.detector];
-  if (!fit) { out.status = f && (f.info.fit_allowed === false || f.info.type === 'LineScan') && f.fitSpec.model !== 'GaussianPeaks' ? 'plot-only' : 'not fitted'; return out; }
-  const lines = resultLines(fit, f.info).filter((l) => l.key !== 'r2');
-  out.lines = lines.filter((l) => !l.defaultOff).slice(0, 4);
-  const main = fit.nothing_found ? null : lines.find((l) => !l.defaultOff) || lines[0];
-  if (main) Object.assign(out, { qty: main.label, value: main.value, err: main.err ?? null, unit: main.unit || '', main });
-  out.r2 = fit.r2; out.status = fit.status || 'fit'; out.nothing = fit.nothing_found ? `no ${fit.nothing_found} found` : '';
-  return out;
-}
-
-// Readable value in an auto-scaled display unit (e.g. 160 ± 750 µs); CSV keeps native units.
-const timeTitle = (s) => (s.from ? `Started ${fmtDate(s.time)} ${fmtTime(s.time)} (${s.from === 'recorded' ? 'recorded in the file' : 'file name'}) · saved ${fmtDate(s.saved)} ${fmtTime(s.saved)}` : `Saved ${fmtDate(s.saved)} ${fmtTime(s.saved)}; neither the file nor its name gives a start time`);
-const valText = (v, e, u) => (v === null || v === undefined ? '–' : displayValue(v, e ?? null, u || '').withUnit);
-const lineText = (l) => openRange(l) || `${l.label} ${valText(l.value, l.err, l.unit)}`;
-// What an unfitted pulsed scan (a pulse check, a phase sweep) says without a fit.
-const levelText = (s) => (Number.isFinite(s.level?.mean) ? `mean contrast ${valText(s.level.mean, s.level.sem, '')}` : changeText(s.change));
-// What a time trace says without a fit: "D1 −10.8 ± 1.1 %, D2 −31.2 ± 1.6 % over 59 s".
-export function changeText(rows) {
-  const seen = (rows || []).filter((c) => !c.dark), name = (c) => (rows.length > 1 ? `${c.detector.replace('detector', 'D')} ` : '');
-  if (!seen.length) return rows?.length ? 'no light above the 488-off level' : '';
-  return `${rows.map((c) => name(c) + (c.dark ? 'no light above 488 off' : `${c.value > 0 ? '+' : ''}${valText(c.value, c.error, '%').replace('-', '−')}`)).join(', ')} over ${span(Math.round(seen[0].seconds))}`;
-}
-const qtyText = (s) => (s.qty ? lineText(s.main) : s.nothing || '');
-function tableText(rows, sep = '\t') {
-  const q = (v) => {
-    const s = v === null || v === undefined ? '' : String(v);
-    return sep === ',' && /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-  };
-  const head = ['time', 'time_source', 'file', 'type', 'quantity', 'value', 'error', 'low_68', 'high_68', 'unit', 'R2', 'status', 'mean_contrast', 'mean_contrast_error', 'stopped_early', 'trace_change_D1_percent', 'trace_change_D1_error', 'trace_change_D2_percent', 'trace_change_D2_error', 'trace_seconds'];
-  return [head.join(sep), ...rows.map((s) => [fmtStamp(s.time), s.from ? `${s.from} (start)` : 'save time', s.name, s.kind, s.qty, s.value, s.err, s.main?.ranges?.[0]?.low, s.main?.ranges?.[0]?.high, s.unit, s.r2, s.nothing ? `${s.status}: ${s.nothing}` : s.status, s.level?.mean, s.level?.sem, s.stopped, ...['detector1', 'detector2'].flatMap((d) => { const c = s.change?.find((r) => r.detector === d); return [c?.value, c?.error]; }), s.change?.[0]?.seconds].map(q).join(sep))].join('\n');
-}
-
-async function saveCsv(rows) {
-  const d = rows.length && new Set(rows.map((s) => dayKey(s.time))).size === 1 ? new Date(rows[0].time * 1000) : null;
-  const date = d ? `_${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` : '';
-  const p = await call('dialog', { kind: 'save', title: 'Save day summary', filename: `day_summary_${basename(S.library.folder || 'folder')}${date}.csv`, directory: S.library.folder || '' });
-  if (!p) return;
-  await call('write_text', { path: p.endsWith('.csv') ? p : `${p}.csv`, text: tableText(rows, ',') });
-  toast('Saved day summary', 'ok');
-}
-
-// ------------------------------------------------------------------ actions
-const fittable = (r) => {
-  const i = r.info;
-  if (!i || i.error || i.dim === 'scan2d' || i.type === 'Unreadable') return false;
-  return true;
-};
-
-async function fitAll(files) {
-  const todo = files.filter(fittable);
-  let ok = 0, skipped = 0, failed = 0;
-  const prev = S.primary;
-  for (const [i, r] of todo.entries()) {
-    D.fitting = `${i + 1}/${todo.length}`; emit();
-    try {
-      const f = await openFile(r.path, { primary: false });
-      if (kindOf(f) === '2d' || ((f.info.fit_allowed === false || f.info.type === 'LineScan') && kindOf(f) === '1d' && f.fitSpec.model !== 'GaussianPeaks' && f.fitSpec.model !== 'CustomModel')) { skipped++; continue; }
-      S.primary = r.path; // runFit records its undo step against the primary file
-      await runFit(f);
-      ok++;
-    } catch (e) { failed++; }
-  }
-  S.primary = prev;
-  D.fitting = '';
-  toast(`Fit all: ${ok} fitted, ${skipped} plot-only skipped, ${failed} failed.`, failed ? '' : 'ok');
-  emit();
-}
-
-async function addAllPlots(rows) {
-  const prev = S.primary, fitted = rows.filter((s) => s.value || s.value === 0);
-  if (!fitted.length) { toast('No fitted files to add.'); return; }
-  commitFigure('add day plots');
-  D.adding = true; emit();
-  try {
-    // Each file on its own: the comparison open in Analyze belongs to another plot.
-    for (const s of fitted) { S.primary = s.path; await addCurrentPlot({ quiet: true, overlays: [] }); }
-  } finally { S.primary = prev; D.adding = false; emit(); }
-  toast(`Added ${fitted.length} panel${fitted.length === 1 ? '' : 's'} to the figure.`, 'ok');
-}
-
-// The runs of a group that can share one plot: those of its most frequent kind.
-export function comparableRuns(rows) {
-  const kinds = new Map();
-  rows.filter((s) => s.kind && !s.status.startsWith('2D map') && !['no data', 'unreadable'].includes(s.status)).forEach((s) => kinds.set(s.kind, [...(kinds.get(s.kind) || []), s.path]));
-  return [...kinds.values()].sort((a, b) => b.length - a.length)[0] || [];
-}
-const COMPARE_AT_ONCE = 24;
-
-// ------------------------------------------------------------------ view
-export function renderDay(root) {
-  const all = folderFiles(), ofDay = shownDay(all), files = withoutSteps(ofDay), steps = ofDay.filter(isStep).length;
-  const sums = files.map(summaryOf);
-  const lst = S.library.listing;
-  const peeked = files.filter((r) => r.info).length;
-  const fitted = sums.filter((s) => s.status !== '' && s.value !== null);
-  const nFit = files.filter(fittable).length;
-  const unnamed = files.filter((r) => !r.start.from).length;
-  const multiDay = new Set(files.map((r) => dayKey(r.start.t))).size > 1;
-  const when = (s) => `${s.from ? '' : '≈'}${multiDay ? `${fmtDate(s.time)} ` : ''}${fmtTime(s.time)}`;
-
+export function renderDay({ main, side, dock }) {
+  const all = A.folderFiles(), here = S.library.listing;
+  if (!all.length) return welcome(main, side, dock, here);
+  const days = A.daysOf(all), day = A.currentDay(days), ofDay = A.shownDay(all), files = A.visible(ofDay), steps = ofDay.filter(A.isStep).length, sums = files.map(A.summaryOf), rows = sums.filter((s) => !D.onlyFitted || s.value !== null);
   // Followed through the whole folder, so a particle keeps its number and its place from day to day.
-  const places = D.by === 'place' ? followPlaces(all) : null;
-  const called = places && placeNames(places, new Map(all.map((r) => [r.path, runLabel(r.info, r.name)])));
-  const groups = [];
-  sums.forEach((s) => {
-    const p = places?.get(s.path);
-    const key = !places ? s.type : p ? `Particle ${p.n}${called.get(p) ? ` · ${called.get(p)}` : ''}` : 'Maps, line scans and files without a stage position';
-    let g = groups.find((x) => x.type === key);
-    if (!g) { g = { type: key, tag: places ? null : s.tag, place: p, rows: [] }; groups.push(g); }
-    g.rows.push(s); s.group = p ? key : places ? 'Other files' : s.type;
-  });
-  if (places) groups.sort((a, b) => !a.place - !b.place); // the maps between the runs last
+  const places = followPlaces(all), called = placeNames(places, new Map(all.map((r) => [r.path, runLabel(r.info, r.name)]))), groups = grouped(rows, places, called);
+  const o = overview(sums), repeats = repeatChoices(comparableKinds(repeatsOf(sums, places, called))), drift = driftOf((here?.groups || []).filter((g) => day === 'all' || A.dayKey(g.start) === day)), scale = A.timeline(sums);
+  const tools = [
+    ['values', 'Values', 'result', () => valuesTool(o, scale), { hint: 'What every run gave, over the day' }],
+    ['time', 'Time', 'clock', () => timeTool(o, sums), { hint: 'How long was spent on what' }],
+    ['check', 'To check', 'checks', () => checkTool(o), { hint: 'Failed fits, stopped and unreadable runs', badge: o.look.length || null }],
+    repeats.length ? ['repeats', 'Repeats', 'iters', () => repeatsTool(repeats), { hint: 'Each particle that was measured more than once: its first run next to the later ones' }] : null,
+    drift ? ['drift', 'Drift', 'measure', () => driftTool(drift), { hint: 'How far each particle moved between the re-hones that found it again' }] : null,
+  ].filter(Boolean);
+  const tool = S.ui.panel === 'stack' ? null : toolShown('day', tools), charts = [['values', 'Values'], repeats.length && ['repeats', 'Repeats'], drift && ['drift', 'Drift']].filter(Boolean);
+  if (charts.some(([id]) => id === tool)) D.chart = tool;
+  if (!charts.some(([id]) => id === D.chart)) D.chart = 'values';
+  const key = `${S.library.folder}|${day}|${D.by}|${D.look}`, at = days.findIndex((d) => d.key === day), first = sums[0];
+  if (room?.isConnected && shownKey) scrolled = shownKey === key ? room.scrollTop : 0;
+  shownKey = key;
+  // Hundreds of cards are only built again when something on them changed.
+  const now = JSON.stringify([key, D.onlyFitted, S.primary, S.ui.fileNames, sorted, rows.map((s) => [s.path, s.status, s.value, s.lines.length, !!s.info.type, S.files[s.path]?.fitStale, S.library.newSince[s.path]])]);
+  if (now !== roomSays) room = h('div', { class: 'd-room' }, D.look === 'table' ? dayTable(rows, places, called) : groups.map((g) => section(g, day === 'all')), rows.length ? null : note(D.onlyFitted ? 'No run of this day has a fit yet.' : 'No runs on this day.'));
+  roomSays = now;
+  main.replaceChildren(sheet({
+    title: day === 'all' ? `All ${days.length} days` : new Date(first.time * 1000).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }),
+    about: [here.name, `${files.length} run${files.length === 1 ? '' : 's'}`, A.rangeText(first.time, Math.max(...sums.map(A.endOf)), day === 'all'), files.some((r) => !r.info) ? `reading ${files.filter((r) => r.info).length} of ${files.length}` : ''].filter(Boolean).join(' · '),
+    right: [days.length > 1 ? dayPicker(days, at, day, all) : null, pick([['cards', 'Pictures'], ['table', 'Table']], D.look, (v) => { D.look = v; emit(); }, { label: 'Shown as' })],
+    body: [D.lanes && sums.length > 1 ? lanes(grouped(sums, places, called), scale, main.clientWidth - 190) : null, room],
+    bar: [h('div', { class: 'pc-layers' }, layer('Time line', D.lanes, () => { D.lanes = !D.lanes; }), layer('Only fitted runs', D.onlyFitted, () => { D.onlyFitted = !D.onlyFitted; }),
+      steps && steps < ofDay.length ? layer(`${steps} re-hone scans`, D.steps, () => { D.steps = !D.steps; }, 'The XY and Z scans each re-hone took to find its particle again. While they are hidden they are not fitted either.') : null),
+    h('span', { class: 'c-say' }, 'Sorted', pick([['type', 'by kind'], ['place', 'by particle', 'Runs within 1 µm of the one before count as the same particle']], D.by, (v) => { D.by = v; emit(); }))] }));
+  room.scrollTop = scrolled;
+  pageSide(side, 'day', tools, { above: summary(files, sums) });
+  const fig = D.chart === 'repeats' ? repeatFigure(repeats) : D.chart === 'drift' ? driftFigure(drift.again[F.place] || drift.again[0]) : (() => { const q = quantity(o); return q && valueFigure(q, A.pauses(sums)); })();
+  if (!fig) { dock.replaceChildren(); return; }
+  chart ??= plotHost();
+  const go = (v) => { D.chart = v; if (S.ui.panelOpen && S.ui.showTools && S.ui.panel !== 'stack') showTool('day', v); else emit(); };
+  pageDock(dock, 'day', [['chart', h('div', { class: 'c-axes' }, charts.length > 1 ? pick(charts, D.chart, go, { label: 'Picture' }) : null, chartHead(o, repeats, drift)), h('section', { class: 'plotcard' }, chart),
+    { right: iconBtn('copy', 'Copy the picture', () => renderImage(structuredClone(chart.figure), { width_in: 8.5, height_in: 4, dpi: 300 }).then(copyImage)) }]]);
+  drawPlot(chart, fig, { view: JSON.stringify([key, D.chart, D.quantity, R.id, R.against, R.share, F.place]), bottom: 34, top: 8, left: 52 });
+  if (!chart._clicks) {
+    chart._clicks = true;
+    chart.on('plotly_click', (e) => { const p = e.points?.[0]?.customdata; if (typeof p === 'string') open(p); });
+    chart.on('plotly_hover', (e) => { const p = e.points?.[0]?.customdata; document.querySelectorAll('[data-day-run]').forEach((q) => q.classList.toggle('is-pointed', q.dataset.dayRun === p)); });
+    chart.on('plotly_unhover', () => document.querySelectorAll('[data-day-run].is-pointed').forEach((q) => q.classList.remove('is-pointed')));
+  }
+}
+const layer = (words, on, flip, title) => h('button', { type: 'button', class: `pc-layer ${on ? 'on' : ''}`, 'aria-pressed': String(!!on), title, onclick: () => { flip(); emit(); } }, words);
 
-  const repeats = places && comparableKinds(repeatsOf(sums, places, called));
-  const day = currentDay(daysOf(all)), drift = driftOf((lst?.groups || []).filter((g) => day === 'all' || dayKey(g.start) === day));
-  const left = h('aside', { class: 'library side' },
-    h('span', { class: 'lbl' }, 'Day'),
-    lst ? h('div', { class: 'card pad', style: 'min-width:0' }, h('div', { style: 'font-weight:600;overflow-wrap:anywhere' }, lst.name), h('div', { class: 'note ellip path-tail', title: lst.path }, h('bdi', {}, lst.path)),
-      h('div', { class: 'note' }, `${files.length} .mat file${files.length === 1 ? '' : 's'} · ${groups.length} ${places ? 'groups' : `experiment type${groups.length === 1 ? '' : 's'}`}${peeked < files.length ? ` · scanning ${peeked}/${files.length}` : ''}`),
-      files.length ? h('div', { class: 'note' }, rangeText(files[0].start.t, files[files.length - 1].start.t, true)) : null, dayPicker(all))
-      : h('div', { class: 'note' }, 'Open a data folder (Analyze view, Library) to see its timeline.'),
-    h('button', { class: 'btn primary block', disabled: !nFit || !!D.fitting, onclick: () => fitAll(files) }, D.fitting ? `Fitting ${D.fitting}` : `Fit all fittable files (${nFit})`),
-    h('div', { class: 'note' }, 'Each file is opened in the background and fitted with its current Fit settings (Auto model for its experiment type). 2D maps and plot-only scans are skipped.'),
-    h('button', { class: 'btn block', disabled: !fitted.length || D.adding, onclick: () => addAllPlots(fitted) }, D.adding ? 'Adding…' : `Add all fitted plots to Figure composer (${fitted.length})`),
-    drift ? h('button', { class: 'btn block', title: 'How far each particle moved between the re-hones that found it again', onclick: () => openDrift(drift) }, `Drift between re-hones (${drift.runs})…`) : null,
-    repeats?.length ? h('button', { class: 'btn block', title: 'Each particle that was measured more than once: its first run next to the later ones, and the average change over all particles', onclick: () => openRepeats(repeats) }, `First run against repeats (${Math.max(...repeats.map((k) => k.particles.length))} particles)…`) : null,
-    h('label', { class: 'ck' }, h('input', { type: 'checkbox', checked: D.onlyFitted, onchange: (e) => { D.onlyFitted = e.target.checked; emit(); } }), 'Show fitted files only'),
-    steps && steps < ofDay.length ? h('label', { class: 'ck', title: 'The XY and Z scans each re-hone took to find its particle again. Fit all leaves them out too while they are hidden.' }, h('input', { type: 'checkbox', checked: D.steps, onchange: (e) => { D.steps = e.target.checked; emit(); } }), `Show the ${steps} re-hone scans`) : null,
-    h('div', { class: 'note' }, unnamed ? `Times are the acquisition start, recorded in the file or from its name. ${unnamed} file${unnamed === 1 ? ' has' : 's have'} neither, so ${unnamed === 1 ? 'its' : 'their'} save time is used (marked ≈).` : 'Times are the acquisition start, recorded in the file or from its name.'));
-
-  stripEl = stripEl || fitToCard(h('div', { class: 'plot' }));
-  const main = h('main', { class: 'main' },
-    h('div', { class: 'row wrap' }, h('h1', { style: 'margin-right:auto' }, places ? 'Timeline by particle' : 'Timeline by experiment type'),
-      seg([['type', 'By type'], ['place', 'By particle']], D.by, (v) => { D.by = v; emit(); }),
-      h('span', { class: 'note', style: 'flex:1 0 100%' }, 'Green: fitted. Grey bar: until the last save. Click a row to open it.')),
-    files.length ? h('section', { class: 'plotcard', style: `flex:none;height:${Math.max(150, 46 + (groups.length > 12 ? 20 : 34) * groups.length)}px;min-height:150px` }, stripEl) : null,
-    groups.length ? h('div', { class: `day-groups ${places ? 'places' : ''}` }, groups.map((g) => {
-      const rows = g.rows.filter((s) => !D.onlyFitted || s.value !== null);
-      if (!rows.length) return null;
-      const [bg, fg] = TAG_COLORS[g.tag] || ['#2A2F3A', '#C9D1DD'];
-      return h('section', { class: 'card', style: 'padding:10px 12px;display:flex;flex-direction:column;gap:4px;flex:none' },
-        h('div', { class: 'row' }, g.tag ? tag(g.tag) : null, h('span', { style: 'font-weight:600' }, g.type), g.place ? h('span', { class: 'note', title: 'Stage position of its last run. Runs within 1 µm of the one before count as the same particle.' }, `x ${g.place.x.toFixed(2)}, y ${g.place.y.toFixed(2)} µm`) : null, h('span', { class: 'note', style: 'margin-right:auto' }, `${rows.length} file${rows.length === 1 ? '' : 's'} · ${rangeText(g.rows[0].time, g.rows[g.rows.length - 1].time)}`),
-          (() => { const runs = comparableRuns(rows); return runs.length > 1 && runs.length <= COMPARE_AT_ONCE ? h('button', { class: 'btn sm', title: 'Open these runs over each other on the Analyze plot; the Compare view then shows them as a trend', onclick: async () => (await import('./library.js')).compareRuns(runs) }, `Compare ${runs.length}`) : null; })()),
-        rows.map((s) => h('div', { class: 'frow marked', style: `--mark:${fg}`, title: s.path, onclick: () => openFile(s.path).catch(() => {}) },
-          h('span', { class: 'mono dim', style: 'flex:none;white-space:nowrap;min-width:64px', title: timeTitle(s) }, when(s)),
-          places ? tag(s.tag) : null,
-          h('div', { style: 'min-width:0;flex:1' }, fileLabel(s.name),
-            h('div', { class: 'sub' }, [...(s.lines.length ? s.lines.map(lineText) : [s.nothing || (s.light || s.change ? '' : s.status), levelText(s)]), s.light?.replace(/ \([^()]*\)$/, ''), s.stopped && `stopped early: ${s.stopped}`].filter(Boolean).join(' · '))),
-          s.r2 !== null ? h('span', { class: 'mono dim' }, `R² ${fmt(s.r2, 3)}`) : null,
-          s.value !== null ? h('span', { class: `pill ${s.status}` }, s.status) : null)));
-    })) : h('div', { class: 'card pad', style: 'display:flex;flex-direction:column;gap:10px;align-items:flex-start' },
-      h('div', { class: 'note' }, lst ? `${lst.name} holds no .mat files itself.${lst.folders?.length ? ' Open one of its folders:' : ' Choose another folder in the Library.'}` : 'Open a data folder; this page lists what it contains, in the order it was measured.'),
-      lst?.folders?.length ? h('div', { class: 'row wrap', style: 'gap:6px' }, lst.folders.slice(0, 40).map((d) => h('button', { class: 'btn sm', title: d.path, onclick: async () => (await import('./library.js')).openFolder(d.path) }, d.name))) : null));
-
-  const rows = sums.filter((s) => !D.onlyFitted || s.value !== null);
-  const right = h('aside', { class: 'inspector' }, h('div', { class: 'insp-body' },
-    h('div', { class: 'row' }, h('span', { class: 'lbl' }, 'Overview'), h('span', { class: 'sp' }),
-      h('button', { class: 'btn sm', disabled: !rows.length, title: 'Copy one line per file, with every value', onclick: () => copyText(tableText(rows), 'Day summary copied') }, 'Copy table'),
-      h('button', { class: 'btn sm', disabled: !rows.length, onclick: () => saveCsv(rows).catch(() => {}) }, 'Save CSV')),
-    rows.length ? overviewPanel(rows, { open: (p) => openFile(p).catch(() => {}), clock: fmtTime, span })
-      : h('div', { class: 'note' }, 'Nothing to summarize yet.')));
-
-  mount(root, left, main, right);
-  drawStrip(sums);
+function dayPicker(days, i, day, all) {
+  const go = (key) => { D.day = key; emit(); lib.requestPeeks(A.shownDay(all).map((r) => r.path)); }; // the chosen day before the rest of the folder
+  const step = (by, words) => iconBtn('up', words, () => go(days[i + by].key), { cls: by < 0 ? 'd-back' : 'd-next', disabled: day === 'all' || !days[i + by] || !!D.fitting });
+  return h('div', { class: 'd-days' }, step(-1, 'The day before'), list([...days.slice().reverse().map((d) => [d.key, `${fmtDate(d.t)}, ${d.n} run${d.n === 1 ? '' : 's'}`]), ['all', `All ${days.length} days`]], day, go, { label: 'Day', disabled: !!D.fitting }), step(1, 'The day after'));
 }
 
-function drawStrip(sums) {
-  if (!sums.length || !stripEl) return;
-  const types = [...new Set(sums.map((s) => s.group))].sort((a, b) => (a === 'Other files') - (b === 'Other files'));
-  const trace = { type: 'scatter', mode: 'markers', x: sums.map((s) => new Date(s.time * 1000)), y: sums.map((s) => s.group), customdata: sums.map((s) => s.path),
-    text: sums.map((s) => `${s.name}<br>${s.status}${qtyText(s) ? '<br>' + qtyText(s) : levelText(s) ? '<br>' + levelText(s) : ''}`), hovertemplate: '%{text}<br>%{x|%H:%M:%S}<extra></extra>',
-    marker: { size: 11, color: sums.map((s) => (s.value !== null ? '#2E8B57' : '#FFFFFF')), line: { color: sums.map((s) => (TAG_COLORS[s.tag] || ['', '#555'])[1]), width: 2 } } };
-  // Start to last save, when that is a plausible run length (a copied file can carry a much later save time).
-  const runs = sums.filter((s) => s.from && s.saved > s.time && s.saved - s.time < 43200);
-  const bars = { type: 'scatter', mode: 'lines', hoverinfo: 'skip', line: { color: '#B9C2D0', width: 5 },
-    x: runs.flatMap((s) => [new Date(s.time * 1000), new Date(s.saved * 1000), null]), y: runs.flatMap((s) => [s.group, s.group, null]) };
-  const layout = { separators: '.', margin: { l: 120, r: 16, t: 8, b: 40 }, font: { family: 'Arial', size: 12, color: '#1D2330' }, showlegend: false, paper_bgcolor: '#fff', plot_bgcolor: '#fff',
-    xaxis: { automargin: true, title: { text: 'Acquisition start' }, showline: true, mirror: true, ticks: 'outside', gridcolor: '#ECEEF2' },
-    yaxis: { categoryorder: 'array', categoryarray: types.slice().reverse(), range: [-0.7, types.length - 0.3], showline: true, mirror: true, gridcolor: '#ECEEF2', automargin: true } };
-  Plotly.react(stripEl, [bars, trace], layout, { responsive: true, displayModeBar: false });
-  if (!stripEl._bound) {
-    stripEl._bound = true;
-    stripEl.on('plotly_click', (ev) => { const p = ev.points?.[0]?.customdata; if (p) openFile(p).catch(() => {}); });
+// ---------------------------------------------------------------- runs by kind or by particle
+function grouped(sums, places, called) {
+  const out = [];
+  for (const s of sums) {
+    const p = D.by === 'place' ? places.get(s.path) : null, key = D.by !== 'place' ? s.type : p ? `p${p.n}` : 'rest';
+    let g = out.find((x) => x.key === key);
+    if (!g) out.push(g = { key, place: p, name: D.by !== 'place' ? s.type : p ? called.get(p) || `Particle ${p.n}` : 'Maps and scans', rows: [] });
+    g.rows.push(s);
   }
+  return D.by === 'place' ? out.sort((a, b) => !a.place - !b.place) : out; // the maps between the runs last
+}
+const stateOf = (s) => (/FAIL/i.test(s.status) || ['unreadable', 'no data'].includes(s.status) ? 'bad' : /WARN/i.test(s.status) || s.stopped ? 'warn' : s.value !== null ? 'fit' : '');
+
+// One line per group, a block from the start of each run to its last save.
+function lanes(groups, scale, width) {
+  const flat = groups.length > 14, marks = A.ticks(scale, 100, Math.max(5, 5400 / Math.max(300, width)));
+  return h('div', { class: `d-lanes ${flat ? 'is-flat' : ''}`, role: 'group', 'aria-label': 'Time line' },
+    h('div', { class: 'd-names' }, groups.map((g) => h('button', { type: 'button', title: `${g.name}\nGo to its ${g.rows.length} run${g.rows.length === 1 ? '' : 's'}`, onclick: () => room.querySelector(`[data-group="${CSS.escape(g.key)}"]`)?.scrollIntoView({ block: 'start', behavior: 'smooth' }) }, g.name))),
+    h('div', { class: 'd-time' },
+      scale.folds.map((f) => h('i', { class: 'd-fold', style: `left:${f.x}%;width:${f.w}%`, title: `${span(Math.round(f.seconds))} without a run` })), marks.map((t) => h('i', { class: 'd-rule', style: `left:${t.x}%` })),
+      groups.map((g) => h('div', { class: 'd-lane' }, g.rows.map((s) => { const x = scale.at(s.time), w = scale.at(A.endOf(s)) - x;
+        return h('button', { type: 'button', class: `d-run ${stateOf(s)}`, style: `left:${x.toFixed(3)}%;width:max(6px, ${w.toFixed(3)}%)`, 'aria-label': `${nameOf(s.path, s.info)}, ${fmtTime(s.time)}`, ...pointed(s.path), onclick: () => open(s.path), oncontextmenu: (e) => { e.preventDefault(); hidePeek(); runMenu(e, s.path); } }); }))),
+      h('div', { class: 'd-ticks' }, marks.map((t) => h('span', { class: t.x < 4 ? 'at-start' : '', style: `left:${t.x}%` }, t.day ? h('b', {}, `${t.day} `) : null, t.text)))));
+}
+
+function section(g, long) {
+  const runs = A.comparableRuns(g.rows), many = g.rows.length > 1;
+  return h('section', { class: 'd-group', 'data-group': g.key },
+    h('header', {}, h('h2', {}, g.name), h('span', {}, [many ? `${g.rows.length} runs` : '', g.place ? `x ${g.place.x.toFixed(2)}, y ${g.place.y.toFixed(2)} µm`.replaceAll('-', '−') : ''].filter(Boolean).join(' · ')), h('i'),
+      runs.length > 1 && runs.length <= A.COMPARE_AT_ONCE ? btn(`Compare ${runs.length === g.rows.length ? 'all ' : ''}${runs.length}`, () => lib.compareRuns(runs), { ic: 'compare', title: 'Lay these runs over each other in Analyze' }) : null),
+    h('div', { class: 'd-cards' }, g.rows.map((s) => card(s, long))));
+}
+// What a run says about itself: its result first, else what can be told without a fit.
+const words = (s) => (s.lines.length ? s.lines.map(A.lineText) : [(s.info.grid ? s.nothing.split(' · ').pop() : s.nothing) || A.levelText(s) || (['not fitted', 'plot-only'].includes(s.status) ? '' : s.status)]).filter(Boolean).map(pm);
+function card(s, long) {
+  const [says, ...more] = words(s), dot = s.info.type ? mark(s.path, s.info) : null, name = nameOf(s.path, s.info), kind = `${s.type} · `;
+  return h('button', { type: 'button', class: `d-card ${S.primary === s.path ? 'on' : ''}`, ...pointed(s.path), onclick: () => open(s.path), oncontextmenu: (e) => { e.preventDefault(); hidePeek(); runMenu(e, s.path); } },
+    h('span', { class: 'd-pic' }, picture(s.path, 'day'), dot ? h('i', { class: `run-dot ${dot[0]}` }) : null), h('b', {}, D.by === 'type' && name.startsWith(kind) ? name.slice(kind.length) : name),
+    says ? h('span', { class: `d-says ${stateOf(s)}` }, says) : null, more.length ? h('small', {}, more.slice(0, 2).join(' · ')) : null,
+    h('small', { class: 'd-when', title: A.timeTitle(s) }, `${s.from ? '' : '≈ '}${long ? `${fmtDate(s.time)}, ` : ''}${fmtTime(s.time)}`, A.endOf(s) > s.time ? h('span', {}, span(Math.round(A.endOf(s) - s.time))) : null, s.light && s.info.type !== 'TimeTrace' ? h('span', { title: s.light }, '488 before') : null));
+}
+const ORDER = { time: (s) => s.time, name: (s) => nameOf(s.path, s.info).toLowerCase(), kind: (s) => s.type, long: (s) => A.endOf(s) - s.time, value: (s) => `${s.qty}`.padEnd(12) + String(1e15 + (s.value ?? -1e14) * 1e3).padStart(24), r2: (s) => s.r2 ?? -9 };
+function dayTable(rows, places, called) {
+  const by = ORDER[sorted[0]], list_ = [...rows].sort((a, b) => { const [x, y] = [by(a), by(b)]; return (x < y ? -1 : x > y ? 1 : a.time - b.time) * sorted[1]; });
+  const head = (id, text, title) => [sorted[0] === id ? `${text} ${sorted[1] > 0 ? '↑' : '↓'}` : text, title, () => { sorted = [id, sorted[0] === id ? -sorted[1] : 1]; emit(); }];
+  const where = (s) => { const p = places.get(s.path); return p ? called.get(p) || String(p.n) : ''; }, some = rows.some(where);
+  return table([' ', head('time', 'Start', 'Recorded in the file, or from its name; ≈ is the time it was saved'), head('name', 'Run'), head('kind', 'Kind'), some ? ['Particle', 'By the recorded stage position'] : null, head('long', 'Took', 'From the start to the last save'), head('value', 'Result'), head('r2', 'R²'), ['Also', 'Contrast or change without a fit, light before the run, and why it stopped']].filter(Boolean),
+    list_.map((s) => { const [first, ...more] = s.lines.map(A.lineText).map(pm);
+      return { cells: [h('span', { class: 'd-small' }, picture(s.path, 'dayrow')), `${s.from ? '' : '≈ '}${fmtTime(s.time)}`, nameOf(s.path, s.info), s.type, ...(some ? [where(s)] : []), A.endOf(s) > s.time ? span(Math.round(A.endOf(s) - s.time)) : '', h('span', { class: `d-says ${stateOf(s)}` }, first || s.nothing || ''), s.r2 === null ? '' : fmt(s.r2, 3), pm([...more, A.levelText(s), s.light, s.stopped && `stopped early: ${s.stopped}`].filter(Boolean).join(' · '))], title: s.path, run: () => open(s.path), ...pointed(s.path) }; }), { label: 'Runs of the day', cls: 'words d-table' });
+}
+
+// ---------------------------------------------------------------- the card on top
+function summary(files, sums) {
+  const can = files.filter(A.fittable), left = A.unfitted(files), done = sums.filter((s) => s.value !== null), rest = can.length - left.length;
+  const run = D.fitting ? btn(`Stop, at ${D.fitting}`, () => { D.stop = true; }, { kind: 'line', title: 'Stops after the run that is being fitted' }) : can.length ? btn(left.length ? `Fit ${left.length === can.length ? 'all ' : 'the other '}${left.length}` : 'Fit all again', () => A.fitAll(files), { kind: left.length ? 'main' : '', title: 'Each run with its own settings, or the usual curve of its kind. Maps are left out.' }) : null;
+  return h('section', { class: 'rc', role: 'status', 'aria-label': 'The day' }, big('Fitted', can.length ? String(rest) : '–', can.length ? `of ${can.length}` : '', can.length === 1 ? 'run' : 'runs', { right: [run] }),
+    row(btn('Save as CSV', () => saveDaySummary().catch(() => {}), { title: 'One line per run, with every value (Ctrl+S)' }), btn('Copy the table', copyDaySummary, { title: 'Ctrl+Shift+C' }), done.length ? doing(done.length === 1 ? 'Put it on a page' : `Put ${done.length} plots on a page`, D.adding && 'Adding…', () => A.addAllPlots(done), { title: 'Adds the fitted plots to the Figure page' }) : null));
+}
+
+// ---------------------------------------------------------------- Values
+const idOf = (q) => `${q.label}|${q.unit}`;
+const quantity = (o) => o.quantities.find((q) => idOf(q) === D.quantity) || o.quantities[0] || null;
+const kindFirst = (label) => { const [kind, ...what] = label.split(' · '); const own = what.join(' · ') || label; return [own.charAt(0).toUpperCase() + own.slice(1), what.length ? kind : '']; };
+function valuesTool(o, scale) {
+  const now = quantity(o);
+  if (!now) return note('Nothing to show yet. Fit the runs, or open a folder with time traces, whose change is known without a fit.');
+  const choose = (q) => { D.quantity = idOf(q); D.chart = 'values'; emit(); };
+  return h('div', { class: 'd-values' }, o.quantities.map((q) => { const one = q.points.length === 1, [what, kind] = kindFirst(q.label);
+    return h('button', { type: 'button', class: q === now ? 'on' : '', 'aria-pressed': String(q === now), title: one ? q.points[0].name : 'Shown below the runs', onclick: () => choose(q) }, h('span', {}, h('b', {}, what), h('small', {}, [kind, one ? '' : `${q.points.length} runs`].filter(Boolean).join(', '))),
+      one ? h('em', {}, show(q.points[0].value, q.points[0].error, q.unit)) : [h('em', {}, valueRange(q)), h('i', { html: dots(q, scale.at, 'var(--key)') })]); }));
+}
+function chartHead(o, repeats, drift) {
+  if (D.chart === 'values') { const now = quantity(o); return [list(o.quantities.map((q) => [idOf(q), quantityName(q.label)]), idOf(now), (v) => { D.quantity = v; emit(); }, { label: 'Value', cls: 'strong' }), now.points.length > 1 ? h('span', {}, valueRange(now)) : null]; }
+  if (D.chart === 'drift') return [h('span', {}, driftName(drift.again[F.place] || drift.again[0])), h('span', { class: 'd-key' }, Object.entries(COLOR).map(([k, c]) => h('span', { style: `--series:${c}` }, h('i'), k)))];
+  const { k, q } = repeatNow(repeats), most = Math.max(...k.particles.map((p) => p.runs.length));
+  return [h('span', {}, q.name), R.against === 'run' ? h('span', { class: 'd-key' }, RUN_COLORS.slice(0, most).map((c, i) => h('span', { style: `--series:${c}` }, h('i'), i ? String(i + 1) : 'run 1'))) : null];
+}
+
+// ---------------------------------------------------------------- Time and what needs a look
+function timeTool(o, sums) {
+  const most = Math.max(...o.types.map((t) => t.seconds), 1), all = o.types.reduce((s, t) => s + t.seconds, 0), idle = A.pauses(sums, 0, 900).reduce((s, [a, b]) => s + b - a, 0), unknown = sums.filter((s) => !s.from).length;
+  return [h('div', { class: 'd-times' }, o.types.map((t) => h('div', {}, h('b', {}, t.type), h('small', {}, `${t.n} run${t.n === 1 ? '' : 's'}`), h('em', {}, t.seconds ? span(Math.round(t.seconds)) : '–'), h('i', { style: `--part:${(100 * t.seconds) / most}%` })))),
+    all ? note(`${span(Math.round(all))} of measuring in all${idle ? `; ${span(Math.round(idle))} in pauses of more than 15 min` : ''}. Counted from the start of each run to its last save.`) : null,
+    unknown ? note(`${unknown} run${unknown === 1 ? ' has' : 's have'} no recorded start, so ${unknown === 1 ? 'its' : 'their'} save time is used (marked ≈).`) : null];
+}
+function checkTool(o) {
+  if (!o.look.length) return finding('good', 'Nothing stands out', 'No failed fit, no run that stopped early, no file that cannot be read.');
+  return h('div', { class: 'c-runs' }, o.look.map((p) => h('div', { class: 'c-run', ...pointed(p.path) }, h('span', { class: 'c-pic' }, picture(p.path, 'cmp')), h('button', { type: 'button', class: 'c-text', title: p.path, onclick: () => open(p.path) }, h('b', {}, nameOf(p.path)), h('small', {}, h('span', { class: 'warn' }, p.why))))));
+}
+
+// ---------------------------------------------------------------- Repeats
+const repeatNow = (choices) => choices.find((c) => c.id === R.id) || choices[0];
+function repeatFigure(choices) {
+  const { k, q } = repeatNow(choices);
+  askLight(choices);
+  return R.against === 'run' ? repeatsFigure(k.particles, q, R.share) : seriesFigure(k.particles, q, R.against, R.share, R.light);
+}
+// The 488 light every run had received before, once per set of runs.
+function askLight(choices) {
+  const paths = [...new Set(choices.flatMap(({ k }) => k.particles.flatMap((p) => p.runs.map((s) => s.path))))], key = paths.join('|');
+  if (R.asked === key) return;
+  Object.assign(R, { asked: key, light: null });
+  call('light_dose', { paths }, { quiet: true }).then((r) => { R.light = new Map(Object.entries(r)); }, () => { R.light = new Map(); }).finally(() => { if (S.view === 'day') emit(); });
+}
+function repeatsTool(choices) {
+  const now = repeatNow(choices), { k, q } = now, { rows, skipped } = againstFirst(k.particles, q), set = (patch) => { Object.assign(R, patch); D.chart = 'repeats'; emit(); };
+  const say = (v, e, u) => pm(displayValue(v, e, u).withUnit), mean = (v) => say(Number(v.toPrecision(3)), null, q.unit), signed = (r) => `${r.d > 0 ? '+' : ''}${say(r.d, r.e, q.relative ? '%' : q.unit)}`, dose = ['joules', 'seconds'].includes(R.against), split = rows.some((r) => r.group !== 'All');
+  return [
+    line('Value', list(choices.map((c) => [c.id, c.name]), now.id, (v) => set({ id: v }), { label: 'Value' })), line('Against', list(Object.entries(AGAINST).map(([id, a]) => [id, a.label]), R.against, (v) => set({ against: v }), { label: 'Against' })),
+    switchLine('In % of the first run', R.share, (v) => set({ share: v })),
+    rows.length ? [h('h3', { class: 'd-title' }, `${q.relative ? 'Change' : 'Difference'} from the first run`), table([split ? 'Particles' : null, 'Run', ['Pairs', 'Particles with both runs'], q.relative ? 'Change' : 'Difference', ['↑ / ↓', 'Particles where it was higher / lower']].filter((t) => t !== null),
+      rows.map((r) => ({ cells: [...(split ? [r.group] : []), r.run, r.n, h('b', {}, signed(r)), `${r.up} / ${r.n - r.up}`], title: `First run: ${mean(r.first)} on average. This run: ${mean(r.later)}.` })), { label: 'Later runs against the first' }), note('The errors come from the scatter between particles, so they say how well the average is known.')] : note('No later run can be compared with a first one.'),
+    skipped.length ? note(`Left out, because ${k.kind === 'TimeTrace' ? 'the 488 power or filter' : 'the scan or its pulses'} differed from the first run: ${skipped.join(', ')}.`) : null,
+    dose ? note(R.light ? `Light is counted from the exposures recorded in this folder. ${filterNote(k.particles, R.light)}` : 'Reading the 488 exposures of the folder…') : null,
+    k.kind === 'TimeTrace' ? note('Levels and changes are above the level with the 488 off, where that was measured.') : null,
+    row(btn('Copy the numbers', () => copyText(repeatsTable(k, q, R.light).map((r) => r.join('\t')).join('\n'), 'Data copied'), { ic: 'copy', title: 'One line per run, with the 488 light it had received before' })),
+  ];
+}
+
+// ---------------------------------------------------------------- Drift
+function driftTool(d) {
+  const two = (v) => fmt(v, 2), place = d.again[F.place] || d.again[0];
+  return [
+    over('Particle', list(d.again.map((p, i) => [i, driftName(p)]), F.place, (v) => { F.place = +v; D.chart = 'drift'; emit(); }, { label: 'Particle' })),
+    h('h3', { class: 'd-title' }, `All ${d.again.length} particles found again`),
+    table([['After', 'Time since the last re-hone'], ['Times', 'How often'], ['xy (µm)', 'Median, and what 9 of 10 stay below'], ['z (µm)', 'Median, and what 9 of 10 stay below']], d.gaps.map((g) => [g.label, g.n, [h('b', {}, two(g.xy)), h('small', { class: 'below' }, `to ${two(g.xy90)}`)], [h('b', {}, two(g.z)), h('small', { class: 'below' }, `to ${two(g.z90)}`)]]), { label: 'Drift by the time between two re-hones' }),
+    note(`The median change, and below it what 9 of 10 stay under, from where each re-hone ended in commanded stage coordinates: a coarse move or a trip to another particle in between counts too.${d.lost ? ` ${d.lost} of ${d.runs} re-hones found no particle and are left out.` : ''}`),
+    row(btn('Copy the positions', () => copyText(driftTable(place).map((r) => r.join('\t')).join('\n'), 'Data copied'), { ic: 'copy' })),
+  ];
+}
+
+// ---------------------------------------------------------------- nothing to show
+function welcome(main, side, dock, here) {
+  const folders = here?.folders || [], recent = (S.settings.recent_folders || []).filter((p) => p !== S.library.folder).slice(0, 8), tile = (p, name) => h('button', { type: 'button', title: p, onclick: () => lib.openFolder(p).catch(() => {}) }, icon('folder', 17), h('span', {}, name));
+  main.replaceChildren(sheet({ title: 'Day', body: nothing('What was measured, in order', here ? `${here.name} holds no runs itself.${folders.length ? ' Open one of its folders:' : ''}` : 'Open the folder of a day or of a sample: every run along a time line, with what it gave.',
+    row(btn('Choose folder…', lib.chooseFolder, { kind: 'main', ic: 'folder' }), gap()), h('div', { class: 'd-folders' }, folders.length ? folders.slice(0, 60).map((d) => tile(d.path, d.name)) : recent.map((p) => tile(p, basename(p))))) }));
+  dock.replaceChildren(); side.replaceChildren();
 }

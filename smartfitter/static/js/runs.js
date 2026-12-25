@@ -18,7 +18,7 @@ import { currentFigure } from './analyze.js';
 
 let root = null, box = null, focusOn = null, anchorAt = null;
 const scrolls = {}; // folder -> how far its list is scrolled
-const nameOf = (p, info = infoOf(p)) => (S.ui.fileNames === 'file' ? basename(p).replace(/\.mat$/i, '') : runName(p, info));
+export const nameOf = (p, info = infoOf(p)) => (S.ui.fileNames === 'file' ? basename(p).replace(/\.mat$/i, '') : runName(p, info));
 const keep = () => S.library.folder || '';
 
 // ---- what a row says
@@ -38,7 +38,7 @@ export function keyFact(p, i) {
   return n ? `${n} points` : '';
 }
 // Colour of the dot on a picture, and what it means. Nothing is marked when nothing needs a look.
-function mark(p, i) {
+export function mark(p, i) {
   const f = S.files[p], fit = f?.fit?.[f.detector], failed = Object.keys(f?.info?.detector_errors || {}), [done, target] = share(i);
   if (i.error) return ['bad', i.error];
   if (failed.length) return ['bad', `${failed.length} detector could not be read: ${Object.values(f.info.detector_errors).join('; ')}`];
@@ -103,7 +103,7 @@ export function stepRun(by) {
   const paths = [...(box?.querySelectorAll('.run[data-path]') || [])].map((r) => r.dataset.path), i = paths.indexOf(S.primary), to = i < 0 ? (by > 0 ? 0 : paths.length - 1) : i + by;
   if (to >= 0 && to < paths.length) lib.openPath(paths[to]).then(() => box.querySelector(`.run[data-path="${CSS.escape(paths[to])}"]`)?.scrollIntoView({ block: 'nearest' }));
 }
-function runMenu(e, p) {
+export function runMenu(e, p) {
   const main = active(), i = infoOf(p), f = S.files[p], over = S.overlays.includes(p) && !!f, fits = main && main.path !== p && comparable(i, main.info), same = lib.onSameParticle(p);
   contextMenu(e.clientX, e.clientY, [
     { label: over && fits ? 'Open on its own' : 'Open', run: () => lib.openPath(p) },
@@ -123,6 +123,8 @@ function runMenu(e, p) {
 let card = null, waiting = 0, warm = 0;
 export function hidePeek() { clearTimeout(waiting); if (card) { card.remove(); card = null; warm = performance.now(); } }
 const leavePeek = () => { clearTimeout(waiting); waiting = setTimeout(hidePeek, 90); };
+// for a run shown anywhere else: its card comes up beside the picture
+export const peeks = (p) => ({ onpointerenter: (e) => { if (e.pointerType === 'mouse') askPeek(e.currentTarget, p); }, onpointerleave: leavePeek });
 function askPeek(el, p) { clearTimeout(waiting); waiting = setTimeout(() => peekNow(el, p), card || performance.now() - warm < 200 ? 40 : 480); }
 function peekNow(el, p) {
   if (!el.isConnected || document.querySelector('.u-pop, .ctx, .modal-back') || document.body.classList.contains('dragging')) return;

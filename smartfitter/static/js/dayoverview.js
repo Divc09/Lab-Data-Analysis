@@ -1,6 +1,6 @@
-// The day at a glance, beside the file list: time spent per experiment type, every measured quantity over the day, and
+// The day in numbers: time spent per experiment type, every measured quantity over the day, and
 // the files that need a look. It only gathers what the list already says; it fits nothing.
-import { h, fmt, tag } from './util.js';
+import { fmt } from './util.js';
 import { displayUnit, displayValue, prettyUnit } from './unitdisplay.js';
 
 const middle = (v) => { const a = [...v].sort((x, y) => x - y), i = a.length >> 1; return a.length % 2 ? a[i] : (a[i - 1] + a[i]) / 2; };
@@ -33,35 +33,35 @@ export function overview(sums) {
 }
 
 // Dots over the day. Error bars longer than the picture are cut at its edge; a line marks zero when the values cross it.
-export function dots(q, from, to, color, height = 58) {
+export function dots(q, at, color, height = 44) {
   const spread = q.high - q.low || Math.abs(q.high) || 1;
   const reach = q.points.map((p) => Math.min(p.error ?? 0, spread));
   const lo = Math.min(...q.points.map((p, i) => p.value - reach[i])), hi = Math.max(...q.points.map((p, i) => p.value + reach[i]));
   const y = (v) => (5 + (height - 10) * (1 - (Math.min(hi, Math.max(lo, v)) - lo) / (hi - lo || 1))).toFixed(1);
-  const x = (t) => `${(2 + 96 * (to > from ? (t - from) / (to - from) : 0.5)).toFixed(2)}%`;
+  const x = (t) => `${(3 + 0.94 * at(t)).toFixed(2)}%`;
   const zero = lo < 0 && hi > 0 ? `<line class="zero" x1="0" x2="100%" y1="${y(0)}" y2="${y(0)}"/>` : '';
-  return `<svg width="100%" height="${height}" role="img">${zero}${q.points.map((p, i) => `${p.error ? `<line x1="${x(p.time)}" x2="${x(p.time)}" y1="${y(p.value - p.error)}" y2="${y(p.value + p.error)}" stroke="${color}" opacity=".45"/>` : ''}<circle data-i="${i}" cx="${x(p.time)}" cy="${y(p.value)}" r="3.5" fill="${color}"/>`).join('')}</svg>`;
+  return `<svg width="100%" height="${height}" aria-hidden="true">${zero}${q.points.map((p, i) => `${p.error ? `<line x1="${x(p.time)}" x2="${x(p.time)}" y1="${y(p.value - p.error)}" y2="${y(p.value + p.error)}" stroke="${color}" opacity=".45"/>` : ''}<circle data-i="${i}" cx="${x(p.time)}" cy="${y(p.value)}" r="3" fill="${color}"/>`).join('')}</svg>`;
 }
 
 const clean = (t) => String(t).replace(/ dimensionless.*$/, '').replace(/-(?=[\d.])/g, '−');
-const show = (v, e, unit) => clean(displayValue(v, e ?? null, unit).withUnit);
+// "Rabi · f_Rabi" -> "Rabi, f_Rabi"; a T1 of a T1 run is only a T1
+export const quantityName = (label) => { const [kind, ...what] = label.split(' · '); return what.length && what.join(' · ') !== kind ? `${kind}, ${what.join(' · ')}` : kind; };
+export const show = (v, e, unit) => clean(displayValue(v, e ?? null, unit).withUnit);
 export function rangeText(q) {
   const d = displayUnit(q.median, q.unit), f = (v) => fmt(v * d.scale, 3), u = clean(prettyUnit(d.unit || ''));
   return clean(`median ${f(q.median)}, from ${f(q.low)} to ${f(q.high)}${u && !/^dimensionless/.test(u) ? ` ${u}` : ''}`);
 }
 
-export function overviewPanel(sums, { open, clock, span }) {
-  const o = overview(sums), from = Math.min(...sums.map((s) => s.time)), to = Math.max(...sums.map((s) => s.time));
-  const file = (p, extra) => h('button', { class: 'look-row', title: p.path, onclick: () => open(p.path) }, h('span', { class: 'ellip' }, p.name.replace(/\.mat$/i, '')), h('span', { class: 'dim' }, extra));
-  return h('div', { class: 'day-over' },
-    h('div', { class: 'over-types' }, o.types.map((t) => h('div', { class: 'row' }, t.tag ? tag(t.tag) : null, h('span', { class: 'ellip', style: 'flex:1' }, t.type), h('span', { class: 'mono' }, String(t.n)),
-      h('span', { class: 'mono dim', style: 'min-width:62px;text-align:right', title: 'From each start to its last save, added up' }, t.seconds ? span(Math.round(t.seconds)) : '')))),
-    o.quantities.map((q) => {
-      const color = 'var(--accent)', one = q.points.length === 1;
-      return h('div', { class: 'over-q' }, h('div', { class: 'row' }, h('b', { class: 'ellip', style: 'flex:1', title: q.label }, q.label), h('span', { class: 'dim' }, `${q.points.length} ${one ? 'run' : 'runs'}`)),
-        one ? h('button', { class: 'link-btn mono', title: q.points[0].path, onclick: () => open(q.points[0].path) }, show(q.points[0].value, q.points[0].error, q.unit))
-          : [h('div', { class: 'over-dots', html: dots(q, from, to, color), onclick: (e) => { const i = e.target.dataset?.i; if (i !== undefined) open(q.points[+i].path); },
-            onmouseover: (e) => { const i = e.target.dataset?.i; if (i === undefined) return; const p = q.points[+i]; e.currentTarget.title = `${p.name}\n${clock(p.time)} · ${show(p.value, p.error, q.unit)}`; } }), h('div', { class: 'sub' }, rangeText(q))]);
-    }),
-    o.look.length ? h('details', { class: 'over-look', open: o.look.length <= 6 }, h('summary', {}, `Worth a look (${o.look.length})`), o.look.map((p) => file(p, p.why))) : null);
+// One value of every run over the day, with its error bars and the median. scale: what the numbers are multiplied by to be shown.
+export function valueFigure(q, breaks = []) {
+  const d = displayUnit(q.median, q.unit), k = d.scale, u = clean(prettyUnit(d.unit || '')), state = (p) => (/FAIL/i.test(p.status) ? '#C0392B' : /WARN/i.test(p.status) ? '#C98A12' : '#1F5FBF');
+  const at = (t) => new Date(t * 1000), xs = q.points.map((p) => at(p.time)), v = q.points.map((p) => p.value * k), e = q.points.map((p) => (p.error ?? 0) * k), spread = (q.high - q.low) * k || Math.abs(q.high * k) || 1;
+  // One very long error bar does not set the scale of all.
+  const lo = Math.min(...v.map((y, i) => y - Math.min(e[i], spread))), hi = Math.max(...v.map((y, i) => y + Math.min(e[i], spread))), pad = (hi - lo || 1) * 0.09;
+  const data = [{ type: 'scatter', mode: 'lines', x: [xs[0], xs.at(-1)], y: [q.median * k, q.median * k], hoverinfo: 'skip', line: { color: '#6B7380', dash: 'dot', width: 1.4 }, meta: { role: 'zero' } },
+    { type: 'scatter', mode: 'markers', x: xs, y: v, customdata: q.points.map((p) => p.path), text: q.points.map((p) => `${p.name.replace(/\.mat$/i, '')}<br>${show(p.value, p.error, q.unit)}`), hovertemplate: '%{text}<extra></extra>', error_y: { type: 'data', array: e, thickness: 1.2, width: 4, color: '#1D2330' },
+      marker: { size: 10, color: q.points.map(state), line: { color: q.points.map(state), width: 1 } }, meta: { role: 'points', own: q.points.map((p) => (/FAIL|WARN/i.test(p.status) ? state(p) : null)) } }];
+  const frame = { showline: true, mirror: true, ticks: 'outside', gridcolor: '#ECEEF2', exponentformat: 'none', zeroline: false };
+  return { data, layout: { separators: '.', showlegend: false, font: { family: 'Arial', size: 13, color: '#1D2330' }, paper_bgcolor: '#fff', plot_bgcolor: '#fff', margin: { l: 80, r: 20, t: 20, b: 60 },
+    xaxis: { ...frame, type: 'date', title: { text: 'Start of the run' }, rangebreaks: breaks.map(([a, b]) => ({ bounds: [at(a), at(b)] })) }, yaxis: { ...frame, range: [lo - pad, hi + pad], title: { text: `${quantityName(q.label)}${u && !/^dimensionless/.test(u) ? ` [${u}]` : ''}` } } } };
 }
