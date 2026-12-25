@@ -3,7 +3,7 @@
 import { call } from './api.js';
 import { S, emit, commit, sampleSelection, detLabel, compareFile, addCompareItem, refreshCompareItems, resultFreshness, recordResult, envelopeFor, reloadCompareItem, active, currentResult, acquisitionTime } from './state.js';
 import { comparisonFiles, seriesDetector, filePresentation, fewPoints } from './seriescontrol.js';
-import { finiteExtent, maxAbs } from './numeric.js';
+import { crowdsAtStart, finiteExtent, maxAbs } from './numeric.js';
 import { modelName, modelEquation } from './modelinfo.js';
 import { fmt, toast, basename, trendStats, fmtTime, fmtDate, fmtStamp, clone, throughZero, shortNames, runKey } from './util.js';
 import { PALETTES, cycleColor, MODE_LABEL, resultLines, lopsided, unevenError } from './plotstyle.js';
@@ -412,9 +412,15 @@ export function prepare() {
   if (!c.gf || (!c.gf.userSet && GF_FOR_TYPE[type] && c.gf.model !== GF_FOR_TYPE[type])) { const model = GF_FOR_TYPE[type] || 'RabiCosine'; c.gf = { model, shared: [GF_DEFAULT_SHARED[model]] }; }
   // One bright sample would set the scale of a trace: compare those as a share of their starting level.
   if (traces ? !c.normPicked && c.norm === 'max' : c.norm === 'start') c.norm = traces ? 'start' : 'max';
+  // Once most T1 runs have a good curve, the curves set the heights: they compare how fast, whatever the contrast and the noise.
+  else if (!traces && !c.normPicked && type === 'T1' && c.norm !== 'none') { const shown = set.filter((p) => !c.hidden.includes(p)), good = shown.filter((p) => freshResult(p) && statusOf(p) !== 'FAIL').length; c.norm = good > 1 && good >= 0.6 * shown.length ? 'curve' : 'max'; }
   readLevels(set);
   return { c, set, traces };
 }
+// Waiting times on a log grid crowd at the short end of an even axis; a log axis is offered for them.
+const shownX = (set) => set.filter((p) => !C().hidden?.includes(p)).map((p) => { const f = compareFile(p); return f?.data[f.detector]?.proc?.x || []; });
+export const logFits = (set) => C().align === 'none' && shownX(set).every((x) => x.every((v) => v === null || v > 0));
+export const logHelps = (set) => logFits(set) && shownX(set).some(crowdsAtStart);
 // Runs in the order of the setting they were swept over, coloured along one scale when there are more than a few.
 export function orderBySetting(f, key) {
   const files = comparisonFiles(f), at = (o) => settingValue(settingsOf(o.path), key);

@@ -1,7 +1,7 @@
 // The Compare page: every run of a set in one plot, one of their values against time or a setting, and one fit through all.
 import { S, emit, commit, compareFile, addCompareItem, active, removeOverlay, addOverlay, openFile } from './state.js';
 import { call } from './api.js';
-import { h, fmt, num, clone, basename, toast, typeName, typeWords, fmtStamp, tellApart } from './util.js';
+import { h, fmt, num, clone, basename, toast, typeName, typeWords, fmtStamp, tellApart, shortNames } from './util.js';
 import { btn, iconBtn, pick, list, line, switchLine, typed, note, care, row, gap, more, part, table, doing, pop, actions, facts, finding } from './ui.js';
 import { pageSide, pageDock, sheet, nothing, plotHost, drawPlot, pointOut, whenPointed } from './pageframe.js';
 import { big } from './resultcard.js';
@@ -64,7 +64,7 @@ export function renderCompare({ main, side, dock }) {
     ['values', 'Values', 'result', () => valuesTool(c, set, names, t, traces), { hint: 'One value of every run, its mean and trend' }],
     ['together', 'One fit', 'layers', () => togetherTool(c, names), { hint: 'One curve through all runs, with values they share' }],
   ], { above: summary(c, set, f, follow, t) });
-  drawPlot(runsPlot, fig, { rename: names, move: !swap, view: JSON.stringify([c.norm, c.align, c.layout, c.set, c.hidden]), bottom: 38, top: c.layout === 'grid' ? 24 : 12, edits: { axisTitleText: true } });
+  drawPlot(runsPlot, fig, { rename: names, move: !swap, view: JSON.stringify([c.norm, !!c.logx, c.align, c.layout, c.set, c.hidden]), bottom: 38, top: c.layout === 'grid' ? 24 : 12, edits: { axisTitleText: true } });
   drawPlot(trendPlot, trendFigure(t.pts, t, names), { view: JSON.stringify([c.param, c.against, c.metaKey, c.set]), bottom: 34, top: 8, left: 52, edits: { axisTitleText: true } });
   whenPointed(runsPlot, (run) => point(run)); whenPointed(trendPlot, (run, e) => point(e?.points?.[0]?.customdata ?? null));
   if (!trendPlot._clicks) { trendPlot._clicks = true; trendPlot.on('plotly_click', (e) => { const p = e.points?.[0]?.customdata; if (p) K.toggleSel(p, points); }); }
@@ -82,8 +82,9 @@ function span(set) {
 }
 // The runs by colour, over the plot: point at one to see it alone, click to take it out of the picture.
 function keys(c, set, names) {
+  const words = shortNames(set.map((p) => names.get(p)), 36);
   return h('div', { class: 'c-keys', role: 'group', 'aria-label': 'Runs on the plot' }, set.map((p, i) => { const on = !c.hidden.includes(p);
-    return h('button', { type: 'button', class: on ? '' : 'is-off', style: `--series:${K.colorOf(p, i)}`, 'aria-pressed': String(on), title: `${K.itemPath(p)}\n${on ? 'Click to hide it here' : 'Click to show it'}`, ...pointed(p), onclick: () => hide(c, p) }, h('i'), h('span', {}, names.get(p))); }));
+    return h('button', { type: 'button', class: on ? '' : 'is-off', style: `--series:${K.colorOf(p, i)}`, 'aria-pressed': String(on), title: `${K.itemPath(p)}\n${on ? 'Click to hide it here' : 'Click to show it'}`, ...pointed(p), onclick: () => hide(c, p) }, h('i'), h('span', {}, words[i])); }));
 }
 const hide = (c, p) => { c.hidden = c.hidden.includes(p) ? c.hidden.filter((q) => q !== p) : [...c.hidden, p]; emit(); };
 function below(c, f, follow, traces, set) {
@@ -91,6 +92,7 @@ function below(c, f, follow, traces, set) {
   return [h('div', { class: 'pc-layers' }, layer('data', 'Data'), set.some(K.freshResult) ? layer('fit', 'Curves', 'The fit of each run by itself') : null, c.global ? layer('together', 'One fit', 'The curve of the fit through all runs') : null,
     follow && traces ? h('button', { type: 'button', class: `pc-layer ${f.tt.showRolling ? 'on' : ''}`, 'aria-pressed': String(!!f.tt.showRolling), title: 'The rolling mean over the pale raw traces, here and in Analyze', onclick: () => { f.tt.showRolling = !f.tt.showRolling; emit(); } }, `Rolling mean, ${f.tt.rolling} s`) : null),
     h('label', { class: 'c-say' }, 'Height', list([...K.NORMS, traces && ['start', '% of the start']], c.norm, (v) => { c.norm = v; c.normPicked = true; emit(); }, { label: 'Height', title: 'Brings runs of different height to one scale. Only the picture changes, no value.' })),
+    K.logHelps(set) || c.logx ? h('label', { class: 'c-say' }, 'x', pick([['', 'Even'], ['log', 'Log', 'Spreads out the crowded short end']], c.logx ? 'log' : '', (v) => { c.logx = !!v; emit(); }, { label: 'x axis' })) : null,
     h('label', { class: 'c-say' }, 'Lined up', list([['none', 'as measured'], ['peak', 'at the peak'], ['fit', 'at the fitted centre']], c.align, (v) => { c.align = v; emit(); }, { label: 'Lined up', title: 'Moves the runs along x until their peaks stand on top of each other' })),
     iconBtn('home', 'Whole plot (double-click on it)', () => Plotly.relayout(runsPlot, Object.fromEntries(Object.keys(runsPlot.layout).filter((k) => /^[xy]axis/.test(k)).map((k) => [`${k}.autorange`, true]))))];
 }

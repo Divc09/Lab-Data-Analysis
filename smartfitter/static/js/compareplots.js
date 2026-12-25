@@ -1,14 +1,14 @@
 // The two pictures of the Compare page: all runs in one plot, and one value of each run against time or a setting.
 // Both are built as they are saved (white paper, frame, units in brackets); compare.js dresses them for the window.
 import { compareFile, active } from './state.js';
-import { finiteExtent } from './numeric.js';
+import { finiteExtent, logTicks } from './numeric.js';
 import { fmt } from './util.js';
 import { friendlyAxis, MODE_LABEL } from './plotstyle.js';
 import { displayUnit, unitScale } from './unitdisplay.js';
 import { isNormalizedT1, t1Normalization, toOriginal } from './fitdisplay.js';
 import { rolling } from './plot1d.js';
 import { lightEdges } from './ttlight.js';
-import { C, alignShift, colorOf, countedPoints, following, freshResult, isTrace, itemLabel, levelsOf, normParams, normTitle, overlayLabels, statusOf, trendBars, trendLabel, trendStatus, xTitle } from './compareset.js';
+import { C, alignShift, colorOf, countedPoints, following, freshResult, isTrace, itemLabel, levelsOf, logFits, normParams, normTitle, overlayLabels, statusOf, trendBars, trendLabel, trendStatus, xTitle } from './compareset.js';
 
 const FRAME = { showline: true, mirror: true, ticks: 'outside', showgrid: true, gridcolor: '#ECEEF2', zeroline: false };
 const real = (arr) => arr.map((v) => (v === null ? NaN : v));
@@ -59,6 +59,7 @@ export function overlayFigure(set) {
       const fy = real(r.dense?.y || r.y_fit);
       add('fit', { mode: 'lines', x: X(f, r.dense?.x || r.x, sh), y: Y(inverse ? toOriginal(fy, inverse) : fy, as), name: 'fit', showlegend: false, line: { color, width: 2, dash: 'dot' } });
     }
+    if (r?.status === 'FAIL' && n > 1) for (const t of data.filter((q) => q.meta.run === p)) t.opacity = 0.4; // still there, but not an equal
     const units = c.global?.res.calculation_units, gd = show.together !== false && c.global?.res.datasets.find((q) => q.path === f.path && q.detector === f.detector);
     if (gd?.curve) add('together', { mode: 'lines', x: X(f, gd.curve.x.map((v) => v * (unitScale(units?.x || f.info.x_unit, f.info.x_unit) ?? NaN)), sh), y: Y(gd.curve.y, c.norm === 'none' ? unitScale(units?.y || firstU, firstU) ?? NaN : 1), name: 'global fit', showlegend: false, line: { color, width: 2, dash: 'dash' } });
     if (grid) { // gaps leave room for tick labels and each panel's name; titles only where nothing stands beside or below
@@ -73,6 +74,11 @@ export function overlayFigure(set) {
     layout.yaxis = { ...FRAME, title: { text: c.norm === 'none' ? [...yLabels].join(' / ') || 'Signal' : `${normTitle(c.norm)}${c.layout === 'waterfall' ? ', offset' : ''}` }, exponentformat: 'SI' };
   }
   const say = (list) => list.map((p) => labels.get(p) || itemLabel(p)).join(', ');
+  if (c.logx && logFits(vis)) for (const k of Object.keys(layout)) if (/^xaxis/.test(k)) Object.assign(layout[k], { type: 'log' }, logTicks(data.flatMap((t) => t.x)));
+  if (!grid && !raise) { // a run whose fit failed does not set the height of the others
+    const bad = vis.filter((p) => statusOf(p) === 'FAIL'), ends = (list) => finiteExtent(data.filter((t) => list.includes(t.meta.run)).flatMap((t) => t.y)), [lo, hi] = ends(vis.filter((p) => !bad.includes(p))), [low, high] = ends(vis);
+    if (bad.length && bad.length < n / 2 && hi > lo && high - low > 1.5 * (hi - lo)) { const pad = 0.06 * (hi - lo); layout.yaxis.range = [lo - pad, hi + pad]; notes.push(`Goes beyond the plot, its fit failed: ${say(bad)}`); }
+  }
   if (other.length) notes.push(`Another unit or quantity, not drawn: ${say(other)}`);
   if (uncurved.length) notes.push(`No good fit, so scaled by its own points: ${say(uncurved)}`);
   if (unaligned.length) notes.push(`Not lined up, because there is no peak or fit: ${say(unaligned)}`);

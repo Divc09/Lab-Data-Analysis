@@ -24,7 +24,7 @@ import { btn, menuAt } from './ui.js';
 import { kindOf, runFit, setProc } from './fitting.js';
 import { renderSide } from './side.js';
 import { setUi } from './layout.js';
-import { plotHead, plotBar, writeOver, sayLive } from './plotcard.js';
+import { plotHead, plotBar, writeOver, sayLive, runKeys } from './plotcard.js';
 import { onScreen, asSaved } from './screenlook.js';
 import { placeRange } from './rangebar.js';
 
@@ -118,7 +118,7 @@ export function renderAnalyze(main, insp) {
     ensureOverlay(f).finally(()=>{f.overlayLoading=false;emit();});
   }
   const bar = plotBar(f), above = S.ui.strip === 'above';
-  mount(main, h('section', { class: 'sheet' }, plotHead(f), above ? bar : null, plotSection(f), above ? null : bar));
+  mount(main, h('section', { class: 'sheet' }, plotHead(f), above ? bar : null, runKeys(f), plotSection(f), above ? null : bar));
   drawPlot(f);
   renderSide(f, insp);
 }

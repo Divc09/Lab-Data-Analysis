@@ -1,7 +1,7 @@
 // The card around the plot: whose data it is and what is shown of it above, the layers and the pointer below,
 // what is pointed at in the corner. The plot itself is drawn in analyze.js.
 import { setMode } from './fitting.js';
-import { h, fmt, toast } from './util.js';
+import { h, fmt, toast, tellApart, shortNames } from './util.js';
 import { S, emit, commit, detLabel, errorBars, currentResult } from './state.js';
 import { btn, iconBtn, pick, list, toggle, line, switchLine, more, pop, actions } from './ui.js';
 import { runName } from './names.js';
@@ -10,15 +10,15 @@ import { headline } from './headline.js';
 import { baseStyle, MODE_LABEL, friendlyAxis } from './plotstyle.js';
 import { fftAvailability } from './plot1d.js';
 import { unitOptions, xDisplay, prettyUnit } from './unitdisplay.js';
-import { comparisonFiles, freezeFollowers } from './seriescontrol.js';
+import { comparisonFiles, fileKeys, filePresentation, freezeFollowers, updateFilePresentation } from './seriescontrol.js';
 import { isNormalizedT1, isDirectT1, t1Normalization, displaySpace } from './fitdisplay.js';
 import { openOverlayPicker } from './overlaypicker.js';
 import { lightOf, lightStart, lightSummary } from './ttlight.js';
 import { displayMap, nearest, lineLength, linecuts, crossFileSource, CMAP_GRADIENT } from './plot2d.js';
 import { measuredHere, kinds } from './mapmarks.js';
 import { typeOver, applyPlotlyEdit } from './ploteditor.js';
-import { editorEntries } from './editpanel.js';
-import { finiteExtent } from './numeric.js';
+import { editorEntries, openSeriesEditor } from './editpanel.js';
+import { finiteExtent, crowdsAtStart } from './numeric.js';
 import { asSaved } from './screenlook.js';
 import { copyText } from './export.js';
 import { outdatedTools } from './science.js';
@@ -92,6 +92,23 @@ export function plotHead(f) {
       iconBtn('copy', 'Copy figure (Ctrl+Shift+C)\nAs it will be saved: white, 300 dots per inch', () => A.copyFigure(f))));
 }
 
+// Several runs: their colours and names over the plot. Point at one to see it alone; click hides it, double-click names it.
+const traceRun = (key, f) => (/^(?:data|fit|band|conf|smooth|iter|meanSd)$|^tt:|^fit:/.test(key) ? f.path : /^ov[a-z]*:/i.test(key) ? key.slice(key.indexOf(':') + 1) : null);
+export function pointAt(f, path) {
+  document.querySelectorAll('.pc-keys [data-run-of]').forEach((e) => e.classList.toggle('is-pointed', path != null && e.dataset.runOf === path));
+  const el = A.plotDiv(); for (const g of el.querySelectorAll('.scatterlayer .trace')) { const key = el._fullData?.[g.__data__?.[0]?.trace?.index]?.meta?.key || '', run = traceRun(key, f); g.style.transition = 'opacity .18s'; g.style.opacity = path == null || !run || run.startsWith(path) ? '' : .12; }
+}
+export const keyed = (f) => !asSaved() && kindOf(f) !== '2d' && comparisonFiles(f).length > 1;
+export function runKeys(f) {
+  if (!keyed(f)) return null;
+  const files = comparisonFiles(f), looks = files.map((o) => filePresentation(f, o)), own = shortNames(tellApart(looks.map((l) => l.label)).own, 36);
+  return h('div', { class: 'c-keys pc-keys', role: 'group', 'aria-label': 'Runs on the plot' }, files.map((o, i) => { const look = looks[i], [dk, fk] = fileKeys(f, o.path), on = f.style.series?.[dk]?.visible !== false;
+    const hide = () => { commit(on ? 'hide a run' : 'show a run'); f.style.series ||= {}; for (const k of [dk, fk]) f.style.series[k] = { ...(f.style.series[k] || {}), visible: !on }; emit(); };
+    return h('button', { type: 'button', class: on ? '' : 'is-off', style: `--series:${look.color}`, 'data-run-of': o.path, 'aria-pressed': String(on), title: `${look.label}\n${on ? 'Click to hide it' : 'Click to show it'}. Double-click to rename it, right-click for its look.`, onmouseenter: () => pointAt(f, o.path), onmouseleave: () => pointAt(f, null),
+      onclick: hide, oncontextmenu: (e) => { e.preventDefault(); openSeriesEditor(f, dk, e.clientX, e.clientY); },
+      ondblclick: (e) => typeOver(e.currentTarget.getBoundingClientRect(), look.label, (label) => updateFilePresentation(f, o, { label })) }, h('i'), h('span', {}, own[i])); }));
+}
+
 // ---------------------------------------------------------------- layers
 // Each layer as a small drawing in the colour it has on the plot.
 const CURVE = 'M1 12C6 6 11 4 25 3', svg = (body) => { const s = h('span', { class: 'u-sketch', html: `<svg viewBox="0 0 26 15" width="26" height="15" fill="none" stroke-linecap="round" stroke-linejoin="round">${body}</svg>` }); return s; };
@@ -100,6 +117,7 @@ const path = (d, c, w = 1.5, more = '') => `<path d="${d}" stroke="var(${c})" st
 const ALONG = [[2, 11.6], [6, 7.6], [11, 5.6], [17, 3.2], [23.5, 3.6]];
 const SKETCH = {
   data: path('M2 11.6 6 7.6 11 5.6 17 3.2 23.5 3.6', '--d1', 1, 'opacity=".45"') + dots(ALONG), fit: path(CURVE, '--dfit', 2), band: path(CURVE, '--d1', 7, 'opacity=".28"') + path(CURVE, '--d1', 1.1),
+  logx: path('M2 13V9M9 13V9M14 13V9M18 13V9M21 13V9M23.5 13V9', '--mute', 1.2) + path('M1 13H25', '--mute', 1) + path('M2 7C8 6 12 1.5 25 1.5', '--d1', 1.4),
   res: path('M1 7.5H25', '--faint', .9) + path('M5 7.5V3.5M10 7.5V10.5M15 7.5V5M21 7.5V12', '--d1', .9) + dots([[5, 3.5], [10, 10.5], [15, 5], [21, 12]], '--d1', 1.35),
   iter: [['M1 13C5 5 12 7 25 2', .9], ['M1 11C6 9 9 3 25 5', .6], ['M1 12C8 4 14 8 25 1.5', .4]].map(([d, a]) => path(d, '--d3', 1, `opacity="${a}"`)).join(''),
   __both: path(CURVE, '--d1', 1.5) + path('M1 13.5C8 10 14 9 25 8', '--d2', 1.5), smooth: path('M1 11C5 13 7 4 12 6S19 2 25 4', '--ink2', 1.6), meanSd: path(CURVE, '--d1', 9, 'opacity=".2"') + path(CURVE, '--d1', 1),
@@ -138,6 +156,7 @@ function layersOf(f) {
   add('data', 'Data', { main: true });
   add('fit', 'Fit', { main: true, can: !!fit, why: 'Not fitted yet' });
   add('band', `± ${bars?.name || 'SEM'}`, { main: true, can: !!bars, why: 'Needs two or more iterations, or counts', title: bars?.kind === 'shot' ? 'Shot noise of the counts saved with every point: the least error the measurement can have' : 'Standard error of the mean over the iterations' });
+  const log = !!f.style.x?.log; if (log || crowdsAtStart(d?.proc?.x)) add('logx', 'Log x', { main: true, title: 'Spreads out the crowded short end. Only the display: the fit stays the same', on: log, flip: () => { commit('x axis scale'); f.style.x = { ...(f.style.x || {}), log: !log }; f.xrange = null; } });
   add('res', 'Residuals', { main: true, can: !!fit, why: 'Not fitted yet', title: 'Data minus fit, under the plot' });
   add('iter', 'Iterations', { main: true, can: its?.count > 1, why: 'Only the mean was saved', title: its ? `Every iteration that is used (${its.selected.length} of ${its.count})` : '' });
   add('__both', 'Both detectors', { main: true, can: two, why: 'One detector', on: !!f.compareDetectors, flip: () => { f.compareDetectors = !f.compareDetectors; } });
@@ -170,7 +189,7 @@ function allLayers(f, anchor) {
       kind === '2d' ? null : line('Drawn as', pick([['both', 'Both'], ['pts', 'Points'], ['line', 'Line']], f.styleMode, after((v) => { f.styleMode = v; }), { label: 'Drawn as' })),
       kind === 'tt' ? line('Time in', pick(['s', 'min'], f.tt.unit, after((v) => { f.tt.unit = v; f.xrange = null; }))) : null,
       kind === '1d' && unitOptions(f.info.x_unit).length > 2 ? line('x in', list(unitOptions(f.info.x_unit), f.display.xunit || 'auto', after((v) => { commit('x display units'); f.display.xunit = v; }), { label: 'x in' }), { title: 'Only the display; fits stay in the units of the file' }) : null,
-      kind === '1d' ? switchLine('Logarithmic x', log, after(() => { commit('x axis scale'); f.style.x = { ...(f.style.x || {}), log: !log }; f.xrange = null; }), { disabled: !logOk, title: logOk ? 'Only the display; the fit stays the same' : 'Needs x above zero' }) : null,
+      kind === '1d' && !all.some((l) => l.key === 'logx') ? switchLine('Logarithmic x', log, after(() => { commit('x axis scale'); f.style.x = { ...(f.style.x || {}), log: !log }; f.xrange = null; }), { disabled: !logOk, title: logOk ? 'Only the display; the fit stays the same' : 'Needs x above zero' }) : null,
       kind === '1d' && (isNormalizedT1(fit) || direct) ? switchLine(direct ? 'Plot as decay' : 'Normalized, 1 − data', displaySpace(f) === 'normalized', after((v) => setT1(f, v ? 'normalized' : 'original')), { disabled: !n, title: 'Only the display: T1 stays the same' }) : null,
       kind === '2d' ? null : h('hr'), kind === '2d' ? null : h('h4', {}, 'In the saved figure'),
       kind === '2d' ? null : switchLine('Legend', !!f.layers.legend, after((v) => { f.layers.legend = v; f.layersTouched = true; })),

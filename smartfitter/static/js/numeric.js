@@ -29,6 +29,21 @@ export function parseNumber(text, unit = '') {
   return { value: converted, note: `${value} ${suffix} = ${converted} ${unit}` };
 }
 
+// Points that crowd at the short end (waiting times on a log grid): half of them lie in the first fifth of the axis.
+export function crowdsAtStart(xs) {
+  const x = (xs || []).filter(Number.isFinite).sort((a, b) => a - b), n = x.length;
+  return n >= 8 && x[0] > 0 && x[n - 1] > 20 * x[0] && x[n >> 1] < 0.2 * x[n - 1];
+}
+
+// Labels for a log axis that read like numbers: 0.01, 0.02, 0.05, 0.1 while there is room, else only the powers of ten.
+export function logTicks(values) {
+  const [lo, hi] = finiteExtent(values.filter((v) => v > 0)); if (!(hi > lo)) return {};
+  const decades = Math.log10(hi / lo), steps = decades > 3.6 ? [1] : [1, 2, 5], vals = [];
+  for (let e = Math.floor(Math.log10(lo)); e <= Math.ceil(Math.log10(hi)); e++) for (const s of steps) vals.push(Number(`${s}e${e}`));
+  const plain = lo >= 1e-4 && hi <= 1e5;
+  return { tickmode: 'array', tickvals: vals, ticktext: vals.map((v) => (plain ? String(v) : v.toExponential(0).replace('e+', 'e').replace('-', '−'))) };
+}
+
 export function maxAbs(values) {
   let max = 0;
   for (const value of values) if (Number.isFinite(value)) max = Math.max(max, Math.abs(value));

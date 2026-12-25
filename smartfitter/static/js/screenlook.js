@@ -4,6 +4,7 @@ import { S } from './state.js';
 import { onColours } from './spring.js';
 import { runName } from './names.js';
 import { baseStyle } from './plotstyle.js';
+import { logTicks } from './numeric.js';
 
 const SANS = "'IBM Plex Sans', 'Segoe UI', sans-serif";
 
@@ -56,6 +57,7 @@ export function onScreen(fig, f, { map = false, alone = true } = {}) {
     const a = L[key], y = key[0] === 'y', strip = key === 'yaxis3' && hasRes, tall = strip && L[key].domain[1] > .6, inset = /4$/.test(key);
     Object.assign(a, { showline: false, mirror: false, ticks: '', gridcolor: light, tickfont: { size: inset ? 10.5 : 12, color: quiet }, zerolinecolor: ink('--axis', .5) });
     if (a.minor) a.minor.ticks = '';
+    if (a.type === 'log' && !y && !map && !a.tickvals && !a.dtick) { const id = key.replace('axis', ''); Object.assign(a, logTicks(fig.data.filter((t) => (t.xaxis || 'x') === id && !/^(?:fit|conf)/.test(t.meta?.key || '')).flatMap((t) => Array.from(t.x || [])))); }
     if (strip) Object.assign(a, { showgrid: tall, zeroline: true, zerolinecolor: ink('--axis', .55), nticks: tall ? 8 : 3, tickfont: { size: 10.5, color: quiet } });
     if (inset) { a.showline = true; a.linecolor = light; a.mirror = true; continue; }
     if (map) { a.showgrid = false; if (a.title) a.title = { ...a.title, font: { size: 12, color: quiet } }; continue; }
@@ -99,7 +101,8 @@ export function onScreen(fig, f, { map = false, alone = true } = {}) {
 
   // a legend only where there is something to tell apart
   const shown = new Set(fig.data.filter((t) => t.visible !== false && t.name && /^(?:data|ov|ovfit|det|tt|signal|reference)(?::|$)/.test(t.meta?.key || '')).map((t) => (t.meta.key === 'data' ? f.path : t.legendgroup || t.name)));
-  if (L.showlegend !== false) L.showlegend = shown.size > 1 && !(alone && L.yaxis3 && !hasRes); // panels of a trace carry the name on their axis
+  if (!alone && !map) for (const t of fig.data) if (/^(?:data|fit|band|conf|smooth|iter|meanSd)$|^ov[a-z]*:|^tt:/i.test(t.meta?.key || '')) t.showlegend = false; // the runs have their keys over the plot
+  if (L.showlegend !== false) L.showlegend = !alone && !map ? fig.data.some((t) => t.name && t.showlegend !== false && t.visible !== false && !/^(?:res|iters|fitlines)/.test(t.meta?.key || '')) : shown.size > 1 && !(alone && L.yaxis3 && !hasRes); // panels of a trace carry the name on their axis
   if (L.legend) L.legend = { ...L.legend, bgcolor: ink('--sheet', .82), borderwidth: 0, font: { size: 12, color: ink('--ink2') } };
 
   // texts: the results have their own card, remarks go into the corner
