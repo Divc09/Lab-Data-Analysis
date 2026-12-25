@@ -5,7 +5,9 @@ import { btn, facts, note } from './ui.js';
 import { kindOf, runFitScoped, fitScopeAll } from './fitting.js';
 import { resultLines, MODE_LABEL, lopsided, rangeText, unevenError, friendlyAxis } from './plotstyle.js';
 import { displayValue, prettyUnit } from './unitdisplay.js';
-import { filePresentation, comparisonFiles } from './seriescontrol.js';
+import { filePresentation, comparisonFiles, fewPoints } from './seriescontrol.js';
+import { sweepOf, openNamed } from './library.js';
+import { rangeOf } from './series.js';
 import { mainLine } from './headline.js';
 import { modelName, modelEquation } from './modelinfo.js';
 import { fitTargetLabel } from './iterations.js';
@@ -58,20 +60,25 @@ export function resultCard(f) {
     h('div', { class: 'u-row' }, btn('Copy for slides', () => copyText(slidesTable(f, fit), 'Results copied as a table for slides'), { kind: 'line' }), btn('Copy to notebook', () => copyText(notebookText(f, fit), 'Results copied for your notebook'), { kind: 'line' })));
 }
 
+// A run of a sweep says little alone: one click brings the others.
+function sweepRow(f) {
+  const s = comparisonFiles(f).length < 2 && sweepOf(f.path);
+  return s ? h('div', { class: 'u-row' }, btn(`Compare all ${s.n}, ${rangeOf(s.own)}`, () => openNamed(null, [...s.paths].reverse()), { kind: 'line', ic: 'compare', title: `${s.name}: ${s.n} runs that differ in one number` })) : null;
+}
 // Not fitted yet. A scan with one level (a π pulse check, a pulse train) shows its mean.
 function levelCard(f, run) {
-  const v = f.data[f.detector]?.level, can = f.info.fit_allowed || f.fitSpec.experiment || /^(GaussianPeaks|CustomModel)$/.test(f.fitSpec.model);
+  const v = f.data[f.detector]?.level, can = !fewPoints(f) && (f.info.fit_allowed || f.fitSpec.experiment || /^(GaussianPeaks|CustomModel)$/.test(f.fitSpec.model));
   if (!v) return h('section', { class: 'rc', role: 'status' }, big('', 'Not fitted', '', '', { right: can ? [run] : [] }), can ? null : note('The saved sequence swept no known quantity, so there is no usual curve for it. Choose one under Model to fit it anyway.'));
   const d = displayValue(v.mean, v.sem, f.mode === 'contrast' ? '' : f.info.unit || '', filePresentation(f, f)), [value, err] = d.text.split(' ± ');
   return h('section', { class: 'rc', role: 'status' }, big(`Mean ${MODE_LABEL[f.mode].toLowerCase()}`, value, err ? `± ${err}` : '', /^dimensionless/.test(d.unit) ? '' : prettyUnit(d.unit), { right: can ? [run] : [] }),
-    note(`Over ${v.points} point${v.points > 1 ? 's' : ''}${v.sem_from === 'iterations' ? `. The error is from ${v.iterations} iterations` : v.sem_from === 'shot' ? '. The error is the shot noise of the saved counts' : ''}.`));
+    note(`Over ${v.points} point${v.points > 1 ? 's' : ''}${v.sem_from === 'iterations' ? `. The error is from ${v.iterations} iterations` : v.sem_from === 'shot' ? '. The error is the shot noise of the saved counts' : ''}.`), sweepRow(f));
 }
 function traceCard(f, run) {
   const s = traceStats(f)?.[f.detector];
   if (!s) return h('section', { class: 'rc', role: 'status' }, big('', '…', '', ''));
   const net = s.net_change ?? s.change;
   return h('section', { class: 'rc', role: 'status' }, big('A to B', net == null ? '–' : change(net), '', '', { title: s.net_change != null ? 'Change of the mean from window A to window B, after subtracting the level with the 488 off' : 'Change of the mean from window A to window B', right: [run] }),
-    facts([['Mean in A', fmtCounts(s.a_mean)], ['Mean in B', fmtCounts(s.b_mean)], s.off ? ['488 off', fmtCounts(s.off.mean)] : null, ['Whole trace', `${fmtCounts(s.mean)}, SD ${(100 * s.cv).toFixed(1)} %`]]));
+    facts([['Mean in A', fmtCounts(s.a_mean)], ['Mean in B', fmtCounts(s.b_mean)], s.off ? ['488 off', fmtCounts(s.off.mean)] : null, ['Whole trace', `${fmtCounts(s.mean)}, SD ${(100 * s.cv).toFixed(1)} %`]]), sweepRow(f));
 }
 function mapCard(f) {
   const raw = f.data[f.detector]?.map, d = raw && displayMap(raw, f.map.swap, f.map.source || 'value'), at = d && peakCell(f, f.detector), spots = visibleSpots(f, f.detector) || [];

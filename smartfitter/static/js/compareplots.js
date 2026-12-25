@@ -87,13 +87,14 @@ export function countedRange(pts, counted) {
   return [a >= 0 ? Math.max(0, a - pad) : a - pad, b + pad];
 }
 export function trendFigure(pts, lines, names = null) {
-  const { reg = null, zero = null, sat = null } = lines || {};
+  const { reg = null, zero = null, sat = null, peak = null } = lines || {};
   const c = C(), isTime = c.against === 'time', at = (v) => (isTime ? new Date(v) : v), xs = pts.map((q) => at(q.x)), sel = countedPoints(pts, c.sel, trendStatus).map((q) => q.p), bars = pts.map(trendBars);
   const data = [{ type: 'scatter', mode: 'markers', x: xs, y: pts.map((q) => q.v), error_y: { type: 'data', symmetric: false, array: bars.map((b) => b[1] || 0), arrayminus: bars.map((b) => b[0] || 0), visible: true, color: '#1D2330', thickness: 1.2, width: 4 }, meta: { role: 'points', own: pts.map((q) => colorOf(q.p, c.set.indexOf(q.p))) },
     marker: { size: 10, color: pts.map((q) => (sel.includes(q.p) ? '#7A4FD6' : '#FFFFFF')), line: { color: pts.map((q) => ({ FAIL: '#C0392B', WARN: '#C98A12' }[trendStatus(q.p)] || '#1D2330')), width: pts.map((q) => (['FAIL', 'WARN'].includes(trendStatus(q.p)) ? 2 : 1)) } },
     text: pts.map((q) => `${names?.get(q.p) || itemLabel(q.p)}${{ FAIL: ', failed fit', WARN: ', look at this fit' }[statusOf(q.p)] || ''}`), hovertemplate: '%{text}<br>%{y:.6g}<extra></extra>', customdata: pts.map((q) => q.p), name: c.param }];
   if (reg) { const [lo, hi] = finiteExtent(pts.filter((q) => sel.includes(q.p)).map((q) => q.x)); data.push({ type: 'scatter', mode: 'lines', x: [at(lo), at(hi)], y: [lo, hi].map((x) => reg.intercept + reg.slope * x), line: { color: '#7A4FD6', dash: 'dash', width: 1.4 }, name: 'linear trend', hoverinfo: 'skip', meta: { role: 'line' } }); }
   if (zero) { const top = Math.max(...pts.map((q) => q.x)); data.push({ type: 'scatter', mode: 'lines', x: [0, top], y: [0, zero.slope * top], line: { color: '#6B7380', dash: 'dot', width: 1.6 }, name: 'proportional to √power', hoverinfo: 'skip', meta: { role: 'zero' } }); }
+  if (peak?.found) { const [lo, hi] = finiteExtent(pts.filter((q) => sel.includes(q.p)).map((q) => q.x)), x = Array.from({ length: 121 }, (_, i) => lo + (hi - lo) * i / 120); data.push({ type: 'scatter', mode: 'lines', x, y: x.map(peak.y), line: { color: '#7A4FD6', width: 1.8 }, name: 'parabola', hoverinfo: 'skip', meta: { role: 'line' } }); }
   if (sat?.saturates) { const top = Math.max(...pts.map((q) => q.x)), x = Array.from({ length: 121 }, (_, i) => top * i / 120); data.push({ type: 'scatter', mode: 'lines', x, y: x.map(sat.y), line: { color: '#7A4FD6', width: 1.8 }, name: 'saturation', hoverinfo: 'skip', meta: { role: 'line' } }); }
   const layout = { separators: '.', margin: { l: 70, r: 16, t: 10, b: 50 }, font: { family: 'Arial', size: 12 }, showlegend: false,
     xaxis: { ...FRAME, title: { text: xTitle(pts) }, type: isTime ? 'date' : 'linear', exponentformat: 'none' }, yaxis: { ...FRAME, title: { text: trendLabel() }, exponentformat: 'none' } };

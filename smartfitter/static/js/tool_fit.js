@@ -9,7 +9,7 @@ import { weightsKey, weightsNow, weightsUsed } from './science.js';
 import { trial, fitPicture, tryAll, triesAll } from './trials.js';
 import { resultLines, rangeText } from './plotstyle.js';
 import { displayValue, parameterUnit, prettyUnit, xDisplay } from './unitdisplay.js';
-import { comparisonFiles, filePresentation, fitPlan } from './seriescontrol.js';
+import { comparisonFiles, filePresentation, fitPlan, fewPoints } from './seriescontrol.js';
 import { finiteExtent } from './numeric.js';
 import { isNormalizedT1 } from './fitdisplay.js';
 import { fitTargetLabel } from './iterations.js';
@@ -56,6 +56,7 @@ export function modelTool(f) {
   const s = f.fitSpec, fam = family(f), k = kindOf(f), fit = f.fit[f.detector], set = (patch, label) => setSpec(f, patch, label);
   const auto = s.model === 'Auto', files = comparisonFiles(f), all = fitScopeAll(f), busy = f.fitting || f.compareFitting, w = weightsNow(f, fam);
   const eq = fit && !f.fitStale ? modelEquation(fit.model) : '';
+  if (fewPoints(f) && !fit) return [note(`${f.data[f.detector]?.raw?.x?.length === 1 ? 'One point is' : `${f.data[f.detector]?.raw?.x?.length} points are`} too few for a curve: a fit needs at least five. The mean stands above; compare the run with its neighbours to see what changes.`)];
   const pictures = auto ? curveCards(f, fam) : null, choose = line('Curve', list([['Auto', usual(f, fam)], ['GaussianPeaks', 'Gaussian peaks'], ['CustomModel', 'My own formula']], s.model, (v) => set({ model: v }, 'model'), { label: 'Curve' }));
   const own = [];
   if (auto && fam === 'ODMR') own.push(over('Lines', pick([['auto', 'Auto', 'As many as the data support, up to 8. A new line must lower the BIC by about 10 and stand out from the scatter; pick a number to force it.'], ...[1, 2, 3, 4, 5, 6, 7, 8].map((n) => [n, String(n)])], s.odmr_auto_peaks ? 'auto' : s.odmr_peaks,

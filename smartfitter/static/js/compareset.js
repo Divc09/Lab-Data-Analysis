@@ -2,7 +2,7 @@
 // and trend, and one fit through all of them. Nothing here draws.
 import { call } from './api.js';
 import { S, emit, commit, sampleSelection, detLabel, compareFile, addCompareItem, refreshCompareItems, resultFreshness, recordResult, envelopeFor, reloadCompareItem, active, currentResult, acquisitionTime } from './state.js';
-import { comparisonFiles, seriesDetector, filePresentation } from './seriescontrol.js';
+import { comparisonFiles, seriesDetector, filePresentation, fewPoints } from './seriescontrol.js';
 import { finiteExtent, maxAbs } from './numeric.js';
 import { modelName, modelEquation } from './modelinfo.js';
 import { fmt, toast, basename, trendStats, fmtTime, fmtDate, fmtStamp, clone, throughZero, shortNames, runKey } from './util.js';
@@ -12,7 +12,7 @@ import { doseSettings } from './lightdose.js';
 import { alignBy } from './ttlight.js';
 import { displayUnit, unitScale, displayValue, parameterUnit, prettyUnit } from './unitdisplay.js';
 import { runName } from './names.js';
-import { fitSaturation } from './saturation.js';
+import { fitSaturation, fitPeak } from './trendcurves.js';
 
 export const C = () => S.compare;
 export const itemPath = (id) => compareFile(id)?.path || id;
@@ -427,7 +427,10 @@ export async function laySweep(f) {
   paths.forEach((p) => settingsRead.set(p, found[p] || {}));
   const key = sweptSetting(paths.map(settingsOf)); Object.assign(c, { against: 'meta', metaKey: key, metaPicked: false });
   if (key) orderBySetting(f, key);
-  if (/^laser\w*[Pp]ower/.test(key)) Object.assign(c, { norm: 'none', normPicked: true }); // how bright it gets is the question here
+  // How bright it gets is the question for a laser power. Of runs with a point or two the trend is the result, not their curves.
+  const few = comparisonFiles(f).every(fewPoints);
+  if (few || /^laser\w*[Pp]ower/.test(key)) Object.assign(c, { norm: 'none', normPicked: false });
+  Object.assign(c, { view: few ? 'trend' : 'split', viewFor: few ? [...paths].sort().join('|') : null, trendCurve: '' });
   return key ? settingTitle(key) : '';
 }
 // One value of every run and what it is plotted against, in the unit it reads best in.
@@ -450,10 +453,11 @@ export function trendNow(set) {
   const stats = sel.length > 1 ? trendStats(xs, vs, bars, c.trendWeighted !== false) : null, zero = stats && isRabiRate() ? throughZero(xs, vs, bars) : null;
   // The level above the 488-off level starts from zero, so against the laser power it can be read as a saturation curve.
   const curved = c.param === 'tt_level' && c.against === 'meta' && /^laser\w*[Pp]ower/.test(c.metaKey || '') && sel.length > 3, sat = curved && c.trendCurve !== 'line' ? fitSaturation(xs, vs) : null;
+  const peak = stats && !zero && !sat && !curved && c.against !== 'time' && c.trendCurve !== 'line' ? fitPeak(xs, vs, c.trendWeighted !== false ? bars : []) : null;
   // A checkpoint holds its final run's first iterations: both in one trend would count that run twice.
   const family = (p) => runKey(itemPath(p), S.files[itemPath(p)]?.info);
   const twice = pts.filter((q, i) => pts.some((o, j) => j !== i && family(o.p) === family(q.p) && itemPath(o.p) !== itemPath(q.p)));
-  return { keys, settings, pts, sel, stats, zero, curved, sat, reg: stats && stats.slope !== null && !sat?.saturates ? stats : null, otherUnit, twice: [...new Set(twice.map((q) => basename(itemPath(q.p))))], left: c.sel ? 0 : pts.length - sel.length };
+  return { keys, settings, pts, sel, stats, zero, curved, sat, peak, reg: stats && stats.slope !== null && !sat?.saturates && !peak?.found ? stats : null, otherUnit, twice: [...new Set(twice.map((q) => basename(itemPath(q.p))))], left: c.sel ? 0 : pts.length - sel.length };
 }
 // Names for the window: what the run is, and its start or detector where two would read the same.
 export function namesOf(ids) {

@@ -13,6 +13,7 @@ import { setUi } from './layout.js';
 import { tagName } from './mapmarks.js';
 import * as lib from './library.js';
 import { rangeOf } from './series.js';
+import { displayValue } from './unitdisplay.js';
 import { SF_PATHS, infoOf, picked } from './library.js';
 import { optionsFor } from './finder.js';
 import { plotWindow } from './plotwindow.js';
@@ -38,6 +39,8 @@ export function keyFact(p, i) {
   if (i.grid) return mapSize(i).split(' · ').pop();
   const n = i.points ?? f?.data[f.detector]?.raw?.x?.length;
   if (i.type === 'TimeTrace') return change(i) || (n ? `${n} points` : '');
+  const level = i.level || S.library.peeks[p]?.level;
+  if (n < 5 && Number.isFinite(level?.mean)) return displayValue(level.mean, level.sem, '').text.replace(/^-/, '−'); // one or two points: their mean says it all
   if (done > 1) return `${done} iterations`;
   return n ? `${n} points` : '';
 }
@@ -213,8 +216,8 @@ function seriesRow({ series: s }) {
     onkeydown: (e) => { if ((e.key === 'ArrowRight' && !s.open) || (e.key === 'ArrowLeft' && s.open)) { e.preventDefault(); flip(); } else if (e.key === 'Enter') { e.preventDefault(); compare(); } else keys(e); },
     onclick: (e) => { if (!e.target.closest('button')) compare(); },
     oncontextmenu: (e) => { e.preventDefault(); menuAt(e, 'group-menu', [{ label: `Compare all ${s.n}`, ic: 'compare', run: compare }, { label: s.open ? 'Hide the runs' : 'List the runs', ic: 'iters', run: flip }, { label: 'Do not group sweeps', run: () => lib.setNav({ mergeSeries: false }) }]); } },
-  h('span', { class: 'run-pic stack' }, picture(s.files[Math.floor(s.n / 2)].path, 'run')),
-  h('span', { class: 'run-text' }, h('b', {}, s.name), h('small', {}, h('span', {}, `${s.n} runs, ${rangeOf(s.own)}`))),
+  h('span', { class: 'run-pic stack' }, picture(s.files[Math.floor(s.n / 2)].path, 'run'), h('i', { class: 'run-many' }, s.n)),
+  h('span', { class: 'run-text' }, h('b', {}, s.name), h('small', {}, h('time', {}, fmtTime(lib.rowTime(first))), h('span', {}, rangeOf(s.own)))),
   h('button', { type: 'button', class: 'run-more', 'aria-expanded': String(s.open), 'aria-label': s.open ? 'Hide the runs' : 'List the runs', onclick: (e) => { e.stopPropagation(); flip(); } }, h('i', { class: 'u-chev' })));
 }
 // Final XY map and Z scan side by side; both stay open as normal files.

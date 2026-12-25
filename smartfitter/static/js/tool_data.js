@@ -7,7 +7,7 @@ import { formatIterationRange, parseIterationRange, setIterationSelection, runIt
 import { ITER_SCALES, DEFAULT_ITER_SCALE } from './plot2d.js';
 import { runSensitivity, openSensitivity, sensitivityStale } from './sensitivity.js';
 import { displayUnit, parameterUnit, prettyUnit } from './unitdisplay.js';
-import { comparisonFiles, filePresentation } from './seriescontrol.js';
+import { comparisonFiles, filePresentation, fewPoints } from './seriescontrol.js';
 import { chart } from './minichart.js';
 import * as sci from './science.js';
 
@@ -46,6 +46,7 @@ export function itersTool(f) {
 }
 const LEAD = /^(T1|T2|tau|f|omega)/i;
 function oneByOne(f, it, view) {
+  if (fewPoints(f)) return null;
   const res = f.iterationFits?.[f.detector], busy = f.iterationFitting ? 'Fitting…' : false, done = (res?.rows || []).filter((r) => r.fit?.params?.length), names = [...new Set(done.flatMap((r) => r.fit.params.map((p) => p.name)))];
   const name = names.includes(view.parameter) ? view.parameter : names.find((n) => LEAD.test(n)) || names[0], rows = done.filter((r) => r.fit.params.some((p) => p.name === name)), val = (r) => r.fit.params.find((p) => p.name === name);
   let picture = null;
@@ -59,6 +60,7 @@ function oneByOne(f, it, view) {
     res ? switchLine('Draw their curves', f.layers.iterFits, (v) => { commit('iteration fit overlays'); f.layers.iterFits = v; emit(); }) : note('Fits every chosen iteration alone, with the curve and range of the main fit.'));
 }
 function leaveOneOut(f, it, view) {
+  if (fewPoints(f)) return null;
   const res = f.iterationSensitivity?.[f.detector], limit = view.sensitivity?.threshold ?? 10;
   return part('Leave one out', note('Fits again without each iteration in turn. One that moves the result by more than the limit is left out and the plot is fitted again; you can bring it back above.'),
     line('Limit', typed(limit, (v) => { const x = Number(v); (view.sensitivity ||= {}).threshold = Number.isFinite(x) && x >= 0 && v !== '' ? x : 10; }, { numeric: true, unit: '%', width: 76, 'aria-label': 'Limit in percent' })),

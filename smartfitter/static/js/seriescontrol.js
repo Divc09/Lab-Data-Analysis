@@ -216,3 +216,5 @@ export function downloadComparison(f) {
   const a = h('a', { download: `${f.info.name.replace(/\.mat$/i, '')}_comparison.csv`, href: URL.createObjectURL(new Blob([comparisonCSV(f)], { type: 'text/csv;charset=utf-8' })) });
   a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
+// A run with less than five points holds no curve, only a level.
+export const fewPoints = (f) => f?.info.dim === 'time' && (f.data[f.detector]?.raw?.x?.length ?? S.library.peeks[f.path]?.points ?? 99) < 5;

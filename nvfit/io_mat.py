@@ -1955,8 +1955,13 @@ def load_mat_file(path: str | Path) -> dict[str, Any]:
     from .autofind import is_v73, read_mat
 
     if is_v73(path):
-        return {key: _as_loadmat_value(value) for key, value in read_mat(path).items()}
-    return decode_loaded(loadmat(Path(path), struct_as_record=False, squeeze_me=True))
+        raw = {key: _as_loadmat_value(value) for key, value in read_mat(path).items()}
+    else:
+        raw = decode_loaded(loadmat(Path(path), struct_as_record=False, squeeze_me=True))
+    # autoFindStageAcq saves a scan that could not save itself as "data": the same block a normal file calls "Data".
+    if "Data" not in raw and hasattr(raw.get("data"), "detectorMode") and hasattr(raw["data"], "iteration"):
+        raw["Data"] = raw.pop("data")
+    return raw
 
 
 def load_experiment_dataset(path: str | Path, mode: DataMode = "contrast", raw: dict[str, Any] | None = None) -> ExperimentDataset:

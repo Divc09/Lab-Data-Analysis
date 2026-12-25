@@ -12,7 +12,7 @@ import { displayValue } from './unitdisplay.js';
 import { modelEquation } from './modelinfo.js';
 import { settingName, settingTitle } from './trendsettings.js';
 import { copyText, renderImage, copyImage } from './export.js';
-import { fitAllSeries, updateFilePresentation, sortSeriesByTime, makePrimary, comparisonCSV, downloadComparison, moveFile } from './seriescontrol.js';
+import { fitAllSeries, updateFilePresentation, sortSeriesByTime, makePrimary, comparisonCSV, downloadComparison, moveFile, fewPoints } from './seriescontrol.js';
 import { overlayFigure, trendFigure } from './compareplots.js';
 import * as K from './compareset.js';
 
@@ -29,14 +29,15 @@ export function renderCompare({ main, side, dock }) {
   points = t.pts;
   if (!set.length) return welcome(main, side, dock, f, follow);
   if (!runsPlot) { runsPlot = plotHost(); trendPlot = plotHost(); }
+  if (c.viewFor && c.viewFor !== set.map(K.itemPath).sort().join('|')) Object.assign(c, { view: 'split', viewFor: null }); // only that sweep asked for it
   const swap = c.view === 'trend', fig = overlayFigure(set), runsBox = h('section', { class: 'plotcard' }, runsPlot), trendBox = h('section', { class: 'plotcard' }, trendPlot);
   const kind = [...new Set(set.map((p) => typeWords(compareFile(p).info.type)))], many = `${set.length} ${kind.length === 1 ? `${kind[0]} ` : ''}run${set.length === 1 ? '' : 's'}`;
   const subject = shared.split(' · ').slice(1).join(' · '); // what the runs have in common, without their kind
   const about = [h('span', {}, [subject ? many : '', span(set)].filter(Boolean).join(' · ')), ...[...fig.notes, ...(t.otherUnit.length ? [`Another unit, not in the trend: ${t.otherUnit.join(', ')}`] : []), ...(t.twice.length ? [`The same run twice, as checkpoint and finished: ${t.twice.join(', ')}`] : [])].flatMap((w) => [' · ', h('em', { title: w }, w)])];
   const runsRight = [pick([['overlaid', 'Together', 'All in one plot'], ['waterfall', 'Stacked', 'Each above the one before'], ['grid', 'Side by side', 'One small plot each']], c.layout, (v) => { c.layout = v; emit(); }, { label: 'Arrangement' }), iconBtn('copy', 'Copy the picture (Ctrl+Shift+C)', copyCompareOverlay)];
-  const trendRight = [iconBtn('copy', 'Copy the picture', () => copyPlot(trendPlot, 6, 3.6))], flip = iconBtn('swap', swap ? 'Put the runs in the large card' : 'Put the trend in the large card', () => { c.view = swap ? 'split' : 'trend'; emit(); });
+  const trendRight = [iconBtn('copy', 'Copy the picture', () => copyPlot(trendPlot, 6, 3.6))], flip = iconBtn('swap', swap ? 'Put the runs in the large card' : 'Put the trend in the large card', () => { c.view = swap ? 'split' : 'trend'; c.viewFor = null; emit(); });
   main.replaceChildren(swap
-    ? sheet({ title: c.param ? `${K.valueName(c.param)} of ${set.length} runs` : 'Trend', about, right: [axes(c, t, traces, set), trendRight], body: trendBox, drop: 'compareset' })
+    ? sheet({ title: subject || (c.param ? `${K.valueName(c.param)} of ${set.length} runs` : 'Trend'), about, right: [axes(c, t, traces, set), trendRight], body: trendBox, drop: 'compareset' })
     : sheet({ title: subject || many, about, right: runsRight, body: [keys(c, set, names), runsBox], bar: below(c, f, follow, traces, set), drop: 'compareset' }));
   pageDock(dock, 'compare', [swap ? ['runs', 'All runs', runsBox, { right: [runsRight[1], flip] }] : ['trend', axes(c, t, traces, set), trendBox, { right: [trendRight, flip] }]]);
   pageSide(side, 'compare', [
@@ -92,6 +93,7 @@ const perUnit = (c, t) => { if (c.against === 'time') { const xs = t.sel.map((q)
 const unitNow = (c) => (c.trendUnit && c.trendUnit !== 'dimensionless' ? c.trendUnit : '');
 function fitButton(c, set, f, follow) {
   const busy = follow ? f?.compareFitting : c.fitting, none = !set.some(K.freshResult);
+  if (set.every((p) => fewPoints(compareFile(p)))) return null; // nothing to fit
   return doing(none ? `Fit all ${set.length}` : 'Fit again', busy && (follow ? 'Fitting…' : `Fitting ${c.fitting}`), () => (follow ? fitAllSeries(f) : K.fitAll()), { kind: none ? 'main' : '', title: follow ? 'Fits each run as it would be in Analyze' : 'Fits each run of this set' });
 }
 function summary(c, set, f, follow, t) {
@@ -101,6 +103,10 @@ function summary(c, set, f, follow, t) {
     return h('section', { class: 'rc', role: 'status', 'aria-label': 'All runs together' }, big(`Saturation power, from ${s.n} runs`, v, e ? `± ${e}` : '', w, { right: [run] }),
       facts([['Highest level', `${pm(A, eA)} ${u}`, 'What the brightness tends to at very high power'], [`Reached at ${fmt(top, 4)} ${w}`, `${fmt(100 * top / (top + p), 2)} %`, 'Of the highest level']]),
       note(p > top ? 'The curve bends, but the saturation power lies above the highest power measured, so both numbers are reached by extending the curve.' : 'Half of the highest level is reached at the saturation power: level = A·P/(P + P sat).')); }
+  if (t.peak?.found) { const { x0, e0, top, eTop, highest } = t.peak, [what, w = ''] = c.against === 'meta' ? settingName(c.metaKey || '') : [c.against === 'order' ? 'run' : 'number', ''], [v, e] = pm(x0, e0).split(' ± ');
+    return h('section', { class: 'rc', role: 'status', 'aria-label': 'All runs together' }, big(`${name}, ${highest ? 'highest' : 'lowest'} at ${what}`, v, e ? `± ${e}` : '', w, { right: [run] }),
+      facts([[highest ? 'Highest value' : 'Lowest value', `${pm(top, eTop)} ${u}`], t.peak.chi2r ? ['χ² per run', fmt(t.peak.chi2r, 3), 'About 1: the parabola describes the points within their error bars'] : null]),
+      note(`From a parabola through ${t.peak.n} runs. Its place is good near the ${highest ? 'top' : 'bottom'}; far from it the true curve may differ.`)); }
   const [value, err] = pm(s.mean, s.mean_err).split(' ± '), [per, k] = perUnit(c, t), sigma = s.slope_err > 0 ? Math.abs(s.slope) / s.slope_err : null;
   return h('section', { class: 'rc', role: 'status', 'aria-label': 'All runs together' }, big(`${name}, ${s.weighted ? 'weighted mean' : 'mean'} of ${s.n} runs`, value, err ? `± ${err}` : '', u, { right: [run] }),
     facts([s.spread > 0 && s.mean_chi2r > 2 ? ['Spread between runs', `${fmt(s.spread, 2)} ${u}`, 'What their error bars do not explain'] : null,
@@ -142,7 +148,7 @@ function howFitted(c) {
 }
 function runLine(c, p, i, names, f, follow) {
   const o = compareFile(p), r = K.freshResult(p), q = K.trendValues(p)[c.param], on = !c.hidden.includes(p), mine = follow && o.path === f?.path, name = names.get(p), color = K.colorOf(p, i), unit = K.trendNativeUnit([p], c.param), sh = c.align === 'none' ? null : K.alignShift(p);
-  const value = q ? openRange({ label: '', value: q.v, ranges: q.r && [q.r], unit })?.replace(/^ = /, '') || displayValue(q.v, q.e, unit).withUnit : r ? '–' : c.results?.[p] ? 'settings changed' : o.info.fit_allowed === false ? 'no usual curve' : 'not fitted';
+  const value = fewPoints(o) && !q ? 'too few points to fit' : q ? openRange({ label: '', value: q.v, ranges: q.r && [q.r], unit })?.replace(/^ = /, '') || displayValue(q.v, q.e, unit).withUnit : r ? '–' : c.results?.[p] ? 'settings changed' : o.info.fit_allowed === false ? 'no usual curve' : 'not fitted';
   const paint = (e) => { const v = e.target.value; if (follow) updateFilePresentation(f, S.files[o.path], { color: v }); else { c.items[p].color = v; emit(); } }, take = () => { if (follow) { commit('remove comparison'); removeOverlay(o.path); } else { c.set = c.set.filter((x) => x !== p); emit(); } };
   const other = !follow && o.info.detectors.find((d) => d !== o.detector), kept = c.items[p]?.linked === false;
   const menu = (e) => pop(e.currentTarget, `c-run:${p}`, () => actions([
@@ -174,7 +180,7 @@ function valuesTool(c, set, names, t, traces) {
       : note(set.some(K.freshResult) ? 'There is no number to plot against. Choose something else after “against”.' : 'Fit the runs to see how a value changes between them.'),
     t.pts.length ? row(btn('Copy', () => copyText(K.trendTable(t.pts), 'Table copied'), { ic: 'copy' }), btn('Save as CSV', () => K.saveCsv(t.pts)), gap(), c.sel ? btn('Count all', () => { c.sel = null; emit(); }) : null) : null,
     c.param in K.TRACE_VALUES ? note(K.windowNote(t.pts)) : null,
-    s ? part('Mean and trend', t.curved ? line('Curve', pick([['', 'Saturation', 'A·P/(P + P sat), through zero; every run counts the same'], ['line', 'Straight line']], c.trendCurve || '', (v) => { c.trendCurve = v; emit(); }, { label: 'Curve' })) : null, switchLine('Weigh by error bars', c.trendWeighted !== false, (v) => { c.trendWeighted = v; emit(); }),
+    s ? part('Mean and trend', t.curved ? line('Curve', pick([['', 'Saturation', 'A·P/(P + P sat), through zero; every run counts the same'], ['line', 'Straight line']], c.trendCurve || '', (v) => { c.trendCurve = v; emit(); }, { label: 'Curve' })) : t.peak || c.trendCurve === 'line' ? line('Curve', pick([['', 'Peak if there is one', 'A parabola, when the values clearly bend and its top lies between the points'], ['line', 'Straight line']], c.trendCurve || '', (v) => { c.trendCurve = v; emit(); }, { label: 'Curve' })) : null, switchLine('Weigh by error bars', c.trendWeighted !== false, (v) => { c.trendWeighted = v; emit(); }),
       facts([['χ² per run, all equal', chi(s.mean_chi2r), 'About 1: the runs agree within their error bars. Well above 1: they differ.'], ['χ² per run, straight line', chi(s.chi2r)], t.zero ? ['χ² per run, through zero', chi(t.zero.chi2r)] : null]),
       note(s.weighted ? 'Each weight is 1/(error² + spread²), an uneven error taken on the side of the line. The spread is what the error bars do not explain.' : c.trendWeighted === false ? 'Every run counts the same; the errors come from the scatter.' : 'Some runs have no error bar, so every run counts the same; the errors come from the scatter.')) : null,
   ];

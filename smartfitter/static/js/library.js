@@ -104,6 +104,7 @@ export function listRows() {
     const spare = new Map(); if (lib.mergeSeries !== false) for (const x of items) { const named = x.file && infoOf(x.file.path).lists; if (named?.length > 2) { const first = items.find((q) => q.file && q !== x && q.file.path.toLowerCase() === named[0].toLowerCase()); if (first) spare.set(x, first); } }
     for (const x of spare.keys()) items.splice(items.indexOf(x), 1);
     const series = new Map(lib.mergeSeries === false ? [] : seriesIn(items.map((x) => (x.file && !x.of ? { name: runName(x.file.path, infoOf(x.file.path)), kind: `${infoOf(x.file.path).type}|${heading(x)}` } : { name: '' }))).map((s) => [s.at, s]));
+    lib.sweeps = [...series.values()].map((s) => ({ ...s, paths: items.slice(s.at, s.at + s.n).map((q) => q.file.path) }));
     let inside = null; const taken = new Map([...spare].map(([x, run]) => [run, x]));
     for (const [i, x] of items.entries()) {
       const words = heading(x), s = series.get(i);
@@ -145,6 +146,7 @@ export async function openPath(p) {
 }
 // A summary holds no scan of its own, only the names of the runs of a sweep: those are opened, and compared when they are
 // curves of one kind, against the setting that differs between them.
+export const sweepOf = (p) => S.library.sweeps?.find((s) => s.paths.includes(p)) || null; // the sweep a listed run belongs to
 export async function openNamed(p, runs) {
   requestPeeks([p, ...runs].filter(Boolean));
   (await call('peek', { paths: runs }, { quiet: true, label: 'Reading its runs' })).forEach((r) => { S.library.peeks[r.path] = r; });
