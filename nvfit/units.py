@@ -25,7 +25,7 @@ def unit_scale(source, target):
 
 def compatibility(first, second, *, label="Cross-file operation"):
     if first["domain"] != second["domain"] or first["observable"] != second["observable"]:
-        raise ValueError(f'{label}: incompatible domain/observable for {first["name"]} and {second["name"]}')
+        raise ValueError(f'{label}: {first["name"]} and {second["name"]} are measured along different quantities or show different values')
     try:
         return unit_scale(second["x_unit"], first["x_unit"]), unit_scale(second["y_unit"], first["y_unit"])
     except ValueError as exc:

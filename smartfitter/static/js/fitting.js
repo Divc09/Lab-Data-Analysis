@@ -1,6 +1,7 @@
 // Running fits and changing what is fitted: the observable, the processing, the settings. No drawing here.
 import { call } from './api.js';
 import { S, emit, active, commit, markDirty, loadData, detLabel, syncOverlays, recordResult, followFinalFile } from './state.js';
+import { runName } from './names.js';
 import { comparisonFiles, fitAllSeries, fitFamily } from './seriescontrol.js';
 import { modelName } from './modelinfo.js';
 import { unitScale, xDisplay } from './unitdisplay.js';
@@ -20,21 +21,23 @@ export async function setMode(f, mode) {
   if (mode === f.mode) return;
   commit('observable');
   f.fitByMode = f.fitByMode || {};
+  const was = { mode: f.mode, fit: f.fit, yrange: f.yrange };
   f.fitByMode[f.mode] = f.fit;
   f.mode = mode;
   f.fit = f.fitByMode[mode] || {};
   f.yrange = null;
-  await loadData(f);
+  try { await loadData(f, { retry: () => setMode(f, mode) }); } catch (e) { if (f.mode === mode) Object.assign(f, was); emit(); throw e; } // what is on the screen stays true
   await syncOverlays(f);
   emit();
 }
 
 export async function setProc(f, patch, label = 'processing') {
   commit(label);
-  Object.assign(f.proc, patch);
+  const was = f.proc, now = f.proc = { ...clone(was), ...patch };
   if (Object.keys(f.fit).length) f.fitStale = true;
   f.iterationFitsStale = true;
-  await loadData(f);
+  // A setting the data cannot be read with is taken back, or every later reading would fail with it.
+  try { await loadData(f, { retry: () => setProc(f, patch, label) }); } catch (e) { if (f.proc === now) f.proc = was; emit(); throw e; }
   emit();
 }
 
@@ -51,7 +54,7 @@ export async function applyProcToCompared(f, keys, label) {
     Object.assign(o.proc, Object.fromEntries(ks.map((k) => [k, clone(f.proc[k] ?? null)])));
     if (Object.keys(o.fit).length) o.fitStale = true;
     o.iterationFitsStale = true;
-    try { await loadData(o); } catch (e) { toast(`${o.info.name}: ${e.message}`, 'err'); }
+    try { await loadData(o); } catch (e) { toast(`${runName(o.path, o.info)}: ${e.message}`, 'err'); }
   }
   emit();
   toast(`Applied ${label} to ${others.length} compared file${others.length > 1 ? 's' : ''}${skipped.length ? `; data range skipped for ${skipped.join(', ')} (different x units)` : ''}.`);
@@ -77,7 +80,7 @@ export async function runFit(f, { robust = false, recordUndo = true, quiet = fal
   f.fitting = true; emit('insp');
   try {
     for (const det of dets) {
-      const res = await call('fit', { path: f.path, detector: det, mode, proc, spec }, { label: `Fitting ${f.info.name} · ${detLabel(f, det)}`, retry: () => runFit(f, { robust, recordUndo: false }) });
+      const res = await call('fit', { path: f.path, detector: det, mode, proc, spec }, { label: `Fitting ${runName(f.path, f.info)} · ${detLabel(f, det)}`, retry: () => runFit(f, { robust, recordUndo: false }) });
       recordResult(f,res,{det,settings:spec});
       if (f.mode === mode) f.fit[det] = res;
       else { f.fitByMode ||= {}; (f.fitByMode[mode] ||= {})[det] = res; }

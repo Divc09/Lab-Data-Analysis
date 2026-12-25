@@ -5,7 +5,7 @@ import { h, num, toast, clone, typeName } from './util.js';
 import { btn, iconBtn, line, switchLine, pick, list, typed, note, row, gap, part, more, toggle, colour, pop, menuAt, actions } from './ui.js';
 import { PALETTE_OPTIONS, paletteColors, baseStyle, resultLines, seriesStyle } from './plotstyle.js';
 import { currentFigure, plotDiv } from './analyze.js';
-import { motionOff } from './layout.js';
+import { motionOff, setUi } from './layout.js';
 import { kindOf } from './fitting.js';
 import { errorLines, presetCards } from './tool_look.js';
 import { filePresentation, comparisonFiles, seriesDetector, defaultLegendKeys, updateAllPresentations } from './seriescontrol.js';
@@ -92,7 +92,7 @@ export function seriesSettings(f, key, after = () => {}) {
 // The same settings beside the pointer, for a click on the legend. With the editor open its row opens instead.
 export function openSeriesEditor(f, key, x, y) {
   if (S.editor.open) { S.editor.tab = `series:${key}`; emit('insp'); return; }
-  pop({ left: x, right: x, top: y, bottom: y }, `series:${key}`, (draw) => [h('div', { class: 'u-head' }, h('b', {}, KIND[key.split(':')[0]] || 'Curve'), gap(), btn('Whole editor', () => { S.editor.open = true; S.editor.tab = `series:${key}`; S.ui.showTools = S.ui.panelOpen = true; emit(); })), ...seriesSettings(f, key, draw)].flat(Infinity).filter(Boolean), { cls: 'e-pop' });
+  pop({ left: x, right: x, top: y, bottom: y }, `series:${key}`, (draw) => [h('div', { class: 'u-head' }, h('b', {}, KIND[key.split(':')[0]] || 'Curve'), gap(), btn('Whole editor', () => { S.editor.open = true; S.editor.tab = `series:${key}`; setUi({ showTools: true, panelOpen: true }); })), ...seriesSettings(f, key, draw)].flat(Infinity).filter(Boolean), { cls: 'e-pop' });
 }
 
 // ---- title and axes

@@ -1,5 +1,6 @@
 // Save: what is written to disk, and where. And the report picture.
 import { S, emit, commit, detLabel, currentResult, envelopeFor } from './state.js';
+import { runName } from './names.js';
 import { sourcePath } from './analysisidentity.js';
 import { call } from './api.js';
 import { h, fmt, clone, toast, dirname, stem, basename } from './util.js';
@@ -71,7 +72,7 @@ async function write(f) {
     plot_state: { map: k === '2d' ? clone(f.map) : undefined, style: f.style, layers: f.layers, sample: f.sample, display: f.display, xrange: f.xrange, yrange: f.yrange, comparison: k === '1d' ? comparisonRows(f) : undefined,
       series: k === '1d' ? comparisonFiles(f).map((o) => ({ path: o.path, mode: o.mode, detector: o.detector, processing: o.proc, fit_spec: o.fitSpec, fit: Object.fromEntries(Object.entries(o.fit).map(([d, r]) => [d, { ...r, raw: undefined }])) })) : undefined },
     map_comparison_csv: !!e.map_csv && !!overlay,
-  } }, { label: `Saving ${f.info.name}`, retry: () => saveResults(f) });
+  } }, { label: `Saving ${runName(f.path, f.info)}`, retry: () => saveResults(f) });
   const more = page ? await call('export', { req: { output_dir: dir, stem: `${name}_report`, images: page, dpi: st.dpi, json: false } }, { label: 'Saving the report' }) : null;
   [...(res.warnings || []), ...(more?.warnings || [])].forEach((w) => toast(w, 'err', 9000));
   if (e.session) { const { saveSession } = await import('./library.js'); await saveSession(`${dir}\\${name}.sfsession.json`); }

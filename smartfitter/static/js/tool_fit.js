@@ -144,7 +144,8 @@ function startValues(f, fit) {
   const s = f.fitSpec;
   if (!fit?.params?.length) return part('Start values', note('They are chosen from the data. After the first fit you can set, limit or hold each one here.'));
   const names = fit.params, set = s.params || {}, any = names.some((p) => set[p.name] && Object.values(set[p.name]).some((v) => v !== null && v !== undefined && v !== false));
-  const upd = (p, patch) => setSpec(f, { params_model: fit.model, params: { ...(s.params || {}), [p.name]: { ...(set[p.name] || {}), ...patch } } }, 'start values');
+  const crossed = (p, patch) => { const { min, max } = { ...(set[p.name] || {}), ...patch }; return min != null && max != null && min > max; };
+  const upd = (p, patch) => (crossed(p, patch) ? (toast(`The least ${p.name.replaceAll('_', '')} must be below the greatest.`, 'err'), emit('insp')) : setSpec(f, { params_model: fit.model, params: { ...(s.params || {}), [p.name]: { ...(set[p.name] || {}), ...patch } } }, 'start values'));
   return part(head('Start values and limits', any ? btn('Clear', () => setSpec(f, { params: {}, params_model: undefined }, 'clear limits'), { title: 'Back to values chosen from the data' }) : null),
     table(['', 'Start', 'Min', 'Max', ['Hold', 'Keep this value fixed']], names.map((p) => {
       const e = set[p.name] || {}, unit = parameterUnit(p, f.info), q = (key, place) => typed(e[key] ?? '', (v) => upd(p, { [key]: num(v) }), { numeric: true, unit: '', placeholder: place, 'aria-label': `${p.name} ${key}` });

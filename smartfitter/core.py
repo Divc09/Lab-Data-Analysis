@@ -577,6 +577,11 @@ class Workspace:
 RUN_LOG_RE = re.compile(r"^(RH|AF)_\d{4}_\d{6}_log\.mat$", re.IGNORECASE)
 
 
+def _windows_own(entry) -> bool:
+    """Folders Windows keeps for itself (both hidden and system, such as NetHood or $Recycle.Bin); Explorer hides them too."""
+    return getattr(entry.stat(follow_symlinks=False), "st_file_attributes", 0) & 6 == 6
+
+
 def list_dir(path: str, started=None) -> dict:
     """Folder contents. ``started(path, stat)`` gives a file's recorded start time when it is already known (else None)."""
     known = (lambda entry, st: started(entry.path, st)) if started else (lambda entry, st: None)
@@ -584,9 +589,13 @@ def list_dir(path: str, started=None) -> dict:
     if not root.is_dir():
         raise ValueError(f"Not a folder: {path}")
     folders, files = [], []
-    for entry in sorted(os.scandir(root), key=lambda e: e.name.lower()):
+    try:
+        entries = sorted(os.scandir(root), key=lambda e: e.name.lower())
+    except PermissionError:
+        raise ValueError(f"Windows does not allow this folder to be read: {path}") from None
+    for entry in entries:
         try:
-            if entry.is_dir() and not entry.name.startswith((".", "__")):
+            if entry.is_dir() and not entry.name.startswith((".", "__")) and not _windows_own(entry):
                 folders.append({"name": entry.name, "path": entry.path})
             elif entry.is_file() and entry.name.lower().endswith(".mat") and not RUN_LOG_RE.match(entry.name):
                 st = entry.stat()
@@ -838,11 +847,13 @@ def trace_payload(ws: Workspace, path: str, detector: str | None, mode: str, pro
         ok = np.isfinite(bx) & np.isfinite(by)
         order = np.argsort(bx[ok])
         bvals = np.interp(x, bx[ok][order], by[ok][order], left=np.nan, right=np.nan)
+        if np.isfinite(y).any() and not np.isfinite(y - bvals).any():
+            raise ValueError(f"{btr.file_name} cannot be subtracted: it covers no point of this run's x range.")
         y = y - bvals
         if its is not None:
             plot_its = its - bvals[:, None]
         out["baseline_note"] = (
-            f"Subtracted {btr.file_name} ({btr.detector_label}); points outside its range are dropped."
+            f"Subtracted {btr.file_name} ({btr.detector_label}); points outside its range are dropped, its own errors are not added."
         )
     steps = [AnalysisStep.from_dict(s) for s in proc.get("steps", []) if s.get("enabled", True)]
     ps = process_series(

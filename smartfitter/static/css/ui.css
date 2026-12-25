@@ -68,6 +68,11 @@ html, body { background: var(--frame); color: var(--ink); }
 @media (max-width: 1180px) { .top nav { display: none; } .top-page { display: inline-flex; } } @media (max-width: 860px) { .top-group.words .u-btn:first-child { display: none; } .top-side { flex: 1 1 130px; } } @media (max-width: 700px) { .top .panes { display: none; } }
 .mainmenu { width: 268px; } .mainmenu .about { color: var(--faint); padding-left: 3px; }
 .body { flex: 1; min-height: 0; display: flex; position: relative; padding: 0 var(--gap) var(--gap); overflow: clip; } /* clip: a part waiting outside can never be scrolled into view */
+/* a small window: the open tool lies over the plot, next to its icons */
+.tight > .inspector { position: relative; z-index: 8; } .tight .t-side { position: absolute; top: 0; bottom: 0; right: calc(100% + 4px); width: min(var(--tool), 100vw - 190px); pointer-events: none; } .tight.opens .t-side { animation: over-in .26s var(--glide); } .tight .t-side > * { pointer-events: auto; box-shadow: var(--float); }
+#app[data-tools=left] .tight .t-side { right: auto; left: calc(100% + 4px); } .tight .of-tools { visibility: hidden; } @keyframes over-in { from { opacity: 0; translate: 14px 0; } }
+.dock { container: dock / inline-size; } @container dock (max-width: 600px) { .dock-row { overflow: auto hidden; scrollbar-width: thin; } .dock-row > .tile:not(.going) { min-width: 178px; } }
+@container sheet (max-width: 470px) { .p-sheet .pc-head, .p-bar, .p-bar > * { flex-wrap: wrap; } .p-sheet .pc-name { flex-basis: 190px; } }
 .statusline { position: fixed; left: 50%; top: 54px; translate: -50% 0; z-index: 28; display: flex; gap: 12px; align-items: center; pointer-events: none; font-size: 12.5px; } .statusline > * { padding: 6px 13px; border-radius: 16px; background: oklch(.27 .012 var(--h) / .94); color: #f0f2f4; box-shadow: var(--float); display: flex; gap: 8px; align-items: center; animation: dropin .28s var(--bounce); max-width: 70vw; } .statusline .status-msg:empty { display: none; } .statusline .status-msg.show { animation: told 3.4s var(--glide) forwards; } @keyframes told { 0% { opacity: 0; transform: translateY(-12px); } 8%, 82% { opacity: 1; transform: none; } 100% { opacity: 0; transform: translateY(-6px); } } @keyframes risein { from { opacity: 0; transform: translateY(12px); } }
 .statusline .busy { animation: dropin .28s var(--bounce) .35s backwards; } @keyframes dropin { from { opacity: 0; transform: translateY(-12px); } }
 /* pull a side by its edge */
@@ -125,6 +130,7 @@ html, body { background: var(--frame); color: var(--ink); }
 .sheet { gap: 0; padding: 12px 14px 8px; }
 .pc-head { flex: none; display: flex; align-items: flex-start; gap: 12px; min-width: 0; padding: 0 0 2px 2px; }
 .pc-name { flex: 1 1 0; min-width: 90px; } .pc-name h1 { margin: 0; font-size: 17px; font-weight: 600; line-height: 24px; letter-spacing: -.012em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; user-select: text; }
+.pc-line { display: flex; align-items: baseline; gap: 10px; min-width: 0; } .pc-value { flex: none; padding: 1px 8px; border: 0; border-radius: 7px; background: var(--tint); color: var(--ink); font: 600 13px/20px var(--sans); font-variant-numeric: tabular-nums; cursor: pointer; }
 .pc-name p { margin: 0; color: var(--mute); font-size: 12px; line-height: 17px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; } .pc-name em { font-style: normal; color: var(--care); }
 .pc-shown { flex: none; display: flex; gap: 7px; } .pc-do { flex: none; display: flex; gap: 1px; } .if-slim, .if-close { display: none; }
 @container sheet (max-width: 1180px) { .if-broad { display: none; } .if-close { display: block; } }

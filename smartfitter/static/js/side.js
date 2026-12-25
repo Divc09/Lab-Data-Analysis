@@ -5,7 +5,7 @@ import { dialog } from './dialogs.js';
 import { runName } from './names.js';
 import { iconBtn, pick, note, menuAt, head } from './ui.js';
 import { kindOf, refitSoon, xField } from './fitting.js';
-import { setUi, motionOff } from './layout.js';
+import { setUi, motionOff, panelOpen } from './layout.js';
 import { roll } from './morph.js';
 import { GROUPS, HINTS, groupsOf, nameOfTool, reorder, reveal, toolList, toolOf } from './toolset.js';
 import { resultCard } from './resultcard.js';
@@ -94,14 +94,14 @@ function badge(f, id) {
   return null;
 }
 function column(f, id) {
-  const u = S.ui, k = kindOf(f), own = !!u.order[k]?.length, open = u.panelOpen && !S.editor.open; let group = '';
+  const u = S.ui, k = kindOf(f), own = !!u.order[k]?.length, open = panelOpen() && !S.editor.open; let group = '';
   const choose = (t) => { if (popped(t)) { const pops = { ...u.pops }; delete pops[`s:${t}`]; chooseTool(f, t); setUi({ pops, panelOpen: true }); return; } if (t === id && open) { setUi({ panelOpen: false }); return; } S.editor.open = false; chooseTool(f, t); setUi({ panelOpen: true }); };
   const drop = { ondragover: (e) => { if (!e.dataTransfer.types.includes(DRAG)) return; e.preventDefault(); const b = e.currentTarget.getBoundingClientRect(); e.currentTarget.dataset.into = e.clientY < b.top + b.height / 2 ? 'before' : 'after'; }, ondragleave: (e) => { delete e.currentTarget.dataset.into; } };
   const onDrop = (t) => (e) => { const from = e.dataTransfer.getData(DRAG), after = e.currentTarget.dataset.into === 'after'; delete e.currentTarget.dataset.into; if (!from || from === t) return; e.preventDefault(); e.stopPropagation(); const ids = toolList(k, u, true).map(([s]) => s), rest = ids.filter((s) => s !== from); setUi({ order: { ...u.order, [k]: reorder(ids, from, after ? rest[rest.indexOf(t) + 1] ?? null : t) } }); };
   return h('div', { class: 't-column', role: 'tablist', 'aria-orientation': 'vertical', 'aria-label': 'Tools' }, toolList(k, u).map(([t, name, ic, g]) => { const cut = group && group !== g && !own; group = g;
     return [cut ? h('hr') : null, h('button', { type: 'button', role: 'tab', class: `${t === id && open && !popped(t) ? 'on' : ''} ${popped(t) ? 'out' : ''}`, 'aria-selected': String(t === id && open), 'aria-label': name, 'data-tool-of': t, title: popped(t) ? `${name} stands in a popup\nClick to put it back` : u.names ? HINTS[t] : `${name}\n${HINTS[t]}`, draggable: 'true',
       onclick: () => choose(t), oncontextmenu: (e) => { e.preventDefault(); toolMenu(e, f, t, name); }, ondragstart: (e) => { e.dataTransfer.setData(DRAG, t); e.dataTransfer.effectAllowed = 'move'; }, ...drop, ondrop: onDrop(t) }, icon(ic, 19), h('span', {}, name), badge(f, t))]; }),
-  h('span', { class: 'u-gap' }), h('button', { type: 'button', class: S.editor.open && u.panelOpen ? 'on' : '', 'aria-label': 'Edit the plot', 'aria-pressed': String(S.editor.open), title: 'Edit the plot: each series, ticks, texts, arrows, insets', onclick: () => { S.editor.open = !(S.editor.open && u.panelOpen); setUi({ panelOpen: true }); } }, icon('edit', 19), h('span', {}, 'Edit')));
+  h('span', { class: 'u-gap' }), h('button', { type: 'button', class: S.editor.open && panelOpen() ? 'on' : '', 'aria-label': 'Edit the plot', 'aria-pressed': String(S.editor.open), title: 'Edit the plot: each series, ticks, texts, arrows, insets', onclick: () => { S.editor.open = !(S.editor.open && panelOpen()); setUi({ panelOpen: true }); } }, icon('edit', 19), h('span', {}, 'Edit')));
 }
 function toolMenu(e, f, id, name) {
   const u = S.ui, k = kindOf(f), away = u.away[k] || [];
@@ -113,7 +113,7 @@ function toolMenu(e, f, id, name) {
 }
 const outButton = (id, name) => iconBtn('popout', `Show ${name} as a popup\nOr drag the title out`, () => liftOut(`s:${id}`), { size: 14 });
 function withIcons(f, id, result) {
-  const col = column(f, id); if (!S.ui.panelOpen) return [col];
+  const col = column(f, id); if (!panelOpen()) return [col];
   const name = nameOfTool(kindOf(f), id), out = popped(id);
   const card = S.editor.open ? h('section', { class: 't-card editor' }, editorPanel(f))
     : h('section', { class: 't-card', 'aria-label': name }, h('header', { 'data-lift': out ? null : `s:${id}` }, h('h2', {}, name), h('span', { class: 'u-gap' }), out ? null : outButton(id, name)), h('div', { class: 't-scroll' }, out ? h('div', { class: 't-body' }, note(`${name} stands in a popup.`)) : toolBody(f, id)));

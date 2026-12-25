@@ -17,7 +17,7 @@ import { workspaceActions } from './workspaceactions.js';
 import { findable, nameOfTool, KEYS } from './toolset.js';
 import { comeIn, rememberMarks, slideMarks } from './motion.js';
 import { startTooltips } from './tooltip.js';
-import { readUi, setUi, applyUi } from './layout.js';
+import { readUi, setUi, applyUi, room, panelOpen } from './layout.js';
 import { renderDock, renderPops, popLayer, refreshViews, follow } from './dock.js';
 import { openCustomize } from './customize.js';
 import { THEMES, applyTheme, connect as connectThemes, mode, setMode, setTheme } from './themes.js';
@@ -84,7 +84,7 @@ function drawAll() {
   queued = false;
   // performance.measure entries (sf:library, sf:view, sf:chrome) make slow redraws visible in DevTools.
   performance.mark('sf:render');
-  rememberMarks(); applyUi(app, els.body); renderRuns(els.lib);
+  rememberMarks(); renderRuns(els.lib); fitRoom(); applyUi(app, els.body);
   performance.measure('sf:library', 'sf:render'); performance.mark('sf:view');
   const v = S.view, framed = FRAMED[v], work = (v === 'analyze' && !!active()) || !!framed;
   app.dataset.page = framed ? v : work ? 'analyze' : 'home';
@@ -177,13 +177,19 @@ export async function zoomBy(step) {
 
 // Least, most and usual width of a side; a laptop window starts with less. A width pulled by hand is always kept.
 const WIDTH = { library: [200, 900, 262, 230], inspector: [286, 760, 340, 300] };
-const NARROW = 78;
+const NARROW = 78, LEAST = 380; // the plot is never squeezed below LEAST by an open tool
+function fitRoom() {
+  const u = S.ui, runs = !u.showLib ? 0 : els.lib.classList.contains('narrow') ? NARROW : widthOf('library'), was = room.tight;
+  room.tight = u.panel === 'tools' && u.showTools && innerWidth - runs - widthOf('inspector') - (u.names ? 70 : 48) - 3 * u.gap < LEAST;
+  if (room.tight && !was) room.open = false;
+  return room.tight !== was;
+}
 function widthOf(name) { const [lo, hi, usual, small] = WIDTH[name], w = Number(S.settings.panel_widths?.[name]); return w > 0 ? Math.min(hi, Math.max(lo, w)) : innerWidth < 1400 ? small : usual; }
 function applyWidths() {
   if (!S.ui) return;
   const u = S.ui, narrow = els.lib.classList.contains('narrow'), icons = u.panel === 'tools' ? (u.names ? 70 : 48) : 0, st = els.body.style;
   st.setProperty('--runs', `${narrow ? NARROW : widthOf('library')}px`); app.style.setProperty('--find', `${widthOf('library')}px`);
-  st.setProperty('--tools', `${icons && !u.panelOpen ? icons : widthOf('inspector') + icons}px`); st.setProperty('--dock', `${dockHeight()}px`);
+  st.setProperty('--tools', `${icons && (room.tight || !u.panelOpen) ? icons : widthOf('inspector') + icons}px`); st.setProperty('--tool', `${widthOf('inspector')}px`); st.setProperty('--dock', `${dockHeight()}px`);
 }
 // Each page keeps its own height for the pictures below.
 const dockHeight = () => (FRAMED[S.view] ? S.ui.share[`h:${S.view}`] || Math.round(Math.min(330, Math.max(190, innerHeight * .31))) : S.ui.dockH);
@@ -199,7 +205,7 @@ function pullSide(e, name) {
   document.body.classList.add('resizing');
   follow(e, (q) => {
     const w = from + sign * (q.clientX - x0), fold = w < WIDTH[name][0] * .72;
-    if (name === 'library') { if (fold !== els.lib.classList.contains('narrow')) { S.libCollapsed = fold; renderRuns(els.lib); applyWidths(); } } else if (S.ui.panel === 'tools' && fold === S.ui.panelOpen) setUi({ panelOpen: !fold });
+    if (name === 'library') { if (fold !== els.lib.classList.contains('narrow')) { S.libCollapsed = fold; renderRuns(els.lib); applyWidths(); } } else if (S.ui.panel === 'tools' && fold === panelOpen()) setUi({ panelOpen: !fold });
     if (!fold) setWidth(name, w, false);
   }, () => { document.body.classList.remove('resizing'); setWidth(name, widthOf(name), true); emit(); });
 }
@@ -210,7 +216,7 @@ function pullDock(e) {
     () => { document.body.classList.remove('resizing', 'rows'); if (!show) keep(from); setUi({ showDock: show }); });
 }
 let wasNarrow = null;
-addEventListener('resize', debounce(() => { const n = runsNarrow(); if (n !== wasNarrow) { wasNarrow = n; emit(); } else applyWidths(); }, 120));
+addEventListener('resize', debounce(() => { const n = runsNarrow(); if (n !== wasNarrow || fitRoom()) { wasNarrow = n; emit(); } else applyWidths(); }, 120));
 
 // An action that fails outside a server call must not fail silently. Server errors are already in the tray, and the
 // two notices below only say that a plot was hidden or resized while it was drawing.
@@ -256,6 +262,7 @@ document.addEventListener('keydown', (e) => {
     else if (f?.pins?.length) { f.pins = []; emit(); }
     else if (f?.measure?.length) { f.measure = []; emit(); }
     else if (S.editor.open) { S.editor.open = false; emit(); }
+    else if (room.tight && room.open) setUi({ panelOpen: false });
   }
 });
 

@@ -63,5 +63,5 @@ export function valueFigure(q, breaks = []) {
       marker: { size: 10, color: q.points.map(state), line: { color: q.points.map(state), width: 1 } }, meta: { role: 'points', own: q.points.map((p) => (/FAIL|WARN/i.test(p.status) ? state(p) : null)) } }];
   const frame = { showline: true, mirror: true, ticks: 'outside', gridcolor: '#ECEEF2', exponentformat: 'none', zeroline: false };
   return { data, layout: { separators: '.', showlegend: false, font: { family: 'Arial', size: 13, color: '#1D2330' }, paper_bgcolor: '#fff', plot_bgcolor: '#fff', margin: { l: 80, r: 20, t: 20, b: 60 },
-    xaxis: { ...frame, type: 'date', title: { text: 'Start of the run' }, rangebreaks: breaks.map(([a, b]) => ({ bounds: [at(a), at(b)] })) }, yaxis: { ...frame, range: [lo - pad, hi + pad], title: { text: `${quantityName(q.label)}${u && !/^dimensionless/.test(u) ? ` [${u}]` : ''}` } } } };
+    xaxis: { ...frame, type: 'date', ...(xs.at(-1) - xs[0] < 6e5 ? { range: [+xs[0] - 18e5, +xs.at(-1) + 18e5] } : {}), title: { text: 'Start of the run' }, rangebreaks: breaks.map(([a, b]) => ({ bounds: [at(a), at(b)] })) }, yaxis: { ...frame, range: [lo - pad, hi + pad], title: { text: `${quantityName(q.label)}${u && !/^dimensionless/.test(u) ? ` [${u}]` : ''}` } } } };
 }

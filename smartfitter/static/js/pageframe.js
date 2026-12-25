@@ -3,7 +3,7 @@
 import { S, emit } from './state.js';
 import { h, icon, mount, fitToCard } from './util.js';
 import { pick, note } from './ui.js';
-import { setUi, motionOff } from './layout.js';
+import { setUi, motionOff, panelOpen } from './layout.js';
 import { held, giveBack } from './side.js';
 import { shareRoom } from './dock.js';
 import { dressed } from './screenlook.js';
@@ -24,7 +24,7 @@ export function pageSide(box, page, tools, { above = null } = {}) {
   const [, name, , build, o = {}] = tools.find(([t]) => t === id) || [], body = (make) => h('div', { class: 't-body' }, make?.());
   const title = (words, extra) => h('header', { class: 'stands' }, h('h2', {}, words), h('span', { class: 'u-gap' }), extra);
   if (u.panel === 'tools') {
-    const open = u.panelOpen, col = h('div', { class: 't-column', role: 'tablist', 'aria-orientation': 'vertical', 'aria-label': 'Tools' }, tools.map(([t, label, ic, , q = {}]) => h('button', { type: 'button', role: 'tab', class: t === id && open ? 'on' : '', 'aria-selected': String(t === id && open), 'aria-label': label, 'data-tool-of': t, title: u.names ? q.hint : `${label}\n${q.hint || ''}`,
+    const open = panelOpen(), col = h('div', { class: 't-column', role: 'tablist', 'aria-orientation': 'vertical', 'aria-label': 'Tools' }, tools.map(([t, label, ic, , q = {}]) => h('button', { type: 'button', role: 'tab', class: t === id && open ? 'on' : '', 'aria-selected': String(t === id && open), 'aria-label': label, 'data-tool-of': t, title: u.names ? q.hint : `${label}\n${q.hint || ''}`,
       onclick: () => { if (t === id && open) { setUi({ panelOpen: false }); return; } chosen[page] = t; setUi({ panelOpen: true }); } }, icon(ic, 19), h('span', {}, label), q.badge ? h('em', { class: q.quiet ? 'quiet' : '' }, q.badge) : null)));
     mount(box, col, open ? h('div', { class: 't-side' }, above, h('section', { class: 't-card', 'aria-label': name }, title(name, o.right), h('div', { class: 't-scroll' }, body(build)))) : null);
   } else if (u.panel === 'tabs') {

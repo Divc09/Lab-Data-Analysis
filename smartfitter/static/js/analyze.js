@@ -23,6 +23,7 @@ import { measuredHere, tagName, sinceMap } from './mapmarks.js';
 import { btn, menuAt } from './ui.js';
 import { kindOf, runFit, setProc } from './fitting.js';
 import { renderSide } from './side.js';
+import { setUi } from './layout.js';
 import { plotHead, plotBar, writeOver, sayLive } from './plotcard.js';
 import { onScreen, asSaved } from './screenlook.js';
 import { placeRange } from './rangebar.js';
@@ -380,7 +381,7 @@ function bindPlot(el) {
       ...(map ? [...(here ? [{ label: 'Cut across here', run: cut(here, 'h') }, { label: 'Cut upwards here', run: cut(here, 'v') }, { label: 'Both cuts here', run: cut(here, 'cross') }] : []), { label: 'Cut at the brightest cell', run: () => cut(peakCell(f, f.detector), now)() }, { label: 'Cut at the darkest cell', run: () => cut(peakCell(f, f.detector, true), now)() }, ...(f.map.cursor ? [{ label: 'No cut', run: () => { f.map.cursor = null; f.map.linecut = 'none'; emit(); } }] : []), null] : []),
       ...(f.pins.length ? [{ label: f.pins.length > 1 ? `Leave these ${f.pins.length} points out` : 'Leave this point out', run: () => excludePins(f) }, { label: 'Unmark', key: 'Esc', run: () => { f.pins = []; emit(); } }, null] : []),
       { label: 'Whole plot', key: 'Ctrl Home', run: () => resetView(f) }, { label: 'Copy the figure', key: 'Ctrl Shift C', run: () => copyFigure(f) }, { label: 'Add to Figure', run: () => import('./figure.js').then((m) => m.addCurrentPlot()) }, null,
-      { label: 'Edit the plot…', run: () => { S.editor.open = true; S.ui.panelOpen = S.ui.showTools = true; emit(); } },
+      { label: 'Edit the plot…', run: () => { S.editor.open = true; setUi({ showTools: true, panelOpen: true }); } },
     ]);
   });
 }

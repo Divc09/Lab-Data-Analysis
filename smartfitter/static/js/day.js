@@ -16,6 +16,7 @@ import { overview, dots, show, rangeText as valueRange, valueFigure, quantityNam
 import { driftOf, driftFigure, driftName, driftTable, COLOR } from './drift.js';
 import { AGAINST, RUN_COLORS, comparableKinds, repeatsOf, repeatChoices, againstFirst, repeatsFigure, seriesFigure, repeatsTable, filterNote } from './repeats.js';
 import * as A from './dayset.js';
+import { panelOpen } from './layout.js';
 
 const { D } = A;
 export const hasDaySummary = () => !!A.daySummaryRows().length;
@@ -73,7 +74,7 @@ export function renderDay({ main, side, dock }) {
   const fig = D.chart === 'repeats' ? repeatFigure(repeats) : D.chart === 'drift' ? driftFigure(drift.again[F.place] || drift.again[0]) : (() => { const q = quantity(o); return q && valueFigure(q, A.pauses(sums)); })();
   if (!fig) { dock.replaceChildren(); return; }
   chart ??= plotHost();
-  const go = (v) => { D.chart = v; if (S.ui.panelOpen && S.ui.showTools && S.ui.panel !== 'stack') showTool('day', v); else emit(); };
+  const go = (v) => { D.chart = v; if (panelOpen() && S.ui.showTools && S.ui.panel !== 'stack') showTool('day', v); else emit(); };
   pageDock(dock, 'day', [['chart', h('div', { class: 'c-axes' }, charts.length > 1 ? pick(charts, D.chart, go, { label: 'Picture' }) : null, chartHead(o, repeats, drift)), h('section', { class: 'plotcard' }, chart),
     { right: iconBtn('copy', 'Copy the picture', () => renderImage(structuredClone(chart.figure), { width_in: 8.5, height_in: 4, dpi: 300 }).then(copyImage)) }]]);
   drawPlot(chart, fig, { view: JSON.stringify([key, D.chart, D.quantity, R.id, R.against, R.share, F.place]), bottom: 34, top: 8, left: 52 });

@@ -324,7 +324,8 @@ def fit_model_multistart(
         raise ValueError("At least one optimizer start is required.")
     apply_parameter_controls(param_names, lower_arr, upper_arr, seeds[0], current_parameter_controls(model_name))
     if np.any(upper_arr < lower_arr):
-        raise ValueError("Parameter bounds are reversed; lower must not exceed upper.")
+        wrong = [f"{name} (min {lo:.4g}, max {hi:.4g})" for name, lo, hi in zip(param_names, lower_arr, upper_arr) if hi < lo]
+        raise ValueError(f"The lower limit is above the upper limit: {', '.join(wrong)}. Set both limits; one left empty keeps the usual one.")
     # A locked parameter arrives as lower == upper.  least_squares needs a strictly positive
     # interval, so optimize only the free parameters and re-insert the fixed values.
     fixed = upper_arr == lower_arr

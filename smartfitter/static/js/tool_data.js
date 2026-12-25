@@ -1,5 +1,5 @@
 // Iterations (which are used, one by one, leaving one out) and Process (what happens to the points before the fit).
-import { S, commit, emit, resultFreshness } from './state.js';
+import { S, commit, emit, resultFreshness, subtractable } from './state.js';
 import { h, fmt, num, clone, toast, basename } from './util.js';
 import { btn, iconBtn, list, line, switchLine, typed, facts, note, care, wrong, waits, row, more, part, head, doing } from './ui.js';
 import { kindOf, setProc, applyProcToCompared, xField } from './fitting.js';
@@ -69,7 +69,7 @@ function leaveOneOut(f, it, view) {
 // ------------------------------------------------------------------ Process
 const STEPS = [['baseline', 'Subtract a level'], ['detrend', 'Remove a slope'], ['normalize', 'Scale'], ['derivative', 'Differentiate'], ['integral', 'Integrate'], ['resample', 'Resample'], ['expression', 'Own formula']];
 export function processTool(f) {
-  const p = f.proc, tt = kindOf(f) === 'tt', ax = xField(f), unit = ax.unit, files = comparisonFiles(f).length - 1, set = (patch, label) => setProc(f, patch, label), others = Object.values(S.files).filter((o) => o.path !== f.path && o.info.dim !== 'scan2d');
+  const p = f.proc, tt = kindOf(f) === 'tt', ax = xField(f), unit = ax.unit, files = comparisonFiles(f).length - 1, set = (patch, label) => setProc(f, patch, label), others = Object.values(S.files).filter((o) => o.path !== f.path && (subtractable(o, f) || o.path === p.baseline?.path));
   const step = (value, apply, words) => h('span', { class: 't-step' }, iconBtn('minus', `Less ${words}`, () => apply(Math.max(1, value - 1)), { size: 13, disabled: value <= 1 }), typed(value, (v) => apply(Math.max(1, Math.round(num(v) || 1))), { numeric: true, width: 40, 'aria-label': words }), iconBtn('plus', `More ${words}`, () => apply(value + 1), { size: 13 }));
   return [
     part(null, line('Bin', step(p.bin, (bin) => set({ bin }, 'bin size'), 'points per bin'), { hint: p.bin > 1 ? `${p.bin} points become one` : 'every point', title: 'Averages neighbouring points before the fit' }),

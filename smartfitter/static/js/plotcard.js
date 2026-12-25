@@ -5,7 +5,8 @@ import { h, fmt, toast } from './util.js';
 import { S, emit, commit, detLabel, errorBars, currentResult } from './state.js';
 import { btn, iconBtn, pick, list, toggle, line, switchLine, more, pop, actions } from './ui.js';
 import { runName } from './names.js';
-import { setUi } from './layout.js';
+import { setUi, panelOpen } from './layout.js';
+import { headline } from './headline.js';
 import { baseStyle, MODE_LABEL, friendlyAxis } from './plotstyle.js';
 import { fftAvailability } from './plot1d.js';
 import { unitOptions, xDisplay, prettyUnit } from './unitdisplay.js';
@@ -68,11 +69,17 @@ function mapSize(m) {
   return [`${axes.map((a) => a.n).join(' × ')} pixels`, axes.map((a) => `${a.name} ${minus(fmt(a.lo, 5))} to ${minus(fmt(a.hi, 5))}${stage || !a.unit ? '' : ` ${a.unit}`}`).join(', ') + (stage ? ` ${axes[0].unit}` : '')];
 }
 
+// With the tools put away the fitted value stands beside the name, so it is never out of sight.
+function valueHere(f) {
+  const said = S.ui.showTools && panelOpen() ? '' : headline(f);
+  return said ? h('button', { type: 'button', class: 'pc-value', title: 'Show the whole result', onclick: () => { S.editor.open = false; setUi({ showTools: true, panelOpen: true }); } }, said) : null;
+}
+
 export function plotHead(f) {
   const i = f.info, bits = about(f), modes = MODES.filter((m) => i.observables.includes(m)), dets = i.detectors;
   const setDet = (d) => { commit('detector'); f.detector = d; emit(); };
   return h('header', { class: 'pc-head' },
-    h('div', { class: 'pc-name' }, h('h1', { title: f.path }, titleOf(f)),
+    h('div', { class: 'pc-name' }, h('div', { class: 'pc-line' }, h('h1', { title: f.path }, titleOf(f)), valueHere(f)),
       h('p', { title: bits.map((b) => (b.title ? `${b.text}: ${b.title}` : b.text)).join('\n') }, bits.map((b, n) => [n ? ' · ' : null, b.care ? h('em', {}, b.text) : b.text]))),
     h('div', { class: 'pc-shown' },
       dets.length > 1 ? pick(dets.map((d) => { const l = detLabel(f, d), short = /^Detector (\d)$/.exec(l)?.[1]; return [d, short || l, `Detector: ${l}`]; }), f.detector, setDet, { label: 'Detector' }) : null,

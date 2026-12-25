@@ -2,6 +2,7 @@
 import { call } from './api.js';
 import { clone, toast, reportError } from './util.js';
 import { unitScale } from './unitdisplay.js';
+import { runName } from './names.js';
 import { canonical, scientificRevision, sourcePath, analysisDescriptor, analysisId, resultEnvelope, remapReferences, persistentValue, fitSettings } from './analysisidentity.js';
 
 export const S = {
@@ -128,7 +129,9 @@ export async function openFile(path, { primary = true, keepComparison = false } 
 // Fetch (or refetch) the processed data for every detector this view needs.
 // Keep request ownership outside serializable/undoable file state.
 const loadRevisions = new WeakMap();
-export async function loadData(f, { all = true } = {}) {
+const called = (o) => runName(o.path, o.info || {});
+// retry: what "Try again" does when more than the reading has to be repeated
+export async function loadData(f, { all = true, retry = null } = {}) {
   const revision = (loadRevisions.get(f) || 0) + 1;
   loadRevisions.set(f, revision);
   const path = f.path, mode = f.mode, proc = clone(f.proc);
@@ -140,8 +143,8 @@ export async function loadData(f, { all = true } = {}) {
     results = await Promise.all(dets.map((d) => call('load', { path, detector: d, mode, proc }, { quiet: true, label: 'Loading' })));
   } catch (e) {
     if (!current()) return false;
-    reportError({ title: `Loading ${f.info?.name || path}`, message: e.message, trace: e.trace || '', context: { path, mode, detectors: dets },
-      retry: () => loadData(f, { all }).then(() => emit()) });
+    reportError({ title: `Loading ${called(f)}`, message: e.message, trace: e.trace || '', context: { path, mode, detectors: dets },
+      retry: retry || (() => loadData(f, { all }).then(() => emit())) });
     throw e;
   }
   if (!current()) return false;
@@ -186,11 +189,15 @@ export async function followFinalFile(f) {
 // Files that can share one plot: scans with scans and time traces with time traces; maps compare in their own tab.
 export const comparable = (a, b) => !!a?.dim && !!b?.dim && a.dim !== 'scan2d' && b.dim !== 'scan2d' && (a.type === 'TimeTrace') === (b.type === 'TimeTrace');
 
+// Runs that can be taken off another point by point: along the same quantity, with the same kind of value.
+const along = (i) => (i.type === 'TimeTrace' ? 'elapsed' : i.dim === 'time' ? 'time' : (i.axes || []).map((a) => String(a).trim().toLowerCase()).sort().join());
+export const subtractable = (o, f) => comparable(o.info, f.info) && along(o.info) === along(f.info) && o.info.observables.includes(f.mode) && !!o.info.reference_only === !!f.info.reference_only && unitScale(o.info.x_unit || '', f.info.x_unit || '') !== null;
+
 export async function syncOverlay(o, f) {
   if (o.info.dim === 'scan2d') throw new Error('Maps are compared in the Compare tab of a map, not on this plot.');
   if (!comparable(o.info, f.info)) throw new Error('A time trace can only be compared with other time traces.');
-  if (!o.info.observables.includes(f.mode)) throw new Error(`${o.info.name} has no ${f.mode} observable.`);
-  if (unitScale(o.info.x_unit || '', f.info.x_unit || '') === null) throw new Error(`${o.info.name} has incompatible x units (${o.info.x_unit || 'unitless'} vs ${f.info.x_unit || 'unitless'}).`);
+  if (!o.info.observables.includes(f.mode)) throw new Error(`${called(o)} has no ${f.mode}, which this plot shows.`);
+  if (unitScale(o.info.x_unit || '', f.info.x_unit || '') === null) throw new Error(`${called(o)} runs along ${o.info.x_unit || 'plain numbers'}, this plot along ${f.info.x_unit || 'plain numbers'}.`);
   if (o.mode !== f.mode) {
     o.fitByMode = o.fitByMode || {};
     o.fitByMode[o.mode] = o.fit;

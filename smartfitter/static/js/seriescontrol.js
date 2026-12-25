@@ -154,7 +154,7 @@ export async function fitAllSeries(f, { robust } = {}) {
         const status = o.fit[o.detector]?.status;
         if (status) count[status] = (count[status] || 0) + 1;
       }
-      catch (e) { toast(`Fit failed for ${o.info.name}: ${e.message}`, 'err'); }
+      catch (e) { toast(`Fit failed for ${runName(o.path, o.info)}: ${e.message}`, 'err'); }
     }
     const done = Object.values(count).reduce((a, b) => a + b, 0);
     if (files.length > 1 && done) toast(`Fitted ${done} runs${count.WARN || count.FAIL ? `: ${[[count.PASS, 'good'], [count.WARN, 'to check'], [count.FAIL, 'without a fit']].filter(([n]) => n).map(([n, w]) => `${n} ${w}`).join(', ')}` : ''}`, count.FAIL ? '' : 'ok');
@@ -177,7 +177,7 @@ export async function makePrimary(f, o) {
   S.overlays = [f.path, ...S.overlays.filter((p) => p !== o.path && p !== f.path)];
   const { openFile } = await import('./state.js');
   await openFile(o.path, { primary: true, keepComparison: true });
-  toast(`Now showing ${o.info.name} as the main file; ${f.info.name} stays in the comparison.`);
+  toast(`${runName(o.path, o.info)} is the main run now. ${runName(f.path, f.info)} stays in the comparison.`);
 }
 export function moveFile(f, o, direction) {
   const order = comparisonFiles(f).map((x) => x.path), i = order.indexOf(o.path), j = i + direction;

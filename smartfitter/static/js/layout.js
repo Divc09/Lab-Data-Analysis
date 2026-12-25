@@ -38,8 +38,13 @@ export function readUi(stored) {
   return out;
 }
 
+// In a small window the open tool lies over the plot instead of beside it, and stays shut until an icon is clicked.
+export const room = { tight: false, open: false };
+export const panelOpen = () => (room.tight ? room.open : S.ui.panelOpen);
+
 const store = debounce(() => call('settings_set', { patch: { ui: S.ui } }, { quiet: true }).catch(() => {}), 350);
 export function setUi(patch, { redraw = true } = {}) {
+  if (room.tight && 'panelOpen' in patch) { if (patch.panelOpen && !room.open) { const b = document.querySelector('.body'); b?.classList.add('opens'); setTimeout(() => b?.classList.remove('opens'), 320); } room.open = patch.panelOpen; patch = { ...patch }; delete patch.panelOpen; }
   Object.assign(S.ui, patch); S.settings.ui = S.ui; store();
   if (redraw) emit();
 }
@@ -66,5 +71,5 @@ export function applyUi(app, body) {
   document.documentElement.dataset.motion = u.motion;
   const st = document.documentElement.style;
   st.setProperty('--radius', `${u.radius}px`); st.setProperty('--gap', `${u.gap}px`);
-  body.classList.toggle('lib-away', !u.showLib); body.classList.toggle('tools-away', !u.showTools);
+  body.classList.toggle('lib-away', !u.showLib); body.classList.toggle('tools-away', !u.showTools); body.classList.toggle('tight', room.tight);
 }
