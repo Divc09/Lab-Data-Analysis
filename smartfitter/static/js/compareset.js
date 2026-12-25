@@ -177,6 +177,13 @@ export const lightRead = new Map(); // file path -> the 488 light its place had 
 export const settingsOf = (p) => { const own = settingsRead.get(itemPath(p)); return { metadata: compareFile(p)?.info.metadata, settings: { ...own, ...rfFields(own), ...lightRead.get(itemPath(p)) } }; };
 // A Rabi frequency against √power is a line through zero.
 export const isRabiRate = () => /^(rabi_freq_MHz|f|f0)$/.test(C().param || '') && C().against === 'meta' && isRfField(C().metaKey) && C().set.some((p) => freshResult(p)?.metrics?.rabi_freq_MHz);
+// The trend against one setting of the acquisition; the same number under a known name counts as that one.
+export async function trendAgainst(set, key) {
+  const missing = [...new Set(set.map(itemPath))].filter((p) => !settingsRead.get(p));
+  if (missing.length) { const found = await call('numeric_settings', { paths: missing }, { quiet: true }).catch(() => ({})); missing.forEach((p) => settingsRead.set(p, found[p] || {})); }
+  const files = set.map(settingsOf), at = (k) => JSON.stringify(files.map((f) => settingValue(f, k))), pick = varyingSettings(files).find((k) => at(k) === at(key));
+  if (pick) { Object.assign(C(), { against: 'meta', metaKey: pick, metaPicked: true }); emit(); }
+}
 export function trendSettings(set) {
   const missing = [...new Set(set.map(itemPath))].filter((p) => !settingsRead.has(p));
   if (missing.length) {

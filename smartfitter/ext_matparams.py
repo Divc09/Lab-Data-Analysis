@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from . import core
 
+import re
 from datetime import datetime
 from pathlib import Path
 
@@ -136,4 +137,38 @@ def numeric_settings(ws, paths):
     return out
 
 
-ENDPOINTS = {"mat_params": mat_params, "numeric_settings": numeric_settings}
+# Names of files, and what is only drawn or saved during the run: they say nothing about the measurement.
+_ASIDE = re.compile(r"^(save\w*|autoSave\w*|abortFile|plot[A-Z]\w*|nonInteractive|resetData|timeout\w*|autoContinue\w*|\w*Guess|scanStepSize|verticalLineInfo|timeTraceCheckpoint\w*)$")
+
+
+def _plain(value):
+    """A setting as JSON: numbers, words and short lists as they are, anything else as the Info tab writes it."""
+    if isinstance(value, np.ndarray) and value.dtype.kind in "iufb" and value.size <= _MAX_ITEMS:
+        value = value.ravel().tolist()
+        return value[0] if len(value) == 1 else value or None
+    if isinstance(value, np.generic):
+        value = value.item()
+    if value is None or isinstance(value, (bool, int, float, str)):
+        return value
+    rows: list = []
+    _flatten(value, "", rows, 1, False)
+    return "; ".join(f"{name.strip('.')} {text}".strip() for name, text in rows)
+
+
+@core.plain_endpoint
+def settings_apart(ws, paths):
+    """The settings (``params`` as saved) that are not the same in all of these runs: [{key, values}], values in the order
+    of paths. A setting a file does not have is None there."""
+    found = []
+    for path in paths[:60]:
+        params = load_mat_file(path).get("params")
+        found.append({name: core.clean(_plain(getattr(params, name))) for name in getattr(params, "_fieldnames", ()) if not _ASIDE.match(name)})
+    out = []
+    for key in dict.fromkeys(k for f in found for k in f):
+        values = [f.get(key) for f in found]
+        if any(v != values[0] for v in values):
+            out.append({"key": key, "values": values})
+    return out
+
+
+ENDPOINTS = {"mat_params": mat_params, "numeric_settings": numeric_settings, "settings_apart": settings_apart}

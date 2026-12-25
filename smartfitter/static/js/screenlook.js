@@ -29,7 +29,7 @@ export function onCard(c) {
   if (!c || typeof c !== 'string' || !dark()) return c;
   const key = `c:${c}`; if (known[key]) return known[key];
   const m = /^rgba?\(([^)]*)\)$/.exec(c), parts = m ? m[1].split(',').map(Number) : null, a = parts?.length === 4 ? parts[3] : 1;
-  return (known[key] = `rgba(${rgb(`oklch(from ${parts ? `rgb(${parts.slice(0, 3).join(' ')})` : c} max(l, .74) c h)`).join(',')},${a})`);
+  return (known[key] = `rgba(${rgb(`oklch(from ${parts ? `rgb(${parts.slice(0, 3).join(' ')})` : c} max(l, .74, 1 - .55*l) c h)`).join(',')},${a})`);
 }
 const faded = (c, a) => { const m = /^rgba?\(([^)]*)\)$/.exec(c) || [0, rgb(c).join(',')]; return `rgba(${m[1].split(',').slice(0, 3).join(',')},${a})`; };
 

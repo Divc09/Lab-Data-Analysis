@@ -14,7 +14,7 @@ const FRAME = { showline: true, mirror: true, ticks: 'outside', showgrid: true, 
 const real = (arr) => arr.map((v) => (v === null ? NaN : v));
 
 // Every run that is not hidden, scaled and lined up as chosen. notes: what could not be drawn, and why.
-export function overlayFigure(set) {
+export function overlayFigure(set, called = null) { // called: the names the page gives the runs, for what is said about them
   const c = C(), vis = set.filter((p) => !(c.hidden || []).includes(p)), show = c.show || {}, data = [], notes = [], n = vis.length, grid = c.layout === 'grid';
   const cols = Math.ceil(Math.sqrt(n)) || 1, rows = Math.ceil(n / cols) || 1, labels = overlayLabels(vis, grid ? Math.max(18, Math.round(80 / cols)) : 34);
   const layout = { separators: '.', margin: { l: 64, r: 16, t: grid ? 26 : 44, b: 50 }, font: { family: 'Arial', size: 12, color: '#1D2330' }, showlegend: !grid, legend: { orientation: 'h', x: 0, xanchor: 'left', y: 1.02, yanchor: 'bottom', font: { size: 10 }, bgcolor: 'rgba(255,255,255,.9)' }, hovermode: 'closest' };
@@ -73,7 +73,7 @@ export function overlayFigure(set) {
     layout.xaxis = { ...FRAME, title: { text: xLabel }, exponentformat: 'none' };
     layout.yaxis = { ...FRAME, title: { text: c.norm === 'none' ? [...yLabels].join(' / ') || 'Signal' : `${normTitle(c.norm)}${c.layout === 'waterfall' ? ', offset' : ''}` }, exponentformat: 'SI' };
   }
-  const say = (list) => list.map((p) => labels.get(p) || itemLabel(p)).join(', ');
+  const say = (list) => list.map((p) => called?.get(p) || labels.get(p) || itemLabel(p)).join(', ');
   if (c.logx && logFits(vis)) for (const k of Object.keys(layout)) if (/^xaxis/.test(k)) Object.assign(layout[k], { type: 'log' }, logTicks(data.flatMap((t) => t.x)));
   if (!grid && !raise) { // a run whose fit failed does not set the height of the others
     const bad = vis.filter((p) => statusOf(p) === 'FAIL'), ends = (list) => finiteExtent(data.filter((t) => list.includes(t.meta.run)).flatMap((t) => t.y)), [lo, hi] = ends(vis.filter((p) => !bad.includes(p))), [low, high] = ends(vis);

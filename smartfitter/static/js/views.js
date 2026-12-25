@@ -1,6 +1,6 @@
 // Live pictures of the open file. Each shows what is measured or already calculated; none of them fits anything.
 import { S, active, emit, currentResult, detLabel, errorBars, openFile } from './state.js';
-import { h, fmt, fmtCounts, fmtTime, basename, toast } from './util.js';
+import { h, fmt, fmtCounts, fmtTime, fmtDate, basename, toast } from './util.js';
 import { Picture, run, colours, onColours } from './spring.js';
 import { resultLines, friendlyAxis } from './plotstyle.js';
 import { displayMap, peakCell, nearest } from './plot2d.js';
@@ -108,11 +108,12 @@ VIEWS.runs = { name: 'Across runs', kinds: ['1d', 'tt'], hint: 'The main fitted 
     if (!rows.length) return say(g, w, H, 'Fit this run, and open others of the same type, to see their values side by side.');
     const u = displayUnit(Math.max(...rows.map((r) => Math.abs(r.l.value))), rows[0].l.unit === '-' ? '' : rows[0].l.unit), v = rows.map((r) => [r.l.value * u.scale, Number.isFinite(r.l.err) ? Math.min(r.l.err, Math.abs(r.l.value) * 3) * u.scale : 0]);
     const lo = Math.min(0, ...v.map(([a, e]) => a - e)), hi = Math.max(...v.map(([a, e]) => a + e)), Y = grid(g, w, H, lo, hi * 1.05, 46, 34), y0 = H - 34, X = (i) => (rows.length === 1 ? (w + 36) / 2 : 70 + i * (w - 104) / (rows.length - 1)), room = rows.length > 1 ? (w - 104) / (rows.length - 1) : w;
+    const when = (r) => r.o.info.started ?? r.o.info.mtime, days = new Set(rows.map((r) => fmtDate(when(r)))).size > 1;
     p.xs = rows.map((_, i) => X(i));
     rows.forEach((r, i) => {
       const id = r.o.path, on = r.o === f, val = p.s(`v${id}`, v[i][0], 0), e = p.s(`e${id}`, v[i][1], 0), x = p.s(`x${id}`, X(i)), size = p.s(`r${id}`, on ? 5.5 : p.hot === i ? 5 : 3.6), c = on ? C.fit : C.d1, len = Math.abs(Y(0) - Y(e));
       g.strokeStyle = g.fillStyle = c; g.lineWidth = 1.4; g.beginPath(); g.moveTo(x, Math.max(6, Y(val) - len)); g.lineTo(x, Math.min(y0, Y(val) + len)); g.stroke(); g.beginPath(); g.arc(x, Y(val), size, 0, 7); g.fill();
-      if (room > 44 || i % Math.ceil(44 / room) === 0) text(g, fmtTime(r.o.info.started ?? r.o.info.mtime).slice(0, 5), x, H - 18, 'center', on ? C.ink : C.mut);
+      if (room > 44 || i % Math.ceil(44 / room) === 0) text(g, days ? fmtDate(when(r)) : fmtTime(when(r)).slice(0, 5), x, H - 18, 'center', on ? C.ink : C.mut);
     });
     const h2 = p.hot != null && rows[p.hot];
     text(g, h2 ? `${basename(h2.o.path).replace(/\.mat$/i, '').slice(0, Math.floor(w / 7))}` : `${rows[0].l.label}${u.unit ? `, ${prettyUnit(u.unit)}` : ''}`, w / 2 + 18, H - 3, 'center', h2 ? C.ink : C.mut);
@@ -175,7 +176,7 @@ export function mapOf(f, infos = S.library.peeks) {
   }
   return best;
 }
-VIEWS.where = { name: 'Where it was taken', kinds: ['1d', 'tt'], hint: 'The latest earlier map of this folder that covers the stage position. Click to open it',
+VIEWS.where = { name: 'On the map', kinds: ['1d', 'tt'], hint: 'The latest earlier map of this folder that covers the stage position. Click to open it',
   can: (f) => !!f.info.stage,
   move(p, x) { p.host.style.cursor = x > 0 && p.map ? 'pointer' : ''; },
   click(p) { if (p.map) openFile(p.map).then(() => emit()); },

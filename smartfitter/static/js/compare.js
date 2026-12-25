@@ -15,6 +15,7 @@ import { copyText, renderImage, copyImage } from './export.js';
 import { fitAllSeries, updateFilePresentation, sortSeriesByTime, makePrimary, comparisonCSV, downloadComparison, moveFile, fewPoints } from './seriescontrol.js';
 import { overlayFigure, trendFigure } from './compareplots.js';
 import { addPicture } from './figureset.js';
+import { apartTool } from './apart.js';
 import * as K from './compareset.js';
 
 let runsPlot = null, trendPlot = null, points = [];
@@ -49,7 +50,7 @@ export function renderCompare({ main, side, dock }) {
   if (!set.length) return welcome(main, side, dock, f, follow);
   if (!runsPlot) { runsPlot = plotHost(); trendPlot = plotHost(); }
   if (c.viewFor && c.viewFor !== set.map(K.itemPath).sort().join('|')) Object.assign(c, { view: 'split', viewFor: null }); // only that sweep asked for it
-  const swap = c.view === 'trend', fig = overlayFigure(set), runsBox = h('section', { class: 'plotcard' }, runsPlot), trendBox = h('section', { class: 'plotcard' }, trendPlot);
+  const swap = c.view === 'trend', fig = overlayFigure(set, names), runsBox = h('section', { class: 'plotcard' }, runsPlot), trendBox = h('section', { class: 'plotcard' }, trendPlot);
   const kind = [...new Set(set.map((p) => typeWords(compareFile(p).info.type)))], many = `${set.length} ${kind.length === 1 ? `${kind[0]} ` : ''}run${set.length === 1 ? '' : 's'}`;
   const subject = shared.split(' · ').slice(1).join(' · '); // what the runs have in common, without their kind
   const about = [h('span', {}, [subject ? many : '', span(set)].filter(Boolean).join(' · ')), ...[...fig.notes, ...(t.otherUnit.length ? [`Another unit, not in the trend: ${t.otherUnit.join(', ')}`] : []), ...(t.twice.length ? [`The same run twice, as checkpoint and finished: ${t.twice.join(', ')}`] : [])].flatMap((w) => [' · ', h('em', { title: w }, w)])];
@@ -59,8 +60,10 @@ export function renderCompare({ main, side, dock }) {
     ? sheet({ title: subject || (c.param ? `${K.valueName(c.param)} of ${set.length} runs` : 'Trend'), about, right: [axes(c, t, traces, set), trendRight], body: trendBox, drop: 'compareset' })
     : sheet({ title: subject || many, about, right: runsRight, body: [keys(c, set, names), runsBox], bar: below(c, f, follow, traces, set), drop: 'compareset' }));
   pageDock(dock, 'compare', [swap ? ['runs', 'All runs', runsBox, { right: [runsRight[1], runsRight[2], flip] }] : ['trend', axes(c, t, traces, set), trendBox, { right: [trendRight, flip] }]]);
+  const alike = set.filter((p, i) => !K.itemPath(p).startsWith('combined:') && set.findIndex((q) => K.itemPath(q) === K.itemPath(p)) === i);
   pageSide(side, 'compare', [
     ['runs', 'Runs', 'compare', () => runsTool(c, set, names, f, follow), { hint: 'Which runs are compared, their colours and fits', badge: set.length, quiet: true }],
+    set.length > 1 ? ['apart', 'Differs', 'process', () => apartTool(alike.map((p) => ({ path: K.itemPath(p), name: names.get(p), color: K.colorOf(p, set.indexOf(p)), on: pointed(p) })), compareFile(set[0]).info.type, (k) => K.trendAgainst(set, k)), { hint: 'The settings that are not the same in all runs' }] : null,
     ['values', 'Values', 'result', () => valuesTool(c, set, names, t, traces), { hint: 'One value of every run, its mean and trend' }],
     ['together', 'One fit', 'layers', () => togetherTool(c, names), { hint: 'One curve through all runs, with values they share' }],
   ], { above: summary(c, set, f, follow, t) });

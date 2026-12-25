@@ -37,6 +37,7 @@ export function rfFields(settings) {
 }
 export const isRfField = (key) => /^rf2?_field_sqrt_mW$/.test(key || '');
 
+export const canBeAxis = (key) => !HIDDEN.test(key);
 const number = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
 // files: [{metadata, settings}] -> keys with at least two different values, the useful ones first.
 export function varyingSettings(files) {
