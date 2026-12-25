@@ -15,19 +15,27 @@ export const UI_DEFAULTS = {
   plotLook: 'clean',     // 'clean' drawn for the window, 'saved' exactly as it is saved
   refit: 'auto',         // 'auto' quick fits follow the settings, 'hand' only on request
   radius: 14, gap: 8, density: 'normal', motion: 'full',
+  font: 'plex', fontName: '', // 'plex', 'windows', 'serif', 'mono', or 'own' with the name of an installed font
+  pages: { order: [], away: [] }, start: 'home', // pages in the top row; what is shown first: 'home' or 'last' run
+  rowPics: 'normal', peek: true, rowTime: true, clock: '24', // the run list; how a time of day is written
+  points: 1, lines: 1, joined: true, gridlines: true, // the plot in the window only: size of the points, width of the curves, the line between the points, the grid
+  keys: {},              // shortcuts of your own: action -> keys (keys.js)
+  tour: '',              // how far the first tour got: '' not seen, 'later', 'done'
   order: {}, away: {},   // tools per kind of file: own order, hidden ones
   also: true, below: {}, // more tools below the open one when there is room; picked by hand per kind of file
   open: {},              // stack: sections opened or closed by hand
   views: {}, share: {},  // pictures of the dock per kind of file, and how wide each is
   pops: {},              // parts lifted out of their panel: key -> { x, y, w, h, min }
   saved: [],             // own arrangements
+  art: 'theme', cards: 'theme', depth: 'theme', // pattern of the frame, see-through cards and shadows: as the theme has them, or always the same
   theme: 'mist', themes: [], // the colours (themes.js) and your own ones
 };
 const LAYOUT_KEYS = ['panel', 'panelOpen', 'libSide', 'toolSide', 'icons', 'names', 'showLib', 'showTools', 'showDock', 'showStatus', 'showTop', 'libView', 'dockSide', 'dockH', 'strip'];
 
 // Settings written by another version, or by hand, never break the window: unknown values fall back.
-const CHOICES = { panel: ['tools', 'stack', 'tabs'], libSide: ['left', 'right'], toolSide: ['left', 'right'], icons: ['outer', 'inner'], libView: ['rows', 'text', 'grid'], fileNames: ['short', 'file'], dockSide: ['bottom', 'top'],
-  strip: ['below', 'above'], plotLook: ['clean', 'saved'], refit: ['auto', 'hand'], density: ['compact', 'normal', 'roomy'], motion: ['full', 'calm', 'off'] };
+const CHOICES = { font: ['plex', 'windows', 'serif', 'mono', 'own'], start: ['home', 'last'], rowPics: ['small', 'normal', 'large'], clock: ['24', '12'], tour: ['', 'later', 'done'], panel: ['tools', 'stack', 'tabs'], libSide: ['left', 'right'], toolSide: ['left', 'right'], icons: ['outer', 'inner'], libView: ['rows', 'text', 'grid'], fileNames: ['short', 'file'], dockSide: ['bottom', 'top'],
+  strip: ['below', 'above'], plotLook: ['clean', 'saved'], refit: ['auto', 'hand'], density: ['compact', 'normal', 'roomy'], motion: ['full', 'calm', 'off'],
+  art: ['theme', 'none', 'grid', 'dots', 'lines', 'weave', 'grain'], cards: ['theme', 'solid', 'glass'], depth: ['theme', 'flat', 'soft', 'deep'] };
 export function readUi(stored) {
   const out = structuredClone(UI_DEFAULTS);
   for (const [k, v] of Object.entries(stored && typeof stored === 'object' ? stored : {})) {
@@ -35,6 +43,9 @@ export function readUi(stored) {
     if (d === undefined || v === null || typeof v !== typeof d || Array.isArray(v) !== Array.isArray(d) || (CHOICES[k] && !CHOICES[k].includes(v)) || (typeof v === 'number' && !Number.isFinite(v))) continue;
     out[k] = v;
   }
+  const names = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === 'string') : []);
+  out.pages = { order: names(out.pages.order), away: names(out.pages.away) }; out.keys = Object.fromEntries(Object.entries(out.keys).filter(([, v]) => typeof v === 'string'));
+  out.points = Math.min(2, Math.max(.4, out.points)); out.lines = Math.min(2.5, Math.max(.4, out.lines));
   out.dockH = Math.min(620, Math.max(110, out.dockH)); out.radius = Math.min(26, Math.max(0, out.radius)); out.gap = Math.min(18, Math.max(0, out.gap));
   return out;
 }
@@ -63,14 +74,17 @@ export const ARRANGEMENTS = [
 export const arrange = (patch) => setUi({ ...layoutOf(UI_DEFAULTS), ...patch });
 export const isArranged = (patch) => { const want = { ...layoutOf(UI_DEFAULTS), ...patch }; return LAYOUT_KEYS.every((k) => k === 'panelOpen' || k === 'dockH' || S.ui[k] === want[k]); };
 
+// Fonts of the window. Figures that are saved keep their own.
+export const FONTS = { plex: "'IBM Plex Sans', 'Segoe UI', sans-serif", windows: "'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif", serif: "'Iowan Old Style', 'Palatino Linotype', Georgia, serif", mono: "'IBM Plex Mono', Consolas, monospace" };
+export const fontNow = () => { const own = S.ui?.font === 'own' && S.ui.fontName.replace(/['"\\;{}<>]/g, '').trim(); return own ? `'${own}', ${FONTS.plex}` : FONTS[S.ui?.font] || FONTS.plex; };
 export const motionOff = () => S.ui?.motion === 'off' || matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 // Puts the choices on the page as attributes and sizes; the stylesheet does the rest.
 export function applyUi(app, body) {
   const u = S.ui, a = app.dataset;
-  Object.assign(a, { panel: u.panel, lib: u.libSide, tools: u.toolSide, icons: u.icons, names: String(u.names), dock: u.dockSide, density: u.density, status: String(u.showStatus), top: String(u.showTop) });
+  Object.assign(a, { panel: u.panel, lib: u.libSide, tools: u.toolSide, icons: u.icons, names: String(u.names), dock: u.dockSide, density: u.density, status: String(u.showStatus), top: String(u.showTop), pics: u.rowPics, times: String(u.rowTime) });
   document.documentElement.dataset.motion = u.motion;
-  const st = document.documentElement.style;
+  const st = document.documentElement.style; st.setProperty('--sans', fontNow());
   st.setProperty('--radius', `${u.radius}px`); st.setProperty('--gap', `${u.gap}px`);
   body.classList.toggle('lib-away', !u.showLib); body.classList.toggle('tools-away', !u.showTools); body.classList.toggle('tight', room.tight);
 }

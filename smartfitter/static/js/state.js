@@ -445,6 +445,12 @@ export const canUndo = () => undoStack.length > 0;
 export const canRedo = () => redoStack.length > 0;
 // A replaced workspace starts a new history: undo must never restore another session's state.
 export function clearHistory() { undoStack.length = 0; redoStack.length = 0; }
+// The tour works beside your own work: it takes the history away and puts it back afterwards.
+export function swapHistory(kept = { undo: [], redo: [], dirty: false }) {
+  const was = { undo: [...undoStack], redo: [...redoStack], dirty };
+  undoStack.splice(0, Infinity, ...kept.undo); redoStack.splice(0, Infinity, ...kept.redo); dirty = kept.dirty;
+  return was;
+}
 
 // ---- session documents ----
 export function sessionDoc() {

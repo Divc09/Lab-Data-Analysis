@@ -1,5 +1,5 @@
 // Springs for everything that moves on a canvas: each number runs to its target and can be redirected at any moment.
-import { motionOff } from './layout.js';
+import { motionOff, fontNow } from './layout.js';
 import { S } from './state.js';
 
 export class Spring {
@@ -46,7 +46,7 @@ export class Picture {
   draw() {
     if (!this.w) return;
     const g = this.g; g.setTransform(this.q, 0, 0, this.q, 0, 0); g.clearRect(0, 0, this.w, this.h);
-    g.globalAlpha = 1; g.lineWidth = 1; g.setLineDash([]); g.textBaseline = 'alphabetic'; g.font = "12px 'IBM Plex Sans'";
+    g.globalAlpha = 1; g.lineWidth = 1; g.setLineDash([]); g.textBaseline = 'alphabetic'; g.font = `12px ${fontNow()}`;
     this.paint(this, g, this.w, this.h);
   }
 }

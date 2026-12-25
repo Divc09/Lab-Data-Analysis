@@ -1,6 +1,7 @@
 // The controls every part of the window is built from. Each returns a plain element; how it looks is in ui.css (u-…).
 import { h, mount, icon, input } from './util.js';
 import { motionOff } from './layout.js';
+import { nowKeys } from './keys.js';
 import { prettyUnit } from './unitdisplay.js';
 
 // ---- buttons
@@ -93,7 +94,7 @@ export function pop(anchor, key, build, { cls = '', side = 'below', end = false,
 }
 // A list of actions: { label, run, key?, on?, risk?, ic? }, null for a line between groups.
 export const actions = (items, close = closePop) => h('div', { class: 'u-acts' }, items.map((it) => (it === null ? h('hr') : it ? h('button', { type: 'button', class: it.risk ? 'risk' : '', disabled: !!it.disabled, title: it.title, 'aria-pressed': it.on === undefined ? null : String(!!it.on), onclick: () => { if (!it.stay) close(); it.run(); } },
-  it.ic ? icon(it.ic, 15) : null, h('span', {}, it.label), it.note ? h('small', {}, it.note) : null, it.on !== undefined ? h('i', { class: `u-tick ${it.on ? 'on' : ''}` }) : null, it.key ? h('kbd', {}, it.key) : null) : null)));
+  it.ic ? icon(it.ic, 15) : null, h('span', {}, it.label), it.note ? h('small', {}, it.note) : null, it.on !== undefined ? h('i', { class: `u-tick ${it.on ? 'on' : ''}` }) : null, it.key ? h('kbd', {}, nowKeys(it.key)) : null) : null)));
 
 // The same as a menu where the pointer is. undefined entries are left out; name says what the menu is about.
 export function menuAt(e, key, items, name = '') { closePop(); const x = e.clientX, y = e.clientY; return pop({ left: x, right: x, top: y, bottom: y }, key, () => [name ? h('h4', {}, name) : null, actions(items.filter((it) => it !== undefined))], { cls: 'menu' }); }

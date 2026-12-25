@@ -5,8 +5,8 @@ import { onColours } from './spring.js';
 import { runName } from './names.js';
 import { baseStyle } from './plotstyle.js';
 import { logTicks } from './numeric.js';
+import { fontNow } from './layout.js';
 
-const SANS = "'IBM Plex Sans', 'Segoe UI', sans-serif";
 
 // ---- colours: the plot library knows neither variables nor oklch, so every colour is resolved to rgb first
 let known = {}, probe = null, pen = null;
@@ -47,8 +47,8 @@ export const asSaved = () => S.ui.plotLook === 'saved' || S.editor.open;
 // { names: [{ axis, text, full, right?, bottom?, y }], notes: [text] }
 export function onScreen(fig, f, { map = false, alone = true } = {}) {
   const L = fig.layout, st = baseStyle(f.style), own = st.series || {}, lab = st.palette === 'lab', names = [], notes = [], hasRes = fig.data.some((t) => t.meta?.key === 'res');
-  Object.assign(L, { paper_bgcolor: 'rgba(0,0,0,0)', plot_bgcolor: 'rgba(0,0,0,0)', font: { family: SANS, size: 12, color: ink('--ink2') } });
-  L.hoverlabel = { bgcolor: dark() ? 'rgb(58,65,75)' : 'rgb(38,44,52)', bordercolor: 'rgba(0,0,0,0)', font: { family: SANS, size: 12, color: '#f2f4f6' }, align: 'left' };
+  Object.assign(L, { paper_bgcolor: 'rgba(0,0,0,0)', plot_bgcolor: 'rgba(0,0,0,0)', font: { family: fontNow(), size: 12, color: ink('--ink2') } });
+  L.hoverlabel = { bgcolor: dark() ? 'rgb(58,65,75)' : 'rgb(38,44,52)', bordercolor: 'rgba(0,0,0,0)', font: { family: fontNow(), size: 12, color: '#f2f4f6' }, align: 'left' };
   if (L.title) L.title.font = { size: 14, color: ink('--ink') };
 
   // axes
@@ -56,6 +56,7 @@ export function onScreen(fig, f, { map = false, alone = true } = {}) {
   for (const key of Object.keys(L)) if (/^[xy]axis\d*$/.test(key)) {
     const a = L[key], y = key[0] === 'y', strip = key === 'yaxis3' && hasRes, tall = strip && L[key].domain[1] > .6, inset = /4$/.test(key);
     Object.assign(a, { showline: false, mirror: false, ticks: '', gridcolor: light, tickfont: { size: inset ? 10.5 : 12, color: quiet }, zerolinecolor: ink('--axis', .5) });
+    if (!S.ui.gridlines) a.showgrid = false;
     if (a.minor) a.minor.ticks = '';
     if (a.type === 'log' && !y && !map && !a.tickvals && !a.dtick) { const id = key.replace('axis', ''); Object.assign(a, logTicks(fig.data.filter((t) => (t.xaxis || 'x') === id && !/^(?:fit|conf)/.test(t.meta?.key || '')).flatMap((t) => Array.from(t.x || [])))); }
     if (strip) Object.assign(a, { showgrid: tall, zeroline: true, zerolinecolor: ink('--axis', .55), nticks: tall ? 8 : 3, tickfont: { size: 10.5, color: quiet } });
@@ -89,11 +90,12 @@ export function onScreen(fig, f, { map = false, alone = true } = {}) {
     if (t.fillcolor) t.fillcolor = c ? faded(c, key === 'band' ? .17 : .15) : onCard(t.fillcolor);
     if (t.error_y?.color) t.error_y = { ...t.error_y, color: c ? faded(c, .55) : onCard(t.error_y.color), width: 0, thickness: 1.4 };
     if (/^(?:data|ov:|det:|signal|reference)/.test(key) && /lines\+markers/.test(t.mode)) { // the points are the measurement; the line between them only guides the eye
-      const joined = t.line?.color || t.marker.color; t.line = { ...t.line, color: faded(joined, two ? .35 : .3), width: 1.4 };
-      t.marker = { ...t.marker, color: t.marker.color || joined, size: Math.max(6.5, t.marker.size || 6) };
+      const joined = t.line?.color || t.marker.color; t.line = { ...t.line, color: faded(joined, two ? .35 : .3), width: 1.4 * S.ui.lines };
+      t.marker = { ...t.marker, color: t.marker.color || joined, size: Math.max(6.5, t.marker.size || 6) * S.ui.points };
+      if (!S.ui.joined) t.mode = 'markers';
     }
     if (key === 'iter' && t.mode === 'lines') { t.opacity = Math.min(t.opacity ?? 1, .5); t.line = { ...t.line, width: 1.1 }; }
-    if (/^(?:fit$|ovfit:)/.test(key) && !mine.dash) t.line = { ...t.line, dash: 'solid', width: 2.3 };
+    if (/^(?:fit$|ovfit:)/.test(key) && !mine.dash) t.line = { ...t.line, dash: 'solid', width: 2.3 * S.ui.lines };
     const of = key === 'fit' ? f : S.files[key.slice(6)], bad = /^(?:fit$|ovfit:)/.test(key) && of?.fit?.[of.detector]; // a curve that is not to be used steps back
     if (bad && (bad.nothing_found || bad.status === 'FAIL')) Object.assign(t, { opacity: .5, line: { ...t.line, dash: mine.dash || 'dash', width: 1.8 } });
     if (t.name && names4) for (const [raw, nice] of names4) t.name = t.name.replace(raw, nice);
@@ -134,8 +136,8 @@ function stems(t) {
 // a curve is: data, smooth, fit, together, points, line. Returns a dressed copy; the figure itself stays as it is saved.
 export function dressed(fig, { left = 46, right = 14, top = 12, bottom = 40 } = {}) {
   const L = structuredClone(fig.layout), quiet = ink('--mute'), light = ink('--grid'), key = ink('--key'), several = fig.data.some((t) => t.meta?.role === 'together');
-  Object.assign(L, { paper_bgcolor: 'rgba(0,0,0,0)', plot_bgcolor: 'rgba(0,0,0,0)', font: { family: SANS, size: 12, color: ink('--ink2') }, showlegend: false, margin: { l: left, r: right, t: top, b: bottom },
-    hoverlabel: { bgcolor: dark() ? 'rgb(58,65,75)' : 'rgb(38,44,52)', bordercolor: 'rgba(0,0,0,0)', font: { family: SANS, size: 12, color: '#f2f4f6' }, align: 'left' } });
+  Object.assign(L, { paper_bgcolor: 'rgba(0,0,0,0)', plot_bgcolor: 'rgba(0,0,0,0)', font: { family: fontNow(), size: 12, color: ink('--ink2') }, showlegend: false, margin: { l: left, r: right, t: top, b: bottom },
+    hoverlabel: { bgcolor: dark() ? 'rgb(58,65,75)' : 'rgb(38,44,52)', bordercolor: 'rgba(0,0,0,0)', font: { family: fontNow(), size: 12, color: '#f2f4f6' }, align: 'left' } });
   for (const name of Object.keys(L)) if (/^[xy]axis\d*$/.test(name)) { const a = L[name];
     Object.assign(a, { showline: false, mirror: false, ticks: '', gridcolor: light, zerolinecolor: ink('--axis', .5), automargin: true, tickfont: { size: 11.5, color: quiet }, title: { ...a.title, text: plain(a.title?.text), font: { size: 12, color: quiet }, standoff: 8 } }); }
   for (const name of Object.keys(L)) if (/^coloraxis\d*$/.test(name) && L[name].colorbar) { const b = L[name].colorbar; L[name].colorbar = { ...b, outlinewidth: 0, thickness: 9, ticks: '', tickfont: { size: 11.5, color: quiet }, title: { ...b.title, font: { size: 11.5, color: quiet } } }; }

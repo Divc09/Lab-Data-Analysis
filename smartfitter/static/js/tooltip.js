@@ -1,6 +1,7 @@
 // Shows `title` texts in the look of the app instead of the browser's own box. The attribute is only taken off while its
 // text is on the screen, so labels for screen readers and searches by title keep working.
 import { h } from './util.js';
+import { nowKeys } from './keys.js';
 
 const DELAY = 450;
 let tip = null, timer = 0, owner = null, text = '', lastShown = 0, pressed = '';
@@ -26,7 +27,7 @@ function show(x) {
   if (!owner?.isConnected || !owner.title) return;
   text = owner.title; owner.removeAttribute('title');
   const [words, keys] = splitKeys(text);
-  tip = h('div', { class: 'tip', role: 'tooltip' }, words, keys ? h('span', { class: 'kbd' }, keys) : null);
+  tip = h('div', { class: 'tip', role: 'tooltip' }, words, keys ? h('span', { class: 'kbd' }, nowKeys(keys)) : null);
   document.body.append(tip);
   const place = tipPlace(owner.getBoundingClientRect(), tip.getBoundingClientRect(), x, { width: innerWidth, height: innerHeight });
   tip.style.left = `${place.left}px`; tip.style.top = `${place.top}px`;

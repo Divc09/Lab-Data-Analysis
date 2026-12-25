@@ -75,14 +75,15 @@ export function offsetFigure() {
 export function brightness(slices) {
   return slices.map((s) => {
     const v = (s.values || []).flat().filter((q) => q !== null && Number.isFinite(q)).sort((a, b) => a - b), at = (q) => v[Math.min(v.length - 1, Math.floor(q * v.length))];
-    return v.length ? { z: s.third_value, median: at(0.5), high: at(0.99), name: s.file_name } : null;
+    return v.length ? { z: s.third_value, t: s.time, median: at(0.5), high: at(0.99), name: s.file_name } : null;
   }).filter(Boolean);
 }
 export const BRIGHT = [['high', 'Brightest 1 %', '#1F5FBF'], ['median', 'Median', '#6B7280']];
 export function brightFigure() {
-  const rows = brightness(ST.stack.slices), unit = ST.stack.slices[0].value_unit || 'map units';
+  // Maps taken again at the same heights are a series in time.
+  const all = brightness(ST.stack.slices), again = all.length > 2 && all.every((r) => Number.isFinite(r.t)) && new Set(all.map((r) => Math.round(r.z * 100))).size <= all.length / 2, from = Math.min(...all.map((r) => r.t)), rows = again ? all.toSorted((a, b) => a.t - b.t).map((r) => ({ ...r, z: (r.t - from) / 60 })) : all, unit = ST.stack.slices[0].value_unit || 'map units';
   return { data: BRIGHT.map(([key, name, color]) => ({ type: 'scatter', mode: 'lines+markers', x: rows.map((r) => r.z), y: rows.map((r) => r[key]), customdata: rows.map((r) => r.name), name, line: { color, width: 1.4 }, marker: { color, size: 7 }, text: rows.map((r) => r.name.replace(/\.mat$/i, '')), hovertemplate: `%{y:.4g} ${unit}<br>%{text}<extra>${name}</extra>` })),
-    layout: layoutOf({ xaxis: { ...AX, title: title(zLabel()) }, yaxis: { ...AX, tickformat: '~s', title: title(`Pixels [${unit}]`) } }) };
+    layout: layoutOf({ xaxis: { ...AX, title: title(again ? 'Time since the first map [min]' : zLabel()) }, yaxis: { ...AX, tickformat: '~s', title: title(`Pixels [${unit}]`) } }) };
 }
 export function driftFigure() {
   const D = ST.drift, good = (D.drift || []).filter((d) => d.drift), t = good.map((d) => d.t_min), data = [];

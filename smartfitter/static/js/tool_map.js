@@ -11,14 +11,14 @@ import { ramp } from './previews.js';
 import { mapAxes, mapPanels, peakCell, reportAngle, reportPair, setViewBound, visibleSpots } from './plot2d.js';
 import { ensureOverlay, setCut, swapAxes, redrawPlot } from './analyze.js';
 
-const MAPS = ['viridis', 'parula', 'cividis', 'magma', 'inferno', 'plasma', 'turbo', 'coolwarm', 'RdBu', 'gray'];
+export const MAPS = ['viridis', 'parula', 'cividis', 'magma', 'inferno', 'plasma', 'turbo', 'coolwarm', 'RdBu', 'gray'];
 const setting = (patch) => call('settings_set', { patch }, { quiet: true });
 const sources = (f) => { const z = f.data[f.detector]?.map?.z; return [['value', MODE_LABEL[f.mode]], ...(z?.signal ? [['signal', 'Signal counts']] : []), ...(z?.reference ? [['reference', 'Reference counts']] : [])]; };
 function axisNames(f) {
   const m = f.data[f.detector]?.map, names = [m?.x_label, m?.y_label].map((l, i) => friendlyAxis(l || '').replace(/^Stage |\s*\[.*$/g, '') || ['X', 'Y'][i]);
   return f.map.swap ? names.reverse() : names;
 }
-function strip(name, reverse) { const c = document.createElement('canvas'), g = c.getContext('2d'), R = ramp(name); c.width = 64; c.height = 1; c.className = 't-ramp'; for (let i = 0; i < 64; i++) { g.fillStyle = `rgb(${R[4 * (reverse ? 63 - i : i)]})`; g.fillRect(i, 0, 1, 1); } return c; }
+export function strip(name, reverse) { const c = document.createElement('canvas'), g = c.getContext('2d'), R = ramp(name); c.width = 64; c.height = 1; c.className = 't-ramp'; for (let i = 0; i < 64; i++) { g.fillStyle = `rgb(${R[4 * (reverse ? 63 - i : i)]})`; g.fillRect(i, 0, 1, 1); } return c; }
 
 // ------------------------------------------------------------------ Map
 export function mapTool(f) {
@@ -100,7 +100,7 @@ function spotRows(f) {
   return part(head(`${rows.length} spot${rows.length === 1 ? '' : 's'}`, gone ? btn('Bring all back', cut('bring spots back', () => { f.spotRemoved = {}; })) : null, rows.length ? btn('Copy', () => copyText(spotTable(f, rows), 'Spots copied as a table'), { ic: 'copy' }) : null),
     rows.length ? table([by('spot', ''), by('x', ux ? `${nx} (${ux})` : nx), by('y', uy ? `${ny} (${uy})` : ny), by('fwhm', one ? `Width (${one})` : 'Width', 'Full width at half maximum, long and short axis. Click to sort.'), by('snr', 'SNR'), by('r2', 'R²')], rows.map((r) => { const key = `${r.det}:${r.spot_id}`; return { on: f.spotSel.includes(key), run: (e) => choose(key, e, r), onmouseenter: () => hover(f, key), onmouseleave: () => hover(f, null),
       title: `${r.warning ? `${r.warning}\n` : ''}${nx} ${at(r.at[0], r.err[0])}, ${ny} ${at(r.at[1], r.err[1])}\n${fmt(r.contrast_percent, 3)} % over the background, long axis ${fmt(r.angle, 3)}° from ${nx} towards ${ny}`,
-      cells: [two ? h('span', { class: 't-key', style: `--series:var(--d${f.info.detectors.indexOf(r.det) + 1})` }, h('i'), String(r.spot_id)) : String(r.spot_id), pos(r.at[0], r.err[0]), pos(r.at[1], r.err[1]), `${fmt(r.fwhm_major, 2)} × ${fmt(r.fwhm_minor, 2)}`, fmt(r.snr, 2), h('span', { class: r.warning ? 'is-care' : '' }, r.r_squared == null ? '–' : r.r_squared.toFixed(2))] }; }), { cls: 'values', label: 'Spots' }) : note('Nothing stands out enough. Lower the limit under What to look for.'),
+      cells: [two ? h('span', { class: 't-key', style: `--series:var(--d${f.info.detectors.indexOf(r.det) + 1})` }, h('i'), String(r.spot_id)) : h('span', { class: r.warning ? 'is-care' : '' }, String(r.spot_id)), pos(r.at[0], r.err[0]), pos(r.at[1], r.err[1]), `${fmt(r.fwhm_major, 2)} × ${fmt(r.fwhm_minor, 2)}`, fmt(r.snr, 2), h('span', { class: r.r_squared < 0.9 ? 'is-care' : '' }, r.r_squared == null ? '–' : r.r_squared.toFixed(2))] }; }), { cls: 'values', label: 'Spots' }) : note('Nothing stands out enough. Lower the limit under What to look for.'),
     n ? row(btn(n > 1 ? `Take ${n} off` : 'Take off', drop, { kind: 'line' }), btn(n > 1 ? 'Keep only these' : 'Keep only this', keep, { kind: 'line' })) : null,
     maps.length ? note(maps.every((m) => m === maps[0]) ? `Fitted on the ${word(maps[0])} map.` : `Fitted on ${done.map((d) => `${detLabel(f, d)}: ${word(f.spots[d].map)}`).join(', ')}, so their brightness cannot be compared.`, done.filter((d) => f.spots[d].skipped).map((d) => ` ${f.spots[d].skipped} weaker in ${detLabel(f, d)} left out by the limit of ${f.spotOpts.max_spots || 12}.`)) : null);
 }

@@ -74,6 +74,7 @@ const ICONS = {
   compare: '<path d="M4 17c3-9 6-11 9-6 2 3 4 3 7-2"/><path d="M4 20c4-5 8-6 16-5" opacity=".55"/>',
   figure: '<rect x="3.5" y="4" width="7.5" height="16" rx="1.5"/><rect x="14" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="14" y="13.5" width="6.5" height="6.5" rx="1.5"/>',
   day: '<rect x="4" y="5" width="16" height="15" rx="2.5"/><path d="M4 10h16M9 3v4M15 3v4"/>',
+  pointer: '<path d="M6 4l12.500 7-5.500 1.500L10.500 18z"/>', tour: '<circle cx="12" cy="12" r="8.500"/><path d="M15.500 8.500l-2 5-5 2 2-5z"/>',
   check: '<path d="M5 12.500l4.500 4.500L19 7.500"/>',
   play: '<path d="M8 5.500v13l11-6.500z"/>', pause: '<path d="M8.500 5.500v13M15.500 5.500v13"/>',
   stack: '<path d="M12 4l8.5 4.5L12 13 3.500 8.500z"/><path d="M4 13l8 4.200 8-4.200"/><path d="M4 17l8 4 8-4" opacity=".55"/>',
@@ -123,9 +124,11 @@ export function fmtCounts(v) {
   if (a >= 1e4) return (v / 1e3).toFixed(1) + 'k';
   return Number(v.toPrecision(4)).toString();
 }
-// Times are 24-hour everywhere, like the stamps in the file names and the plot axes.
+// Times are 24-hour unless chosen otherwise, like the stamps in the file names and the plot axes.
 // One formatter for all: making one takes longer than formatting a hundred dates with it.
-const clock = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit' }), monthDay = new Intl.DateTimeFormat([], { month: 'short', day: 'numeric' });
+let clock = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit' }), kindOfClock = '24';
+export function setClock(kind) { if (kind === kindOfClock) return; kindOfClock = kind; clock = kind === '12' ? new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit' }) : new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit' }); }
+const monthDay = new Intl.DateTimeFormat([], { month: 'short', day: 'numeric' });
 const inWords = (format, sec) => { const d = new Date(sec * 1000); return Number.isFinite(d.getTime()) ? format.format(d) : 'Invalid Date'; };
 export const fmtTime = (sec) => inWords(clock, sec);
 // "2026-12-17 01:41:05" (local): sorts as text and spreadsheets read it as a time.
@@ -201,7 +204,7 @@ export function input(value, onCommit, props = {}) {
   el.addEventListener('input', () => { if (el.classList.contains('invalid')) { el.classList.remove('invalid'); el.setCustomValidity(''); } });
   el.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); commit(); el.blur(); }
     // Ctrl+F, Ctrl+S and the rest work from inside a field too, with what was just typed.
-    if (!e.ctrlKey && !e.metaKey) e.stopPropagation(); else if (/^[fs]$/i.test(e.key)) commit(); });
+    if (!e.ctrlKey && !e.metaKey) e.stopPropagation(); else if (!/^(?:[acvxzy]|Control|Shift|Meta)$/i.test(e.key)) commit(); });
   el.addEventListener('blur', commit);
   return el;
 }

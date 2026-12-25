@@ -8,6 +8,7 @@ import { runName, folderName } from './names.js';
 import { picture } from './previews.js';
 import { infoOf, openPath, setCompared } from './library.js';
 import { markWords } from './marks.js';
+import { nowKeys } from './keys.js';
 
 let source = () => []; // app.js: () => [{ label, sub?, kbd?, words?, run }]
 export const provide = (fn) => { source = fn; };
@@ -26,7 +27,7 @@ export function openFinder(start = '') {
   const adds = (it) => { const main = active(); return it?.path && main && main.path !== it.path && !S.overlays.includes(it.path) && comparable(infoOf(it.path), main.info); };
   const go = (it, add) => { w.close(); add ? setCompared(it.path, true) : it.run(); };
   const one = (it) => { const i = items.indexOf(it); return h('div', { role: 'option', class: `k-one ${it.path ? 'is-run' : ''}`, onpointermove: () => { if (at !== i) { at = i; light(); } }, onclick: (e) => !e.target.closest('button') && go(it) },
-    it.path ? picture(it.path, 'find') : null, h('span', {}, it.label), it.sub ? h('small', {}, it.sub) : null, it.kbd ? h('kbd', {}, it.kbd) : null, adds(it) ? iconBtn('plus', 'Compare it on this plot (Ctrl+Enter)', () => go(it, true), { size: 14 }) : null); };
+    it.path ? picture(it.path, 'find') : null, h('span', {}, it.label), it.sub ? h('small', {}, it.sub) : null, it.kbd ? h('kbd', {}, nowKeys(it.kbd)) : null, adds(it) ? iconBtn('plus', 'Compare it on this plot (Ctrl+Enter)', () => go(it, true), { size: 14 }) : null); };
   const draw = () => {
     const q = field.value.trim(), runs = runsToFind(), options = source();
     const groups = q ? [['Runs', best(q, runs, (x) => x.words).slice(0, 30)], ['Options', best(q, options, (x) => x.words || '')]].sort((a, b) => (b[1][0]?.[0] ?? -1) - (a[1][0]?.[0] ?? -1)).map(([name, l]) => [name, l.map(([, it]) => it)])

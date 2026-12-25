@@ -11,8 +11,11 @@ import { openCustomize } from './customize.js';
 import { setMode } from './themes.js';
 import { openShortcuts } from './help.js';
 import { errors } from './util.js';
+import { keysOf } from './keys.js';
 
 export const PAGES = [['analyze', 'Analyze'], ['compare', 'Compare'], ['figure', 'Figure'], ['day', 'Day'], ['stack', 'Stacks'], ['autofind', 'AutoFind'], ['batch', 'Batch']];
+// In the order and with the pages you chose; the one that is open always shows.
+export const pagesNow = () => { const { order, away } = S.ui.pages, at = (k) => { const i = order.indexOf(k); return i < 0 ? 100 + PAGES.findIndex(([p]) => p === k) : i; }; return PAGES.filter(([k]) => !away.includes(k) || S.view === k).toSorted((a, b) => at(a[0]) - at(b[0])); };
 const FRAMED_PAGES = ['compare', 'figure', 'day', 'stack', 'autofind', 'batch']; // pages with pictures and tools of their own
 let el = null, use = {};
 export const runsShown = () => S.ui.showLib && ['analyze', 'home'].includes(S.view) && !runsNarrow();
@@ -29,7 +32,7 @@ function searchField() {
     if (!e.altKey && e.key === 'ArrowDown') { focusRun(); e.preventDefault(); }
     if (!e.ctrlKey && !e.metaKey) e.stopPropagation();
   });
-  return h('label', { class: 'top-find', title: SEARCH_HELP }, icon('search', 14), field, h('kbd', {}, 'Ctrl K'), h('button', { type: 'button', class: 'u-icon', 'aria-label': 'Clear the search', onclick: (e) => { e.preventDefault(); clear(); } }, icon('close', 12)));
+  return h('label', { class: 'top-find', title: SEARCH_HELP }, icon('search', 14), field, h('kbd', {}), h('button', { type: 'button', class: 'u-icon', 'aria-label': 'Clear the search', onclick: (e) => { e.preventDefault(); clear(); } }, icon('close', 12)));
 }
 function mainMenu(anchor) {
   pop(anchor, 'main', (redraw) => [
@@ -37,7 +40,7 @@ function mainMenu(anchor) {
       { label: 'Save session…', key: 'Ctrl Shift S', run: saveSessionAs }, { label: 'Open session…', key: 'Ctrl Alt O', run: openSessionDialog }, null]),
     h('div', { class: 'u-group' }, line('Colours', pick([['light', 'Light'], ['dark', 'Dark'], ['auto', 'As Windows']], S.settings.theme || 'dark', (v) => { setMode(v, anchor.getBoundingClientRect ? { currentTarget: anchor } : null); redraw(); })),
       S.desktop ? line('Size', h('div', { class: 'u-pick' }, h('button', { type: 'button', 'aria-label': 'Smaller', onclick: async () => { await use.zoom(-1); redraw(); } }, '−'), h('button', { type: 'button', title: 'Back to normal', onclick: async () => { await use.zoom(0); redraw(); } }, `${Math.round((S.settings.zoom || 1) * 100)} %`), h('button', { type: 'button', 'aria-label': 'Larger', onclick: async () => { await use.zoom(1); redraw(); } }, '+'))) : null),
-    actions([null, { label: 'Themes…', run: () => openCustomize('theme') }, { label: 'Customize the window…', run: () => openCustomize('layout') }, { label: 'Start page', run: () => { S.view = 'home'; emit(); } }, { label: 'Shortcuts', key: '?', run: openShortcuts }]),
+    actions([null, { label: 'Themes…', run: () => openCustomize('theme') }, { label: 'Customize the window…', run: () => openCustomize('layout') }, { label: 'Start page', run: () => { S.view = 'home'; emit(); } }, { label: 'Shortcuts', key: '?', run: openShortcuts }, { label: 'Take the tour', run: () => import('./tour.js').then((m) => m.startTour()) }]),
     h('small', { class: 'about' }, `SmartFitter ${S.version || ''}`),
   ], { cls: 'mainmenu', end: true });
 }
@@ -47,7 +50,7 @@ export function buildTop(given) {
   const page = ([k, name]) => h('button', { type: 'button', 'data-page': k, onclick: () => { S.view = k; emit(); } }, name), pane = (k) => h('button', { type: 'button', class: 'u-icon', 'data-pane': k, onclick: () => use.pane(k) });
   el = h('header', { class: 'top' },
     h('div', { class: 'top-side' }, h('button', { type: 'button', class: 'top-logo', 'aria-label': 'Start page', onclick: () => { S.view = 'home'; emit(); } }, icon('logo', 20), h('i')), searchField()),
-    h('nav', { 'aria-label': 'Pages' }, PAGES.map(page)), h('button', { type: 'button', class: 'top-page', 'aria-haspopup': 'dialog', onclick: (e) => pop(e.currentTarget, 'pages', () => actions(PAGES.map(([k, name]) => ({ label: name, on: S.view === k, run: () => { S.view = k; emit(); } }))), { cls: 'menu' }) }, h('span'), h('i', { class: 'u-chev' })),
+    h('nav', { 'aria-label': 'Pages' }, PAGES.map(page)), h('button', { type: 'button', class: 'top-page', 'aria-haspopup': 'dialog', onclick: (e) => pop(e.currentTarget, 'pages', () => actions(pagesNow().map(([k, name]) => ({ label: name, on: S.view === k, run: () => { S.view = k; emit(); } }))), { cls: 'menu' }) }, h('span'), h('i', { class: 'u-chev' })),
     h('span', { class: 'u-gap' }),
     h('div', { class: 'top-group' }, iconBtn('undo', 'Undo (Ctrl+Z)', undo), iconBtn('redo', 'Redo (Ctrl+Y)', redo)),
     h('div', { class: 'top-group words' }, h('button', { type: 'button', class: 'u-btn', title: 'Open files (Ctrl+O)', onclick: () => openFilesDialog() }, 'Open'), h('button', { type: 'button', class: 'u-btn top-save', onclick: () => use.save() })),
@@ -58,6 +61,8 @@ export function buildTop(given) {
 const say = (b, words) => { if (b.title !== words && b.getAttribute('title') !== null || !b.title) b.title = words; b.setAttribute('aria-label', words.replace(/ \([^()]*\)$/, '')); };
 export function updateTop() {
   const q = (s) => el.querySelector(s), page = S.view === 'home' && active() ? 'analyze' : S.view, dirty = isDirty(), u = S.ui, save = use.saveInfo(), find = q('#lib-filter');
+  q('.top-find kbd').textContent = keysOf('find').replace(/\+(?!$)/g, ' ');
+  const nav = q('nav'), want = pagesNow().map(([k]) => k); if ([...nav.children].filter((b) => !b.hidden).map((b) => b.dataset.page).join() !== want.join()) { for (const b of nav.children) b.hidden = !want.includes(b.dataset.page); nav.append(...want.map((k) => nav.querySelector(`[data-page=${k}]`))); }
   el.querySelectorAll('nav button').forEach((b) => { const on = b.dataset.page === page; b.classList.toggle('on', on); b.setAttribute('aria-current', on ? 'page' : 'false'); });
   q('.top-page span').textContent = PAGES.find(([k]) => k === page)?.[1] || 'Start';
   const [un, re] = el.querySelectorAll('.top-group:not(.words):not(.panes) button'); un.disabled = !canUndo(); re.disabled = !canRedo();

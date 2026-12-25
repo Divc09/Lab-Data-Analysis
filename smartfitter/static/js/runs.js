@@ -19,6 +19,7 @@ import { optionsFor } from './finder.js';
 import { plotWindow } from './plotwindow.js';
 import { copyText } from './export.js';
 import { currentFigure } from './analyze.js';
+import { nowKeys } from './keys.js';
 import { markOf, markSign, markItems, markable, toggleMark, remarkPop } from './marks.js';
 
 let root = null, box = null, focusOn = null, anchorAt = null;
@@ -142,7 +143,7 @@ export function hidePeek() { clearTimeout(waiting); if (card) { card.remove(); c
 const leavePeek = () => { clearTimeout(waiting); waiting = setTimeout(hidePeek, 90); };
 // for a run shown anywhere else: its card comes up beside the picture
 export const peeks = (p) => ({ onpointerenter: (e) => { if (e.pointerType === 'mouse') askPeek(e.currentTarget, p); }, onpointerleave: leavePeek });
-function askPeek(el, p) { clearTimeout(waiting); waiting = setTimeout(() => peekNow(el, p), card || performance.now() - warm < 200 ? 40 : 480); }
+function askPeek(el, p) { clearTimeout(waiting); if (!S.ui.peek) return; waiting = setTimeout(() => peekNow(el, p), card || performance.now() - warm < 200 ? 40 : 480); }
 function peekNow(el, p) {
   if (!el.isConnected || document.querySelector('.u-pop, .w-veil') || document.body.classList.contains('dragging')) return;
   const i = infoOf(p), f = S.files[p], file = lib.listedFile(p), dot = mark(p, i), [done, target] = share(i), first = !card, at = i.stage;
@@ -301,7 +302,7 @@ export function renderRuns(el = root) {
   }
   const seen = lib.listRows(), words = l.filter?.trim(), found = words ? optionsFor(words, 4) : [], anyFilter = lib.filtered(), several = anyFilter && lib.foundRuns(seen), folders = subfolders(here), first = here && !here.files.length;
   box = h('div', { class: 'runs-list', role: 'listbox', 'aria-label': 'Runs', 'data-folder': keep() },
-    found.length ? [h('h4', {}, 'Options'), found.map((o) => h('button', { type: 'button', class: 'run-option', onclick: () => { o.run(); }, onkeydown: keys }, h('span', {}, o.label), o.sub ? h('small', {}, o.sub) : null, o.kbd ? h('kbd', {}, o.kbd) : null)), seen.rows.length ? h('h4', {}, 'Runs') : null] : null,
+    found.length ? [h('h4', {}, 'Options'), found.map((o) => h('button', { type: 'button', class: 'run-option', onclick: () => { o.run(); }, onkeydown: keys }, h('span', {}, o.label), o.sub ? h('small', {}, o.sub) : null, o.kbd ? h('kbd', {}, nowKeys(o.kbd)) : null)), seen.rows.length ? h('h4', {}, 'Runs') : null] : null,
     first ? folders : null, seen.rows.map((x) => (x.day ? h('h4', {}, x.day) : place(x))), emptyWords(seen),
     seen.elsewhere.length ? [here ? h('h4', {}, 'From other folders') : null, seen.elsewhere.map((p) => { if (!l.peeks[p]) lib.requestPeeks([p]); return runRow({ file: { path: p } }); })] : null,
     !first && !words ? folders : null);

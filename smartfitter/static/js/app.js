@@ -2,7 +2,7 @@
 // topbar.js, analyze.js, dock.js and one file per page.
 import { call, onBusy, busyState } from './api.js';
 import { S, emit, subscribe, active, openFile, undo, redo, addOverlay, addCompareItem, isDirty, commit, commitFigure } from './state.js';
-import { h, mount, toast, basename, debounce, statusLine, reportError } from './util.js';
+import { h, mount, toast, basename, debounce, statusLine, reportError, setClock } from './util.js';
 import { renderAnalyze, copyFigure, resetView } from './analyze.js';
 import { runFitScoped, kindOf } from './fitting.js';
 import { renderSide, openTool } from './side.js';
@@ -29,6 +29,9 @@ import { pop, actions } from './ui.js';
 import { renderHome } from './home.js';
 import { openShortcuts } from './help.js';
 import { watchTick } from './watch.js';
+import { actionFor } from './keys.js';
+import { startTour, openWelcome, touring } from './tour.js';
+import { CHAPTERS } from './tourstops.js';
 import { loadMarks, toggleMark, remarkPop, isStarred, isOut, markable } from './marks.js';
 
 const app = document.getElementById('app');
@@ -47,8 +50,10 @@ async function boot() {
   buildShell();
   if (S.library.folder) await openFolder(S.library.folder, { remember: false }).catch(() => { S.library.folder = null; });
   for (const p of info.pending_open || []) await openPath(p);
+  const last = S.ui.start === 'last' && !S.primary && S.settings.recent_files?.find((p) => /\.mat$/i.test(p)); if (last) await openPath(last).catch(() => {});
   render();
-  setInterval(async () => { try { for (const p of await call('take_pending', {}, { quiet: true }) || []) await openPath(p); } catch { /* server busy */ } }, 1500);
+  if (!S.ui.tour && !navigator.webdriver && !(info.pending_open || []).length) openWelcome();
+  setInterval(async () => { if (touring()) return; try { for (const p of await call('take_pending', {}, { quiet: true }) || []) await openPath(p); } catch { /* server busy */ } }, 1500);
   setInterval(watchTick, 3000);
 }
 function buildShell() {
@@ -69,7 +74,7 @@ function buildShell() {
   subscribe((what) => (what === 'insp' ? renderInspectorOnly() : what === 'runs' ? redrawRuns() : render()));
   subscribe(() => { document.title = `${isDirty() ? '● ' : ''}SmartFitter`; });
   // Closing the window with unsaved work asks first (where the host honours beforeunload).
-  addEventListener('beforeunload', (e) => { if (isDirty()) { e.preventDefault(); e.returnValue = ''; } });
+  addEventListener('beforeunload', (e) => { if (isDirty() && !touring()) { e.preventDefault(); e.returnValue = ''; } });
 }
 
 // ------------------------------------------------------------------ drawing
@@ -85,7 +90,7 @@ function drawAll() {
   queued = false;
   // performance.measure entries (sf:library, sf:view, sf:chrome) make slow redraws visible in DevTools.
   performance.mark('sf:render');
-  rememberMarks(); renderRuns(els.lib); fitRoom(); applyUi(app, els.body);
+  setClock(S.ui.clock); rememberMarks(); renderRuns(els.lib); fitRoom(); applyUi(app, els.body);
   performance.measure('sf:library', 'sf:render'); performance.mark('sf:view');
   const v = S.view, framed = FRAMED[v], work = (v === 'analyze' && !!active()) || !!framed;
   app.dataset.page = framed ? v : work ? 'analyze' : 'home';
@@ -150,7 +155,8 @@ function commands() {
       ['Close all open files', '', closeAllFiles], ...(f && markable(f.path) ? [[isStarred(f.path) ? 'Take the star off this run' : 'Star this run', 'S', () => toggleMark([f.path], 'star'), 'favourite good mark'], [isOut(f.path) ? 'Count this run again' : 'Leave this run out', 'X', () => toggleMark([f.path], 'out'), 'bad exclude ignore average trend mark'], ['Write a remark on this run', 'R', () => { S.view = 'analyze'; emit(); setTimeout(() => remarkPop(document.querySelector('.pc-name') || document.body, [f.path]), 60); }, 'note comment mark']] : []), f && ['Show file in folder', '', () => call('reveal', { path: f.path })], ['Next run', 'Alt Down', () => stepRun(1)], ['Previous run', 'Alt Up', () => stepRun(-1)],
       ...THEMES.map((q) => [`Colours: ${q.name}`, '', () => setTheme(q.id), `theme ${q.says}`]), ['Dark or light', '', () => setMode(mode() === 'light' ? 'dark' : 'light'), 'switch colours night'], ['Larger interface', 'Ctrl +', () => zoomBy(1)], ['Smaller interface', 'Ctrl −', () => zoomBy(-1)], ['Normal interface size', 'Ctrl 0', () => zoomBy(0)],
       ['Show or hide the runs', 'Ctrl B', () => togglePane('showLib')], ['Show or hide the pictures', 'Ctrl J', () => togglePane('showDock')], ['Show or hide the tools', 'Ctrl I', () => togglePane('showTools')], ['Only the plot', 'Ctrl .', toggleAll, 'focus hide everything'], ['Customize the window…', '', openCustomize, 'layout arrange theme colours'],
-      ['Undo', 'Ctrl Z', undo], ['Redo', 'Ctrl Y', redo], ['Shortcuts', '?', openShortcuts, 'keyboard mouse help keys']].filter(Boolean).map(([label, kbd, run, words = '']) => ({ label, kbd, run, words })),
+      ['Undo', 'Ctrl Z', undo], ['Redo', 'Ctrl Y', redo], ['Shortcuts', '?', openShortcuts, 'keyboard mouse help keys'],
+      ['Take the tour', '', () => startTour(), 'help learn tutorial introduction welcome guide'], ...CHAPTERS.map(([id, name]) => [`Tour: ${name.toLowerCase()}`, '', () => startTour(id), 'help learn tutorial guide'])].filter(Boolean).map(([label, kbd, run, words = '']) => ({ label, kbd, run, words })),
   ];
 }
 
@@ -235,29 +241,18 @@ window.addEventListener('unhandledrejection', (e) => reportUncaught(e.reason, ty
 window.addEventListener('error', (e) => reportUncaught(e.error, e.message));
 
 // ------------------------------------------------------------------ keyboard
+const DO = { // what each shortcut of keys.js does; f: the open run
+  find: () => { if (runsShown()) { const s = document.getElementById('lib-filter'); s.focus(); s.select(); } else openFinder(); }, findAll: () => openFinder(),
+  next: () => stepRun(1), previous: () => stepRun(-1), open: () => openFilesDialog(), add: () => openFilesDialog(true),
+  fit: (f) => f && runFitScoped(f), robust: (f) => f && runFitScoped(f, { robust: true }), undo, redo, whole: (f) => f && resetView(f),
+  save: () => performWorkspaceAction('save'), copy: () => performWorkspaceAction('copy'), saveSession: () => saveSessionAs(), openSession: () => openSessionDialog(),
+  runs: () => togglePane('showLib'), pictures: () => togglePane('showDock'), tools: () => togglePane('showTools'), plotOnly: () => toggleAll(), help: () => openShortcuts(),
+  larger: () => zoomBy(1), smaller: () => zoomBy(-1), normal: () => zoomBy(0),
+};
 document.addEventListener('keydown', (e) => {
-  const typing = ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName);
-  const k = e.key.toLowerCase();
-  const f = active();
-  const ctrl = e.ctrlKey || e.metaKey;
-  if (ctrl && k === 'k') { e.preventDefault(); if (runsShown()) { const s = document.getElementById('lib-filter'); s.focus(); s.select(); } else openFinder(); return; }
-  if (S.desktop && ctrl && !e.altKey && ['+', '=', '-', '_', '0'].includes(k)) { e.preventDefault(); zoomBy(k === '0' ? 0 : k === '-' || k === '_' ? -1 : 1); return; }
-  if (ctrl && !e.shiftKey && !e.altKey && { b: 1, j: 1, i: 1, '.': 1 }[k]) { e.preventDefault(); k === '.' ? toggleAll() : togglePane({ b: 'showLib', j: 'showDock', i: 'showTools' }[k]); return; }
-  if (ctrl && e.shiftKey && k === 'p') { e.preventDefault(); openFinder(); return; }
-  if (ctrl && e.altKey && k === 'o') { e.preventDefault(); openSessionDialog(); return; }
-  if (ctrl && e.shiftKey && k === 'o') { e.preventDefault(); openFilesDialog(true); return; }
-  if (ctrl && k === 'o') { e.preventDefault(); openFilesDialog(); return; }
-  if (ctrl && e.shiftKey && k === 's') { e.preventDefault(); saveSessionAs(); return; }
-  if (ctrl && k === 's') { e.preventDefault(); performWorkspaceAction('save'); return; }
-  if (ctrl && e.shiftKey && k === 'c') { e.preventDefault(); performWorkspaceAction('copy'); return; }
-  if (ctrl && e.shiftKey && k === 'f') { e.preventDefault(); if (f) runFitScoped(f, { robust: true }); return; }
-  if (ctrl && k === 'f') { e.preventDefault(); if (f) runFitScoped(f); return; }
-  if (ctrl && k === 'home') { e.preventDefault(); if (f) resetView(f); return; }
+  const typing = ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName), f = active(), what = actionFor(e, typing);
+  if (what && (S.desktop || !['larger', 'smaller', 'normal'].includes(what))) { e.preventDefault(); DO[what](f); return; } // a browser keeps its own zoom
   if (typing) return;
-  if (e.key === '?' && !ctrl && !e.altKey) { e.preventDefault(); openShortcuts(); return; }
-  if (e.altKey && !ctrl && !e.shiftKey && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) { e.preventDefault(); stepRun(e.key === 'ArrowDown' ? 1 : -1); return; }
-  if (ctrl && k === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo(); return; }
-  if (ctrl && k === 'y') { e.preventDefault(); redo(); return; }
   if (e.altKey && /^[1-8]$/.test(e.key) && f) {
     e.preventDefault();
     openTool(KEYS[kindOf(f)][Number(e.key) - 1]);

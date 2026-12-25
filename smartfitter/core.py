@@ -263,7 +263,12 @@ def save_settings(patch: dict[str, Any]) -> dict[str, Any]:
         return data
 
 
+PRACTICE = "Practice runs (simulated)"  # folder of the tour's practice runs, inside SETTINGS_DIR
+
+
 def remember(kind: str, path: str, limit: int = 15) -> None:
+    if PRACTICE in Path(path).parts:
+        return  # practice runs never stand among your own files and folders
     with _SETTINGS_LOCK:
         settings = load_settings()
         items = [p for p in settings.get(kind, []) if os.path.normcase(p) != os.path.normcase(path)]
