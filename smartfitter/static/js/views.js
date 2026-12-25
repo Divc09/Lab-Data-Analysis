@@ -42,13 +42,14 @@ export function ticks(lo, hi, n) {
   for (let v = Math.ceil(lo / step - 1e-9) * step; v <= hi + step * 1e-6; v += step) out.push(Math.abs(v) < step * 1e-9 ? 0 : +v.toPrecision(10));
   return out;
 }
-const short = (v) => (Math.abs(v) >= 1e6 ? `${+(v / 1e6).toPrecision(3)}M` : Math.abs(v) >= 1e4 ? `${+(v / 1e3).toPrecision(3)}k` : `${+(+v).toPrecision(3)}`.replace('-', '−'));
+// Three digits, or as many as neighbouring lines on an axis need to read differently.
+const short = (v, step = 0) => { const n = Math.min(6, Math.max(3, step && v ? Math.floor(Math.log10(Math.abs(v))) - Math.floor(Math.log10(step) + 1e-9) + 2 : 3)), a = Math.abs(v); return (a >= 1e6 ? `${+(v / 1e6).toPrecision(n)}M` : a >= 1e4 ? `${+(v / 1e3).toPrecision(n)}k` : `${+(+v).toPrecision(n)}`).replace('-', '−'); };
 const line = (g, ys, X, Y, color, width = 1.8) => { g.strokeStyle = color; g.lineWidth = width; g.lineJoin = 'round'; g.beginPath(); let on = false; ys.forEach((v, i) => { if (!Number.isFinite(v)) { on = false; return; } on ? g.lineTo(X(i), Y(v)) : g.moveTo(X(i), Y(v)); on = true; }); g.stroke(); };
 const say = (g, w, height, words) => { const C = colours(); g.fillStyle = C.mut; g.textAlign = 'left'; let y = 20, row = ''; for (const word of words.split(' ')) { if (g.measureText(`${row} ${word}`).width > w - 24 && row) { g.fillText(row, 12, y); row = word; y += 17; } else row = row ? `${row} ${word}` : word; } g.fillText(row, 12, y); };
-function grid(g, w, height, lo, hi, left, bottom, n = 3) {
-  const Y = lin(lo, hi, height - bottom, 8), C = colours();
+function grid(g, w, height, lo, hi, left, bottom, n = 3, top = 8) {
+  const Y = lin(lo, hi, height - bottom, top), C = colours(), at = ticks(lo, hi, Math.max(1, Math.min(n, Math.floor((height - bottom - top) / 24)))), step = at.length > 1 ? at[1] - at[0] : 0;
   g.lineWidth = 1;
-  for (const v of ticks(lo, hi, n)) { g.strokeStyle = C.grid; g.beginPath(); g.moveTo(left, Y(v)); g.lineTo(w - 10, Y(v)); g.stroke(); text(g, short(v), left - 6, Y(v) + 4, 'right'); }
+  for (const v of at) { g.strokeStyle = C.grid; g.beginPath(); g.moveTo(left, Y(v)); g.lineTo(w - 10, Y(v)); g.stroke(); text(g, short(v, step), left - 6, Y(v) + 4, 'right'); }
   return Y;
 }
 const mean = (a) => { const v = a.filter(Number.isFinite); return v.length ? v.reduce((s, x) => s + x, 0) / v.length : NaN; };
@@ -150,10 +151,10 @@ VIEWS.counts = { name: 'Signal and reference', kinds: ['1d'], hint: 'The counts 
   paint(p, g, w, H, f) {
     const C = colours(), r = f.data[f.detector]?.raw, s = r?.signal, ref = r?.reference;
     if (!s && !ref) return say(g, w, H, 'No separate signal and reference were saved.');
-    const all = [...(s || []), ...(ref || [])].filter(Number.isFinite), [lo, hi] = finiteExtent(all), pad = (hi - lo) * .08 || 1, Y = grid(g, w, H, lo - pad, hi + pad, 50, 22, 4), x = r.x, log = !!f.style.x?.log && x.every((v) => v > 0), tx = (v) => (log ? Math.log10(v) : v), X0 = lin(tx(x[0]), tx(x.at(-1)), 50, w - 12), X = (i) => X0(tx(x[i]));
+    const all = [...(s || []), ...(ref || [])].filter(Number.isFinite), [lo, hi] = finiteExtent(all), pad = (hi - lo) * .08 || 1, high = w < 330 ? 11 : H - 5, Y = grid(g, w, H, lo - pad, hi + pad, 50, 22, 4, w < 330 ? 20 : 8), x = r.x, log = !!f.style.x?.log && x.every((v) => v > 0), tx = (v) => (log ? Math.log10(v) : v), X0 = lin(tx(x[0]), tx(x.at(-1)), 50, w - 12), X = (i) => X0(tx(x[i]));
     if (ref) line(g, ref.map((v, i) => p.s(`r${i}`, v ?? NaN)), X, Y, C.mut); if (s) line(g, s.map((v, i) => p.s(`s${i}`, v ?? NaN)), X, Y, C.d1, 2);
     const u = displayUnit(Math.abs(x.at(-1)), f.info.x_unit || ''); text(g, short(x[0] * u.scale), 50, H - 5); text(g, `${short(x.at(-1) * u.scale)} ${prettyUnit(u.unit)}`, w - 12, H - 5, 'right');
-    g.fillStyle = C.d1; g.fillRect(w / 2 - 62, H - 10, 10, 3); text(g, 'signal', w / 2 - 48, H - 5); g.fillStyle = C.mut; g.fillRect(w / 2 + 2, H - 10, 10, 3); text(g, 'reference', w / 2 + 16, H - 5);
+    g.fillStyle = C.d1; g.fillRect(w / 2 - 62, high - 5, 10, 3); text(g, 'signal', w / 2 - 48, high); g.fillStyle = C.mut; g.fillRect(w / 2 + 2, high - 5, 10, 3); text(g, 'reference', w / 2 + 16, high);
   } };
 
 // ---- the spot of this run on the map it was picked from
@@ -252,4 +253,6 @@ VIEWS.levels = { name: 'Count levels', kinds: ['tt'], hint: 'How long the trace 
 
 const FIRST = { '1d': ['iters', 'runs', 'resid', 'where'], tt: ['ratio', 'levels', 'where'], '2d': ['cutx', 'cuty', 'spread'] };
 export const viewsFor = (kind) => Object.keys(VIEWS).filter((id) => VIEWS[id].kinds.includes(kind));
-export const shownViews = (kind, ui) => (ui.views[kind] || FIRST[kind]).filter((id) => VIEWS[id]?.kinds.includes(kind));
+// Until the pictures are chosen by hand they follow the run: the counts behind the contrast before a fit, its residuals after.
+const usual = (kind) => { const f = active(); return kind !== '1d' || !f || currentResult(f)?.residuals?.length ? FIRST[kind] : FIRST[kind].map((id) => (id === 'resid' && VIEWS.counts.can(f) ? 'counts' : id)); };
+export const shownViews = (kind, ui) => (ui.views[kind] || usual(kind)).filter((id) => VIEWS[id]?.kinds.includes(kind));
