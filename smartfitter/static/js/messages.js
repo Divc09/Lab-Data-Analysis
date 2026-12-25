@@ -1,4 +1,4 @@
-// What the window says by itself: that something was done (one line at the bottom), a remark (a card that leaves again),
+// What the window says by itself: that something was done (one line at the top), a remark (a card that leaves again),
 // and what went wrong (a card that stays until it is closed, with the details behind it).
 import { h, icon } from './util.js';
 // layout.js needs util.js first, so the setting is read from the page here
