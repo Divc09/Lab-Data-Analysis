@@ -16,6 +16,7 @@ export const UI_DEFAULTS = {
   refit: 'auto',         // 'auto' quick fits follow the settings, 'hand' only on request
   radius: 14, gap: 8, density: 'normal', motion: 'full',
   order: {}, away: {},   // tools per kind of file: own order, hidden ones
+  also: true, below: {}, // more tools below the open one when there is room; picked by hand per kind of file
   open: {},              // stack: sections opened or closed by hand
   views: {}, share: {},  // pictures of the dock per kind of file, and how wide each is
   pops: {},              // parts lifted out of their panel: key -> { x, y, w, h, min }

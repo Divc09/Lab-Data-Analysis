@@ -4,7 +4,7 @@ import { S, emit, active, commit, markDirty, loadData, detLabel, syncOverlays, r
 import { runName } from './names.js';
 import { comparisonFiles, fitAllSeries, fitFamily } from './seriescontrol.js';
 import { modelName } from './modelinfo.js';
-import { unitScale, xDisplay } from './unitdisplay.js';
+import { prettyUnit, unitScale, xDisplay } from './unitdisplay.js';
 import { clone, fmt, toast } from './util.js';
 
 export const kindOf = (f) => (f.info.dim === 'scan2d' ? '2d' : f.info.type === 'TimeTrace' ? 'tt' : '1d');
@@ -14,7 +14,7 @@ export const family = (f) => fitFamily(f);
 export function xField(f) {
   if (kindOf(f) === 'tt') return { unit: 's', show: (v) => v ?? '', read: (v) => v };
   const d = xDisplay(f, comparisonFiles(f)), plain = d.calibrated; // a stretched or shifted axis is only how it is drawn
-  return plain ? { unit: f.info.x_unit || '', show: (v) => v ?? '', read: (v) => v } : { unit: d.unit || '', show: (v) => (v == null || v === '' ? '' : Number((v * d.scale).toPrecision(10))), read: (v) => (v === null ? null : Number((v / d.scale).toPrecision(12))) };
+  return plain ? { unit: prettyUnit(f.info.x_unit), show: (v) => v ?? '', read: (v) => v } : { unit: prettyUnit(d.unit), show: (v) => (v == null || v === '' ? '' : Number((v * d.scale).toPrecision(10))), read: (v) => (v === null ? null : Number((v / d.scale).toPrecision(12))) };
 }
 
 export async function setMode(f, mode) {

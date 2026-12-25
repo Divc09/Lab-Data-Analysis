@@ -4,7 +4,7 @@ import { S, emit, openFile } from './state.js';
 import { h, icon, num, fmt, basename, fmtDate, fmtTime, typeName } from './util.js';
 import { modelName } from './modelinfo.js';
 import { btn, iconBtn, pick, list, line, switchLine, typed, note, care, row, gap, table, facts, doing, finding, more } from './ui.js';
-import { pageSide, pageDock, sheet, nothing, plotHost, drawPlot } from './pageframe.js';
+import { largeCards, pageSide, pageDock, sheet, nothing, plotHost, drawPlot } from './pageframe.js';
 import { big } from './resultcard.js';
 import { picture } from './previews.js';
 import { renderImage, copyImage, copyText } from './export.js';
@@ -37,7 +37,7 @@ export function renderBatch({ main, side, dock }) {
     body: [st?.error ? care(st.error) : null, room],
     bar: [h('div', { class: 'pc-layers' }, tally.length > 1 ? [['all', b.rows.length], ...tally].map(([k, n]) => h('button', { type: 'button', class: `pc-layer ${(b.filter || 'all') === k ? 'on' : ''}`, 'aria-pressed': String((b.filter || 'all') === k), onclick: () => { b.filter = b.filter === k ? 'all' : k; emit(); } }, k === 'all' ? null : h('i', { class: `b-dot is-${K.stateOf({ status: k })}` }), `${k === 'all' ? 'All' : K.WORDS[k] || 'Other'} ${n}`)) : null),
       h('span', { class: 'c-say' }, 'Sorted', list(Object.entries(K.SORTS).map(([k, [name]]) => [k, name]), b.by || 'order', (v) => { b.by = v; b.down = false; emit(); }, { label: 'Sorted' }))] }));
-  room.scrollTop = scrolled;
+  largeCards(room); room.scrollTop = scrolled;
   pageSide(side, 'batch', [
     trouble.length ? ['check', 'To check', 'checks', () => checkTool(trouble), { hint: 'Fits to look at again, and why', badge: trouble.length }] : null,
     now ? ['fit', 'This fit', 'result', () => fitTool(now), { hint: 'The values of the chosen fit' }] : null,

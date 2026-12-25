@@ -5,8 +5,9 @@ import { dialog } from './dialogs.js';
 import { runName } from './names.js';
 import { iconBtn, pick, note, menuAt, head } from './ui.js';
 import { kindOf, refitSoon, xField } from './fitting.js';
-import { setUi, motionOff, panelOpen } from './layout.js';
+import { setUi, motionOff, panelOpen, room } from './layout.js';
 import { roll } from './morph.js';
+import { alsoList, fillBelow } from './also.js';
 import { GROUPS, HINTS, groupsOf, nameOfTool, reorder, reveal, toolList, toolOf } from './toolset.js';
 import { resultCard } from './resultcard.js';
 import { modelTool, startTool, resultTool } from './tool_fit.js';
@@ -76,15 +77,31 @@ export function renderSide(f, box) {
   const u = S.ui, style = u.panel === 'tools' ? 'tools' : u.panel, id = shownTool(f), key = S.editor.open ? 'editor' : style === 'tools' ? id : `${style}:${toolOf(kindOf(f), id)[3]}`;
   const was = held(box), old = box.querySelector('.t-scroll'), same = shown?.f === f && shown.key === key;
   if (old && shown?.f) { const m = scrolled.get(shown.f) || {}; m[shown.key] = old.scrollTop; scrolled.set(shown.f, m); }
+  for (const el of shown?.f ? box.querySelectorAll('.is-also .t-scroll') : []) { const m = scrolled.get(shown.f) || {}; m[`also:${el.dataset.of}`] = el.scrollTop; scrolled.set(shown.f, m); }
   box.className = `inspector side is-${style}`;
   const result = S.editor.open && style !== 'tools' ? null : resultCard(f), parts = style === 'tools' ? withIcons(f, id, result) : inOne(f, id, result, style);
   mount(box, parts);
+  const below = style === 'tools' && !S.editor.open && u.also && !room.tight ? more(f, id, box) : [];
   const now = box.querySelector('.t-scroll'); if (now) now.scrollTop = scrolled.get(f)?.[key] || 0;
   if (same) giveBack(box, was);
   if (!same && now && !motionOff() && shown) now.firstElementChild?.classList.add('comes');
   const num = box.querySelector('.rc-num'); if (num) { const text = num.textContent; roll(num, said.get(f)); said.set(f, text); }
   if (style === 'stack') openWhatFits(box.querySelector('.t-scroll'));
-  shown = { f, key };
+  if (!motionOff() && shown) for (const t of below) if (!shown.below?.includes(t)) box.querySelector(`.is-also [data-of="${t}"]`)?.closest('.t-card').classList.add('comes');
+  shown = { f, key, below };
+}
+// The cards below the open tool.
+function more(f, id, box) {
+  const side = box.querySelector('.t-side'), k = kindOf(f), fit = f.fit?.[f.detector], list = toolList(k, S.ui); if (!side) return [];
+  const can = (t) => list.some(([x]) => x === t) && !popped(t) && (t !== 'iters' || f.data[f.detector]?.iterations?.count > 1);
+  const there = fillBelow(side, alsoList(k, { fitted: !!fit && !fit.nothing_found, open: id, picked: S.ui.below[k], can }), (t) => alsoCard(f, t, list.filter(([x]) => x !== id && can(x))));
+  for (const t of there) { box.querySelector(`.t-column [data-tool-of="${t}"]`)?.classList.add('also'); const el = box.querySelector(`.is-also [data-of="${t}"]`); el.scrollTop = scrolled.get(f)?.[`also:${t}`] || 0; }
+  return there;
+}
+function alsoCard(f, id, others) {
+  const k = kindOf(f), name = nameOfTool(k, id), pick_ = (t) => { const below = { ...S.ui.below }; t ? below[k] = t : delete below[k]; setUi({ below }); };
+  const menu = (e) => menuAt(e, 'also-menu', [...others.map(([t, label]) => ({ label, on: S.ui.below[k] === t, run: () => pick_(t) })), null, { label: 'Whatever suits the run', on: !S.ui.below[k], run: () => pick_(null) }, { label: 'Nothing below the open tool', run: () => { setUi({ also: false }); toast('Bring it back under Customize, Layout.'); } }], 'Below the open tool');
+  return h('section', { class: 't-card is-also', 'aria-label': name }, h('header', { 'data-lift': `s:${id}` }, h('h2', {}, name), h('span', { class: 'u-gap' }), iconBtn('dots', 'What stands here', menu, { size: 14 }), outButton(id, name)), h('div', { class: 't-scroll', 'data-of': id }, toolBody(f, id)));
 }
 
 // ---- a column of icons and one tool

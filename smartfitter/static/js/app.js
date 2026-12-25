@@ -217,8 +217,11 @@ function pullDock(e) {
   follow(e, (q) => { const w = from + sign * (q.clientY - y0); show = w > 70; keep(Math.round(Math.min(620, Math.max(110, w)))); els.body.style.setProperty('--dock', `${show ? dockHeight() : 24}px`); },
     () => { document.body.classList.remove('resizing', 'rows'); if (!show) keep(from); setUi({ showDock: show }); });
 }
-let wasNarrow = null;
-addEventListener('resize', debounce(() => { const n = runsNarrow(); if (n !== wasNarrow || fitRoom()) { wasNarrow = n; emit(); } else applyWidths(); }, 120));
+let wasNarrow = null, wasHigh = innerHeight;
+addEventListener('resize', debounce(() => {
+  const n = runsNarrow(), high = innerHeight !== wasHigh && S.ui.also; wasHigh = innerHeight; // a taller window has room for more tools
+  if (n !== wasNarrow || fitRoom()) { wasNarrow = n; emit(); } else { applyWidths(); if (high) emit(S.view === 'analyze' ? 'insp' : undefined); }
+}, 120));
 
 // An action that fails outside a server call must not fail silently. Server errors are already in the tray, and the
 // two notices below only say that a plot was hidden or resized while it was drawing.

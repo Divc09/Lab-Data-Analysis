@@ -171,8 +171,8 @@ function historicalWarnings() {
     if (!env || env.unverified) out.push(`${label}: from a saved session and not checked; run it again.`);
     else if (canonical(env.settings) !== canonical(stackRequest(env.kind)))
       out.push(`${label}: made with other maps or settings; run it again.`);
-    else if (check && !check.fresh) out.push(`${label}: ${check.reason}; run it again.`);
-    else if (!check) out.push(`${label}: checking whether the files changed…`);
+    else if (check?.fresh === false) out.push(`${label}: ${check.reason}; run it again.`);
+    else if (check?.fresh === undefined) out.push(`${label}: checking whether the files changed…`);
   }
   return out;
 }

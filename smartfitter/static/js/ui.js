@@ -1,6 +1,7 @@
 // The controls every part of the window is built from. Each returns a plain element; how it looks is in ui.css (u-…).
 import { h, mount, icon, input } from './util.js';
 import { motionOff } from './layout.js';
+import { prettyUnit } from './unitdisplay.js';
 
 // ---- buttons
 // kind: '' quiet text, 'main' the one action of a card, 'line' outlined, 'risk' something is lost
@@ -33,7 +34,7 @@ export const switchLine = (label, value, run, o = {}) => line(label, toggle(valu
 // Label above a control that needs the full width.
 export const over = (label, control, { title } = {}) => h('div', { class: 'u-over', title, role: 'group', 'aria-label': label }, h('span', { class: 'u-label' }, label), named(label, control));
 // A number or a word to type; commits on Enter or when left. unit is shown behind it.
-export const typed = (value, run, { unit, width, ...props } = {}) => h('span', { class: 'u-typed', style: width ? `width:${width}px` : null }, input(value, run, { class: 'u-input', ...(props.numeric && MEASURED.test(unit || '') ? { unit } : {}), ...props }), unit ? h('i', {}, unit) : null);
+export const typed = (value, run, { unit, width, ...props } = {}) => h('span', { class: 'u-typed', style: width ? `width:${width}px` : null }, input(value, run, { class: 'u-input', ...(props.numeric && MEASURED.test(unit || '') ? { unit } : {}), ...props }), unit ? h('i', {}, prettyUnit(unit)) : null);
 const MEASURED = /^(?:[pnuµμm]?s|[kMG]?Hz|[nuµμmkc]?m|[mµμu]?T|G|min|h)$/; // units a field also accepts typed: "1.5 us" in a field of ns
 // A colour: the square opens the picker, the words beside it take any CSS colour, also a see-through one.
 export function colour(value, run, { label = 'Colour', text = true } = {}) {

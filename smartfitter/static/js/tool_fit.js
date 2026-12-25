@@ -99,7 +99,7 @@ function formula(f, set) {
 }
 // Where line n may lie, in the units of the file.
 function centreRanges(f, set) {
-  const ranges = (f.fitSpec.odmr_ranges || []).filter((r) => r && r[0] != null && r[1] != null), unit = f.info.x_unit || '', draft = (f.odmrRangeDraft ||= [null, null]);
+  const ranges = (f.fitSpec.odmr_ranges || []).filter((r) => r && r[0] != null && r[1] != null), unit = prettyUnit(f.info.x_unit), draft = (f.odmrRangeDraft ||= [null, null]);
   const add = () => { const [lo, hi] = draft; if (lo == null || hi == null) { toast('Enter both ends first.'); return; } f.odmrRangeDraft = [null, null]; set({ odmr_ranges: [...ranges, [Math.min(lo, hi), Math.max(lo, hi)]] }); };
   return part(head('Where the lines may be', h('small', { class: 't-unit' }, unit)),
     ranges.map((r, i) => line(`Line ${i + 1}`, row(h('span', { class: 't-num' }, `${fmt(r[0], 6)} to ${fmt(r[1], 6)}`), iconBtn('close', `Remove range ${i + 1}`, () => set({ odmr_ranges: ranges.filter((_, j) => j !== i) }), { size: 13 })))),
@@ -149,7 +149,7 @@ function startValues(f, fit) {
   return part(head('Start values and limits', any ? btn('Clear', () => setSpec(f, { params: {}, params_model: undefined }, 'clear limits'), { title: 'Back to values chosen from the data' }) : null),
     table(['', 'Start', 'Min', 'Max', ['Hold', 'Keep this value fixed']], names.map((p) => {
       const e = set[p.name] || {}, unit = parameterUnit(p, f.info), q = (key, place) => typed(e[key] ?? '', (v) => upd(p, { [key]: num(v) }), { numeric: true, unit: '', placeholder: place, 'aria-label': `${p.name} ${key}` });
-      return { cells: [h('td', {}, (p.symbol || p.name).replaceAll('_', ''), unit && unit !== '-' && !/^dimensionless/.test(unit) ? h('small', {}, unit) : null), q('value', fmt(p.value, 4)), q('min', 'none'), q('max', 'none'), h('button', { type: 'button', class: `u-check ${e.lock ? 'on' : ''}`, role: 'checkbox', 'aria-checked': String(!!e.lock), 'aria-label': `Hold ${p.name}`, onclick: () => upd(p, { lock: !e.lock, value: e.value ?? p.value }) })], title: p.desc };
+      return { cells: [h('td', {}, (p.symbol || p.name).replaceAll('_', ''), unit && unit !== '-' && !/^dimensionless/.test(unit) ? h('small', {}, prettyUnit(unit)) : null), q('value', fmt(p.value, 4)), q('min', 'none'), q('max', 'none'), h('button', { type: 'button', class: `u-check ${e.lock ? 'on' : ''}`, role: 'checkbox', 'aria-checked': String(!!e.lock), 'aria-label': `Hold ${p.name}`, onclick: () => upd(p, { lock: !e.lock, value: e.value ?? p.value }) })], title: p.desc };
     }), { label: 'Start values and limits', cls: 'fields' }),
     row(btn('Start from this result', () => setSpec(f, { params_model: fit.model, params: Object.fromEntries(names.map((p) => [p.name, { ...(set[p.name] || {}), value: p.value }])) }, 'start values'), { kind: 'line' })));
 }

@@ -3,7 +3,7 @@ import { S, emit, openFile } from './state.js';
 import { call } from './api.js';
 import { h, icon, fmt, fmtDate, fmtTime, basename } from './util.js';
 import { btn, iconBtn, pick, list, line, over, switchLine, note, row, gap, table, doing, finding } from './ui.js';
-import { pageSide, pageDock, sheet, nothing, plotHost, drawPlot, toolShown, showTool } from './pageframe.js';
+import { largeCards, pageSide, pageDock, sheet, nothing, plotHost, drawPlot, toolShown, showTool } from './pageframe.js';
 import { big } from './resultcard.js';
 import { picture } from './previews.js';
 import { copyText, renderImage, copyImage } from './export.js';
@@ -69,7 +69,7 @@ export function renderDay({ main, side, dock }) {
     bar: [h('div', { class: 'pc-layers' }, layer('Time line', D.lanes, () => { D.lanes = !D.lanes; }), layer('Only fitted runs', D.onlyFitted, () => { D.onlyFitted = !D.onlyFitted; }),
       steps && steps < ofDay.length ? layer(`${steps} re-hone scans`, D.steps, () => { D.steps = !D.steps; }, 'The XY and Z scans each re-hone took to find its particle again. While they are hidden they are not fitted either.') : null),
     h('span', { class: 'c-say' }, 'Sorted', pick([['type', 'by kind'], ['place', 'by particle', 'Runs within 1 µm of the one before count as the same particle']], D.by, (v) => { D.by = v; emit(); }))] }));
-  room.scrollTop = scrolled;
+  largeCards(room); room.scrollTop = scrolled;
   pageSide(side, 'day', tools, { above: summary(files, sums) });
   const fig = D.chart === 'repeats' ? repeatFigure(repeats) : D.chart === 'drift' ? driftFigure(drift.again[F.place] || drift.again[0]) : (() => { const q = quantity(o); return q && valueFigure(q, A.pauses(sums)); })();
   if (!fig) { dock.replaceChildren(); return; }

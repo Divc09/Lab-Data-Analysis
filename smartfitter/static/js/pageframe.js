@@ -3,7 +3,8 @@
 import { S, emit } from './state.js';
 import { h, icon, mount, fitToCard } from './util.js';
 import { pick, note } from './ui.js';
-import { setUi, motionOff, panelOpen } from './layout.js';
+import { setUi, motionOff, panelOpen, room } from './layout.js';
+import { fillBelow } from './also.js';
 import { held, giveBack } from './side.js';
 import { shareRoom } from './dock.js';
 import { dressed } from './screenlook.js';
@@ -20,7 +21,7 @@ export function showTool(page, id) { chosen[page] = id; S.editor.open = false; s
 export function pageSide(box, page, tools, { above = null } = {}) {
   tools = tools.filter(Boolean);
   const u = S.ui, id = toolShown(page, tools), key = `${page}:${u.panel === 'stack' ? 'all' : id}`, same = shown === key, was = held(box), old = box.querySelector('.t-scroll');
-  if (old && shown) scrolled[shown] = old.scrollTop;
+  if (old && shown) { scrolled[shown] = old.scrollTop; for (const el of box.querySelectorAll('.is-also .t-scroll')) scrolled[`also:${el.dataset.of}`] = el.scrollTop; }
   box.className = `inspector side is-${u.panel}`;
   const [, name, , build, o = {}] = tools.find(([t]) => t === id) || [], body = (make) => h('div', { class: 't-body' }, make?.());
   const title = (words, extra) => h('header', { class: 'stands' }, h('h2', {}, words), h('span', { class: 'u-gap' }), extra);
@@ -31,6 +32,11 @@ export function pageSide(box, page, tools, { above = null } = {}) {
   } else if (u.panel === 'tabs') {
     mount(box, h('section', { class: 't-card tall' }, above, h('div', { class: 't-groups' }, pick(tools.map(([t, label]) => [t, label]), id, (t) => { chosen[page] = t; emit(); }, { cls: 'wide', label: 'Tools' })), h('div', { class: 't-scroll' }, h('section', { class: 't-plain' }, title(name, o.right), body(build)))));
   } else mount(box, h('section', { class: 't-card tall' }, above, h('div', { class: 't-scroll' }, tools.map(([, label, , make, q = {}]) => h('section', { class: 't-plain' }, title(label, q.right), body(make))))));
+  if (u.panel === 'tools' && u.also && !room.tight && panelOpen()) { // the tools after it, for as long as there is room
+    const i = tools.findIndex(([t]) => t === id), there = fillBelow(box.querySelector('.t-side'), [...tools.slice(i + 1), ...tools.slice(0, i)].map(([t]) => t), (t) => { const [, label, , make, q = {}] = tools.find(([x]) => x === t); return h('section', { class: 't-card is-also', 'aria-label': label }, title(label, q.right), h('div', { class: 't-scroll', 'data-of': `${page}:${t}` }, body(make))); });
+    for (const el of box.querySelectorAll('.is-also .t-scroll')) el.scrollTop = scrolled[`also:${el.dataset.of}`] || 0;
+    for (const t of there) box.querySelector('.t-column').children[tools.findIndex(([x]) => x === t)]?.classList.add('also');
+  }
   const now = box.querySelector('.t-scroll'); if (now) now.scrollTop = scrolled[key] || 0;
   if (same) giveBack(box, was); else if (now && !motionOff() && shown) now.querySelector('.t-body')?.classList.add('comes');
   shown = key;
@@ -49,6 +55,18 @@ export const sheet = ({ title, about, right = null, body, bar = null, drop = nul
   h('header', { class: 'pc-head' }, h('div', { class: 'pc-name' }, h('h1', {}, title), about ? h('p', {}, about) : null), right ? h('div', { class: 'p-right' }, right) : null), body, bar ? h('div', { class: 'pc-bar p-bar' }, bar) : null);
 // Nothing here yet: what this page is for in a sentence, and the way in.
 export const nothing = (title, words, ...rest) => h('div', { class: 'p-none' }, h('h1', {}, title), words ? note(words) : null, rest);
+
+// Cards with pictures are as large as the room allows without scrolling: a day with three runs shows three large ones.
+const SIZES = [330, 290, 250, 215, 185, 158];
+const watched = new WeakSet();
+export function largeCards(room) {
+  const fit = () => {
+    const n = room.querySelectorAll('.d-card').length; if (!n || room.clientHeight < 40) return;
+    for (const w of n > 60 ? [158] : SIZES) { room.style.setProperty('--card-w', `${w}px`); room.style.setProperty('--card-pic', `${Math.round(w * .54)}px`); if (room.scrollHeight <= room.clientHeight + 1) break; }
+  };
+  fit();
+  if (!watched.has(room)) { watched.add(room); new ResizeObserver(fit).observe(room); }
+}
 
 // ---- a plot that belongs to a page: made once, drawn again with every change, dressed for the window
 export const plotHost = () => fitToCard(h('div', { class: 'plot' }));

@@ -2358,7 +2358,7 @@ def validate_analysis(ws, envelope):
             envelope["kind"],
         )
         if expected["signature"] != envelope["signature"] or envelope.get("unverified"):
-            return {"fresh": False, "reason": "Unverified result signature"}
+            return {"fresh": False, "reason": "the result does not match the record saved with it"}
         sources = dict(envelope.get("dependencies") or {})
         path = envelope["descriptor"]["source"]
         if path == "aggregate":
@@ -2367,7 +2367,7 @@ def validate_analysis(ws, envelope):
             sources[path] = envelope["source_revision"]
         for path, revision in sources.items():
             if canonical(scientific_revision(ws.source_revision(path))) != canonical(scientific_revision(revision)):
-                return {"fresh": False, "reason": f"Source changed: {path}"}
+                return {"fresh": False, "reason": f"{Path(path).name} has changed on disk since then"}
         return {"fresh": True, "reason": ""}
     except (OSError, KeyError, ValueError) as exc:
         return {"fresh": False, "reason": str(exc)}
