@@ -32,6 +32,11 @@ export const over = (label, control, { title } = {}) => h('div', { class: 'u-ove
 // A number or a word to type; commits on Enter or when left. unit is shown behind it.
 export const typed = (value, run, { unit, width, ...props } = {}) => h('span', { class: 'u-typed', style: width ? `width:${width}px` : null }, input(value, run, { class: 'u-input', ...(props.numeric && MEASURED.test(unit || '') ? { unit } : {}), ...props }), unit ? h('i', {}, unit) : null);
 const MEASURED = /^(?:[pnuµμm]?s|[kMG]?Hz|[nuµμmkc]?m|[mµμu]?T|G|min|h)$/; // units a field also accepts typed: "1.5 us" in a field of ns
+// A colour: the square opens the picker, the words beside it take any CSS colour, also a see-through one.
+export function colour(value, run, { label = 'Colour', text = true } = {}) {
+  const hex = /^#[0-9a-f]{6}$/i.test(value || '') ? value : '#ffffff', square = h('label', { class: 'u-colour', title: label, style: `--own:${value || hex}` }, h('input', { type: 'color', value: hex, 'aria-label': label, onchange: (e) => run(e.target.value) }));
+  return text ? h('span', { class: 'u-row u-colours' }, square, typed(value || '', run, { width: 118, 'aria-label': `${label}, as text` })) : square;
+}
 export const facts = (rows) => h('dl', { class: 'u-facts' }, rows.filter((r) => r && r[1] !== null && r[1] !== undefined && r[1] !== '').map(([k, v, title]) => [h('dt', {}, k), h('dd', { title }, v)]));
 export const note = (...words) => h('p', { class: 'u-note' }, words);
 export const head = (title, ...right) => h('div', { class: 'u-head' }, h('b', {}, title), h('span', { class: 'u-gap' }), right);

@@ -18,6 +18,7 @@ function presetPicture(p) {
   const dots = Array.from({ length: 9 }, (_, i) => (i + .5) / 9).map((t, i) => `<circle cx="${X(t).toFixed(1)}" cy="${(Y(t) + (i % 2 ? 1.4 : -1.3)).toFixed(1)}" r="${r}" fill="var(--d1)"/>`).join('');
   return h('span', { class: 't-preset', html: `<svg viewBox="0 0 ${W} ${H}" aria-hidden="true"><path d="M${x0} ${(H - ht) / 2 + 2}V${y0}H${x0 + w - 6}" fill="none" stroke="var(--mute)" stroke-width="${p.base / 14}"/>${dots}<path d="M${Array.from({ length: 20 }, (_, i) => i / 19).map((t) => `${X(t).toFixed(1)} ${Y(t).toFixed(1)}`).join('L')}" fill="none" stroke="var(--dfit)" stroke-width="${p.line * .9}"/></svg>` });
 }
+export const presetCards = (f) => cards(Object.entries(PRESETS).map(([v, p]) => [v, { presentation: 'Slides', paper: 'Paper', dense: 'Dense' }[v] || v, presetPicture(p), `${p.width_in} × ${p.height_in} in`]), baseStyle(f.style).preset, (v) => applyPreset(f, v), { label: 'Style' });
 // What the error bars are, and how they are drawn. Also used by the plot editor.
 export function errorLines(f) {
   const p = f.data[f.detector]?.proc, noise = f.data[f.detector]?.noise, set = (patch) => { commit('error bars'); Object.assign(f, patch); f.layers.band = true; emit(); };
@@ -59,7 +60,7 @@ export function lookTool(f) {
       switchLine('Grid', s.grid, (grid) => set({ grid })), switchLine('Ticks on all sides', s.mirror, (mirror) => set({ mirror }))),
     part('On the plot', placeOfLegend(f, s), one ? line('Results', pick([['off', 'Off'], ['compact', 'Short'], ['pm', 'With errors']], !f.layers.results ? 'off' : s.results.format === 'pm' ? 'pm' : 'compact', (v) => { commit('results on the plot'); f.layers.results = v !== 'off'; st.results = { ...(st.results || {}), format: v === 'pm' ? 'pm' : 'sig4' }; emit(); })) : null,
       one ? flip('res', 'Residuals below', { title: 'What is left after the curve is taken away' }) : null),
-    part(head('Style', styles(f)), cards(Object.entries(PRESETS).map(([v, p]) => [v, { presentation: 'Slides', paper: 'Paper', dense: 'Dense' }[v] || v, presetPicture(p), `${p.width_in} × ${p.height_in} in`]), s.preset, (v) => applyPreset(f, v), { label: 'Style' }),
+    part(head('Style', styles(f)), presetCards(f),
       row(h('span', { class: 'u-label' }, 'Size when saved'), gap(), typed(s.width_in, (v) => set({ width_in: num(v) || 8.5 }), { numeric: true, width: 52, 'aria-label': 'Width in inches' }), h('span', { class: 't-to' }, '×'), typed(s.height_in, (v) => set({ height_in: num(v) || 5.5 }), { numeric: true, unit: 'in', width: 66, 'aria-label': 'Height in inches' })),
       line('Sharpness', typed(s.dpi, (v) => set({ dpi: num(v) || 300 }), { numeric: true, unit: 'dpi', width: 82 }))),
     one ? more('look-display', 'Turn over, scale and shift', switchLine('Upside down', !!D.invert, (invert) => shown({ invert }), { title: 'Draws dips as peaks and peaks as dips' }), line('Stretch x by', typed(D.xscale ?? 1, (v) => shown({ xscale: num(v) || 1 }), { numeric: true, unit: '×', width: 82 })), line('Shift x by', typed(D.xoffset ?? 0, (v) => shown({ xoffset: num(v) ?? 0 }), { numeric: true, unit: f.info.x_unit || '', width: 104 })), note('Only drawn so. The fit and all saved numbers stay in the unit of the file.')) : null,

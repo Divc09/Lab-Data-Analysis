@@ -14,7 +14,8 @@ import { openOverlayPicker } from './overlaypicker.js';
 import { lightOf, lightStart, lightSummary } from './ttlight.js';
 import { displayMap, nearest, lineLength, linecuts, crossFileSource, CMAP_GRADIENT } from './plot2d.js';
 import { measuredHere, kinds } from './mapmarks.js';
-import { editorTabs, typeOver, applyPlotlyEdit } from './ploteditor.js';
+import { typeOver, applyPlotlyEdit } from './ploteditor.js';
+import { editorEntries } from './editpanel.js';
 import { finiteExtent } from './numeric.js';
 import { asSaved } from './screenlook.js';
 import { copyText } from './export.js';
@@ -78,7 +79,7 @@ export function plotHead(f) {
         h('div', { class: 'if-slim' }, list(modes.map((m) => [m, MODE_LABEL[m]]), f.mode, (m) => A.setMode(f, m), { label: 'What is plotted' }))] : null),
     h('div', { class: 'pc-do' },
       iconBtn('edit', 'Edit plot: series, axes, text, style\nRight-click for its pages. Double-click a name on the plot to change it in place.', () => { S.editor.open = !S.editor.open; if (S.editor.open) setUi({ showTools: true, panelOpen: true }, { redraw: false }); emit(); },
-        { on: S.editor.open, oncontextmenu: (e) => { e.preventDefault(); pop(e.currentTarget, 'editpages', () => actions(editorTabs(f).map(([tab, label]) => ({ label, run: () => { S.editor.open = true; S.editor.tab = tab; emit(); } }))), { cls: 'menu', end: true }); } }),
+        { on: S.editor.open, oncontextmenu: (e) => { e.preventDefault(); pop(e.currentTarget, 'editpages', () => actions(editorEntries(f).map(([tab, label]) => ({ label, run: () => { S.editor.open = true; S.editor.tab = tab; emit(); } }))), { cls: 'menu', end: true }); } }),
       iconBtn('table', 'Copy data\nProcessed data, fit and residuals as a table', () => A.copyData(f)),
       iconBtn('copy', 'Copy figure (Ctrl+Shift+C)\nAs it will be saved: white, 300 dots per inch', () => A.copyFigure(f))));
 }

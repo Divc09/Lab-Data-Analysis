@@ -16,7 +16,7 @@ import { mapTool, cutsTool, spotsTool, mapcmpTool } from './tool_map.js';
 import { lookTool } from './tool_look.js';
 import { saveTool } from './tool_save.js';
 import { infoTool } from './tool_info.js';
-import { editorPanel } from './ploteditor.js';
+import { editorPanel } from './editpanel.js';
 import { modelName } from './modelinfo.js';
 import { comparisonFiles } from './seriescontrol.js';
 

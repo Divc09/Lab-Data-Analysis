@@ -11,7 +11,8 @@ export const mapUnitSuffix = (f) => ((f.map?.source || 'value') === 'value' && f
 import { plotConfig, baseStyle, MODE_LABEL, friendlyAxis } from './plotstyle.js';
 import { renderImage, copyImage, copyText } from './export.js';
 import { autoPlace } from './placement.js';
-import { openSeriesEditor, applyPlotlyEdit, inlinePlotEditor } from './ploteditor.js';
+import { applyPlotlyEdit, inlinePlotEditor } from './ploteditor.js';
+import { openSeriesEditor } from './editpanel.js';
 import { comparisonFiles } from './seriescontrol.js';
 import { xDisplay } from './unitdisplay.js';
 import { iterationProvenance, fitTargetLabel, setIterationSelection } from './iterations.js';
