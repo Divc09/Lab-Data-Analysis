@@ -57,6 +57,8 @@ export function drawPlot(el, fig, { move = false, ...how } = {}) {
   el.figure = fig; el.again = () => drawPlot(el, fig, how);
   const from = move && el.data ? snapshot(el) : null, d = dressed(fig, room); d.layout.uirevision = view;
   if (el.clientWidth > 40 && el.clientHeight > 40) Object.assign(d.layout, { width: el.clientWidth, height: el.clientHeight });
+  // On a low plot the name of a colour scale stands beside it instead of taking its height, and it shows fewer numbers.
+  if (el.clientHeight > 40 && el.clientHeight < 200) for (const o of [...Object.entries(d.layout).filter(([k]) => /^coloraxis/.test(k)).map(([, v]) => v), ...d.data]) if (o?.colorbar?.title?.text) o.colorbar = { ...o.colorbar, nticks: 4, title: { ...o.colorbar.title, text: o.colorbar.title.text.replace(/<br>/g, ' '), side: 'right' } };
   if (rename) for (const a of d.layout.annotations) if (rename.has(a.name)) a.text = rename.get(a.name); // small plots carry the name of their run
   const maps = !!d.layout.meta?.panelRoom; if (maps) placePanels(d, el.clientWidth, el.clientHeight); // maps side by side need room for their colour scales
   Plotly.react(el, d.data, d.layout, { responsive: false, displayModeBar: false, scrollZoom: zoom, doubleClick: 'reset', ...(edits ? { edits } : {}) }).then(() => { if (maps) fitColorbars(el); });

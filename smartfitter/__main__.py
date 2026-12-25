@@ -24,6 +24,20 @@ from .server import Api, serve
 LOCK = core.SETTINGS_DIR / "instance.json"
 
 
+def _starts_light() -> bool:
+    """The window is filled with this before the page is drawn, so that it does not flash."""
+    theme = core.load_settings().get("theme")
+    if theme != "auto":
+        return theme == "light"
+    try:
+        import winreg
+
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize") as key:
+            return bool(winreg.QueryValueEx(key, "AppsUseLightTheme")[0])
+    except (ImportError, OSError):
+        return True
+
+
 def _existing_instance() -> int | None:
     try:
         record = json.loads(LOCK.read_text())
@@ -107,8 +121,8 @@ def main() -> None:
             url,
             width=1500,
             height=940,
-            min_size=(1000, 640),
-            background_color="#E9EDF2" if core.load_settings().get("theme") == "light" else "#0B0D11",
+            min_size=(720, 520),
+            background_color="#D5DEE3" if _starts_light() else "#161D21",
             text_select=True,
         )
 

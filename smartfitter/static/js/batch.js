@@ -13,6 +13,7 @@ import { overview, valueFigure, quantityName, rangeText as valueRange } from './
 import { displayValue, parameterUnit } from './unitdisplay.js';
 import { fitPicture, fitFigure, goodness, theFolder } from './batchplots.js';
 import { resultLines } from './plotstyle.js';
+import { comparableBatchRow } from './batchstatus.js';
 import * as K from './batchset.js';
 
 const B = K.B;
@@ -49,7 +50,7 @@ export function renderBatch({ main, side, dock }) {
 const choose = (r) => { B().picked = K.idOf(r); emit(); };
 const nameRow = (r) => { const info = K.infoOfRow(r); return info.type ? nameOf(K.pathOf(r), info) : r.file.replace(/\.mat$/i, ''); };
 const pic = (r, place) => (r.status === 'PLOT_ONLY' || !r.manifest_path ? picture(K.pathOf(r), place) : fitPicture(r, K.stateOf(r), place));
-const value = (r) => minus(K.resultOf(r).text || (r.status === 'PLOT_ONLY' ? '' : K.WORDS[r.status] || r.status));
+const value = (r) => minus(K.resultOf(r).text?.replace(' = ', ' ') || (r.status === 'PLOT_ONLY' ? '' : K.WORDS[r.status] || r.status));
 const several = () => new Set(B().rows.map((r) => r.detector_id).filter(Boolean)).size > 1, detName = (r) => (several() ? r.detector_label || '' : '');
 const tip = (r) => [r.relative_path || r.file, K.reason(r), r.warnings, 'Double-click to open it in Analyze'].filter(Boolean).join('\n');
 const when = (r) => { const t = K.startedAt(r); return t === null ? '' : `${fmtDate(t)}, ${fmtTime(t)}`; };
@@ -121,7 +122,11 @@ function howTool(o, first = false) {
 // ---------------------------------------------------------------- Use
 function useTool(rows) {
   const n = K.canCompare(rows), traces = K.tracesOf(rows), all = rows.length === B().rows.length, out = B().ranOpts?.output_dir || B().opts.output_dir;
-  return [row(btn(`Compare ${many(n, 'fit')}`, () => K.toCompare(rows), { kind: 'main', disabled: !n, title: 'Takes the saved curves and values to the Compare page. Nothing is fitted again.' })), note(`${all ? 'All fits that are good or worth a second look' : 'Only of the rows shown now'}. Bad fits stay out.`),
+  // Curves of one kind share their axes and values, so a mixed folder is compared kind by kind.
+  const kinds = new Map(); for (const r of rows) if (comparableBatchRow(r)) kinds.set(r.experiment_type, [...(kinds.get(r.experiment_type) || []), r]);
+  const hint = 'Takes the saved curves and values to the Compare page. Nothing is fitted again.', mixed = kinds.size > 1;
+  return [mixed ? [h('h3', { class: 'd-title' }, 'Compare'), [...kinds].sort((a, c) => c[1].length - a[1].length).map(([type, l]) => h('button', { type: 'button', class: 'b-kind', title: hint, onclick: () => K.toCompare(l) }, h('span', {}, pic(l[0], 'kind')), h('b', {}, typeName(type)), h('small', {}, many(l.length, 'fit'))))] : null,
+    row(btn(mixed ? `All ${n} together` : `Compare ${many(n, 'fit')}`, () => K.toCompare(rows), { kind: mixed ? 'line' : 'main', disabled: !n, title: hint })), note(`${all ? 'All fits that are good or worth a second look' : 'Only of the rows shown now'}. Bad fits stay out.`),
     traces.length > 1 ? [row(btn(`Compare ${traces.length} time traces`, async () => (await import('./library.js')).compareRuns(traces), { kind: 'line', disabled: traces.length > K.TRACES_AT_ONCE })), traces.length > K.TRACES_AT_ONCE ? note(`At most ${K.TRACES_AT_ONCE} at once: choose fewer rows first.`) : null] : null,
     h('h3', { class: 'd-title' }, 'The table'), row(btn('Save as CSV', () => K.saveBatchSummary().catch(() => {}), { title: 'Ctrl+S' }), btn('Copy', K.copyBatchSummary, { ic: 'copy', title: 'Ctrl+Shift+C' })),
     h('h3', { class: 'd-title' }, 'What was saved'), row(btn('Open the folder', () => K.openPath(out), { ic: 'folder', disabled: !out, title: out }), btn('Open the table', () => K.openPath(`${out}\\batch_summary.csv`), { disabled: !out })), row(btn('Copy the path', () => copyText(out, 'Path copied'), { ic: 'copy' }), gap())];

@@ -192,7 +192,9 @@ function applyWidths() {
   st.setProperty('--tools', `${icons && (room.tight || !u.panelOpen) ? icons : widthOf('inspector') + icons}px`); st.setProperty('--tool', `${widthOf('inspector')}px`); st.setProperty('--dock', `${dockHeight()}px`);
 }
 // Each page keeps its own height for the pictures below.
-const dockHeight = () => (FRAMED[S.view] ? S.ui.share[`h:${S.view}`] || Math.round(Math.min(330, Math.max(190, innerHeight * .31))) : S.ui.dockH);
+const dockWanted = () => (FRAMED[S.view] ? S.ui.share[`h:${S.view}`] || Math.round(Math.min(330, Math.max(190, innerHeight * .31))) : S.ui.dockH);
+// A low window: the pictures give way, so that the plot and the row below it keep their room.
+const dockHeight = () => Math.min(dockWanted(), Math.max(110, innerHeight - 350));
 function setWidth(name, w, save) {
   const [lo, hi] = WIDTH[name];
   S.settings.panel_widths = { ...S.settings.panel_widths, [name]: w ? Math.round(Math.min(hi, Math.max(lo, w))) : 0 };
