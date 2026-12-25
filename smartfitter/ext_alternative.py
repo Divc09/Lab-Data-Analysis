@@ -29,18 +29,32 @@ def _fails(fit: dict) -> bool:
     return bool(fit["extras"].get("shape_note")) if fit.get("model") == "GaussianPeaks" else exceeds_shot_noise(fit.get("shot_check"))
 
 
+def _misses_shape(fit: dict) -> bool:
+    """A peak fit whose neighbouring residuals follow each other: a shoulder or a second peak may be left over."""
+    p_low = (fit.get("residual_check") or {}).get("p_low")
+    return fit.get("model") == "GaussianPeaks" and p_low is not None and p_low < 0.01
+
+
+def _pinned(fit: dict) -> bool:
+    """Every peak is a peak of its own: height and width known to better than half their value. An added one that is not only soaks up background."""
+    if fit.get("model") != "GaussianPeaks":
+        return True
+    own = [p for p in fit["params"] if p["name"].startswith(("amplitude", "sigma"))]
+    return all(p.get("error") is not None and abs(p["error"]) < 0.5 * abs(p["value"]) for p in own)
+
+
 @core.plain_endpoint
 def fit_alternative(ws, path, detector, mode, proc=None, spec=None):
     """Try the next model when the current fit fails its check; None when nothing clearly does better.
 
     The check is the shot noise of a contrast, and for peaks in a line scan the brightest position (counts move with the
-    laser and a focus is never exactly Gaussian). The alternative must pass it, lower BIC by 10 ("very strong" evidence) and keep
-    every parameter off its bounds. The accepted fit is not changed."""
+    laser and a focus is never exactly Gaussian); structure left in the residuals of a peak also calls for a try. The alternative must pass it, lower BIC by 10 ("very strong" evidence), keep
+    every parameter off its bounds and, for peaks, know each height and width to better than half. The accepted fit is not changed."""
     spec = deepcopy(spec or {})
     if spec.get("robust") or spec.get("fit_smoothed") or core._locks(spec):
         return None
     base = core.run_fit(ws, path, detector, mode, proc or {}, spec)
-    if not _fails(base):
+    if not (_fails(base) or _misses_shape(base)):
         return None
     option = _next_model(base, spec)
     if option is None:
@@ -51,7 +65,7 @@ def fit_alternative(ws, path, detector, mode, proc=None, spec=None):
     except ValueError:
         return None
     gain = float(base["bic"]) - float(other["bic"])
-    if not other["success"] or other["bound_hits"] or _fails(other) or gain < BIC_GAIN:
+    if not other["success"] or other["bound_hits"] or _fails(other) or not _pinned(other) or gain < BIC_GAIN:
         return None
     return core.clean({"label": label, "patch": patch, "ratio": (base.get("shot_check") or {}).get("ratio"), "new_ratio": (other.get("shot_check") or {}).get("ratio"),
                        "bic_gain": gain, "params": [{k: p.get(k) for k in ("name", "value", "error", "unit")} for p in other["params"]]})

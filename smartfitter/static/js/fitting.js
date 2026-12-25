@@ -65,6 +65,8 @@ export async function runFit(f, { robust = false, recordUndo = true, quiet = fal
     toast('This scan type is plot-only. Choose Gaussian peaks or a custom model in the Fit tab to fit it.');
     return;
   }
+  const points = f.info.dim === 'time' ? f.data[f.detector]?.raw?.x?.length ?? 9 : 9;
+  if (points < 5) { toast(`${points === 1 ? 'One point is' : `${points} points are`} too few for a curve; a fit needs at least five.`); return; }
   if (recordUndo) commit('fit');
   if (f.data[f.detector]?.iterations?.selected?.length === 0) { toast('Select at least one iteration before fitting.', 'err'); return; }
   if (f.fitting || f.iterationFitting || f.sensitivityFitting) return;

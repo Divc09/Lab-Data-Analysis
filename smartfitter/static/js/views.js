@@ -6,7 +6,7 @@ import { resultLines, friendlyAxis } from './plotstyle.js';
 import { displayMap, peakCell, nearest } from './plot2d.js';
 import { displayUnit, displayValue, prettyUnit } from './unitdisplay.js';
 import { finiteExtent } from './numeric.js';
-import { restoreFit } from './fitting.js';
+import { restoreFit, kindOf } from './fitting.js';
 import { modelName } from './modelinfo.js';
 import { ramp, wantPreview, drawMap, onPreviews } from './previews.js';
 
@@ -45,6 +45,8 @@ export function ticks(lo, hi, n) {
 // Three digits, or as many as neighbouring lines on an axis need to read differently.
 const short = (v, step = 0) => { const n = Math.min(6, Math.max(3, step && v ? Math.floor(Math.log10(Math.abs(v))) - Math.floor(Math.log10(step) + 1e-9) + 2 : 3)), a = Math.abs(v); return (a >= 1e6 ? `${+(v / 1e6).toPrecision(n)}M` : a >= 1e4 ? `${+(v / 1e3).toPrecision(n)}k` : `${+(+v).toPrecision(n)}`).replace('-', '−'); };
 const line = (g, ys, X, Y, color, width = 1.8) => { g.strokeStyle = color; g.lineWidth = width; g.lineJoin = 'round'; g.beginPath(); let on = false; ys.forEach((v, i) => { if (!Number.isFinite(v)) { on = false; return; } on ? g.lineTo(X(i), Y(v)) : g.moveTo(X(i), Y(v)); on = true; }); g.stroke(); };
+// Both ends of an axis, with as many digits as it takes to tell them apart (a stage z of 10480 to 10492 µm).
+const ends = (a, b) => { const digits = Math.max(4, Math.min(8, Math.ceil(Math.log10(Math.max(Math.abs(a), Math.abs(b)) / (Math.abs(b - a) || 1))) + 3)); return Math.max(Math.abs(a), Math.abs(b)) > 20 * Math.abs(b - a) ? [a, b].map((v) => fmt(v, digits).replace('-', '−')) : [short(a), short(b)]; };
 const say = (g, w, height, words) => { const C = colours(); g.fillStyle = C.mut; g.textAlign = 'left'; let y = 20, row = ''; for (const word of words.split(' ')) { if (g.measureText(`${row} ${word}`).width > w - 24 && row) { g.fillText(row, 12, y); row = word; y += 17; } else row = row ? `${row} ${word}` : word; } g.fillText(row, 12, y); };
 function grid(g, w, height, lo, hi, left, bottom, n = 3, top = 8) {
   const Y = lin(lo, hi, height - bottom, top), C = colours(), at = ticks(lo, hi, Math.max(1, Math.min(n, Math.floor((height - bottom - top) / 24)))), step = at.length > 1 ? at[1] - at[0] : 0;
@@ -126,7 +128,7 @@ function alongX(p, g, w, H, f, { off, xs, bin, step, count, unit }) {
   const ideal = (v) => count * step * Math.exp(-v * v / 2) / Math.sqrt(2 * Math.PI), top = Math.max(ideal(0), ...bin) * 1.08, B = lin(0, top, end + 12, w - 10);
   bin.forEach((c, i) => { const v = p.s(`h${i}`, c, 0), y = -4 + i * step; g.fillStyle = Math.abs(y + step / 2) > 2.5 ? C.note : C.d1; g.globalAlpha = .78; g.beginPath(); g.roundRect(B(0), Y(y + step) + 1, Math.max(0, B(v) - B(0)), Y(y) - Y(y + step) - 2, 3); g.fill(); });
   g.globalAlpha = 1; g.strokeStyle = C.mut; g.lineWidth = 1.4; g.beginPath(); for (let i = 0; i < 70; i++) { const v = -4 + i * 8 / 69; g.lineTo(B(ideal(v)), Y(v)); } g.stroke();
-  const u = displayUnit(Math.max(...xs.map(Math.abs)), f.info.x_unit || ''); text(g, short(xs[0] * u.scale), 46, H - 5); text(g, `${short(xs.at(-1) * u.scale)} ${prettyUnit(u.unit)}`, end - 6, H - 5, 'right');
+  const u = displayUnit(Math.max(...xs.map(Math.abs)), f.info.x_unit || ''); const [first, last] = ends(xs[0] * u.scale, xs.at(-1) * u.scale); text(g, first, 46, H - 5); text(g, `${last} ${prettyUnit(u.unit)}`, end - 6, H - 5, 'right');
   cap(g, [`distance from the fit (${unit})`, `off the fit (${unit})`], (46 + end) / 2, H - 5, end - 170); text(g, 'how many', (end + 12 + w - 10) / 2, H - 5, 'center');
 }
 VIEWS.resid = { name: 'Residuals', kinds: ['1d', 'tt'], hint: 'How far the points are from the fit; the line is what pure noise would give',
@@ -147,13 +149,13 @@ VIEWS.resid = { name: 'Residuals', kinds: ['1d', 'tt'], hint: 'How far the point
 
 // ---- raw counts behind the contrast
 VIEWS.counts = { name: 'Signal and reference', kinds: ['1d'], hint: 'The counts the contrast is made of',
-  can: (f) => !!f.data[f.detector]?.raw?.signal,
+  can: (f) => !!f.data[f.detector]?.raw?.signal?.some((v) => v > 0),
   paint(p, g, w, H, f) {
     const C = colours(), r = f.data[f.detector]?.raw, s = r?.signal, ref = r?.reference;
     if (!s && !ref) return say(g, w, H, 'No separate signal and reference were saved.');
     const all = [...(s || []), ...(ref || [])].filter(Number.isFinite), [lo, hi] = finiteExtent(all), pad = (hi - lo) * .08 || 1, high = w < 330 ? 11 : H - 5, Y = grid(g, w, H, lo - pad, hi + pad, 50, 22, 4, w < 330 ? 20 : 8), x = r.x, log = !!f.style.x?.log && x.every((v) => v > 0), tx = (v) => (log ? Math.log10(v) : v), X0 = lin(tx(x[0]), tx(x.at(-1)), 50, w - 12), X = (i) => X0(tx(x[i]));
     if (ref) line(g, ref.map((v, i) => p.s(`r${i}`, v ?? NaN)), X, Y, C.mut); if (s) line(g, s.map((v, i) => p.s(`s${i}`, v ?? NaN)), X, Y, C.d1, 2);
-    const u = displayUnit(Math.abs(x.at(-1)), f.info.x_unit || ''); text(g, short(x[0] * u.scale), 50, H - 5); text(g, `${short(x.at(-1) * u.scale)} ${prettyUnit(u.unit)}`, w - 12, H - 5, 'right');
+    const u = displayUnit(Math.abs(x.at(-1)), f.info.x_unit || ''); const [first, last] = ends(x[0] * u.scale, x.at(-1) * u.scale); text(g, first, 50, H - 5); text(g, `${last} ${prettyUnit(u.unit)}`, w - 12, H - 5, 'right');
     g.fillStyle = C.d1; g.fillRect(w / 2 - 62, high - 5, 10, 3); text(g, 'signal', w / 2 - 48, high); g.fillStyle = C.mut; g.fillRect(w / 2 + 2, high - 5, 10, 3); text(g, 'reference', w / 2 + 16, high);
   } };
 
@@ -208,7 +210,7 @@ const cut = (along) => ({ kinds: ['2d'], hint: 'Drag to move the cut',
     const all = shown(f), [lo, hi] = finiteExtent(all.flat), Y = grid(g, w, H, Math.min(lo, 0), hi * 1.05, 50, 22), n = c.v.length, X = (i) => 50 + i / Math.max(1, n - 1) * (w - 62), ys = c.v.map((v, i) => p.s(`v${i}`, v));
     g.globalAlpha = .13; g.fillStyle = C.d1; g.beginPath(); g.moveTo(X(0), Y(Math.min(lo, 0))); ys.forEach((v, i) => Number.isFinite(v) && g.lineTo(X(i), Y(v))); g.lineTo(X(n - 1), Y(Math.min(lo, 0))); g.fill(); g.globalAlpha = 1; line(g, ys, X, Y, C.d1, 2);
     const x = p.s('at', X(c.k)); g.strokeStyle = C.mut; g.setLineDash([3, 3]); g.beginPath(); g.moveTo(x, 6); g.lineTo(x, H - 22); g.stroke(); g.setLineDash([]);
-    text(g, short(c.at[0]), 50, H - 5); text(g, `${short(c.at.at(-1))} ${prettyUnit(unitOf(c.l))}`, w - 12, H - 5, 'right'); cap(g, [`${nameOf(c.l)} ${fmt(c.at[c.k], 5)}, at ${c.other}`, `at ${c.other}`, c.other.replace(/^Stage /, '')], (w + 40) / 2, H - 5, w - 160, C.ink);
+    const [first, last] = ends(c.at[0], c.at.at(-1)); text(g, first, 50, H - 5); text(g, `${last} ${prettyUnit(unitOf(c.l))}`, w - 12, H - 5, 'right'); cap(g, [`${nameOf(c.l)} ${fmt(c.at[c.k], 5)}, at ${c.other}`, `at ${c.other}`, c.other.replace(/^Stage /, '')], (w + 40) / 2, H - 5, w - 160, C.ink);
   } });
 VIEWS.cutx = { name: 'Cut across', ...cut('x') };
 VIEWS.cuty = { name: 'Cut up', ...cut('y') };
@@ -255,4 +257,6 @@ const FIRST = { '1d': ['iters', 'runs', 'resid', 'where'], tt: ['ratio', 'levels
 export const viewsFor = (kind) => Object.keys(VIEWS).filter((id) => VIEWS[id].kinds.includes(kind));
 // Until the pictures are chosen by hand they follow the run: the counts behind the contrast before a fit, its residuals after.
 const usual = (kind) => { const f = active(); return kind !== '1d' || !f || currentResult(f)?.residuals?.length ? FIRST[kind] : FIRST[kind].map((id) => (id === 'resid' && VIEWS.counts.can(f) ? 'counts' : id)); };
-export const shownViews = (kind, ui) => (ui.views[kind] || usual(kind)).filter((id) => VIEWS[id]?.kinds.includes(kind));
+// The map of the spot takes room only when there is one.
+const worth = (list) => { const f = active(); return f && list.includes('where') && !mapOf(f) ? [...new Set(list.map((id) => (id !== 'where' ? id : VIEWS.counts.kinds.includes(kindOf(f)) && VIEWS.counts.can(f) ? 'counts' : null)).filter(Boolean))] : list; };
+export const shownViews = (kind, ui) => (ui.views[kind] || worth(usual(kind))).filter((id) => VIEWS[id]?.kinds.includes(kind));

@@ -21,13 +21,13 @@ export function findings(f) {
   const at = (x) => `${fmt(shown.transform([x])[0], 4)} ${prettyUnit(shown.unit || '')}`.trim(), chance = (p) => (p < 0.001 ? 'under 0.1 %' : `${fmt(100 * p, 2)} %`), smoothed = fit.provenance?.fit_target === 'smoothed';
   if (f.fitStale) out.push(['care', 'Out of date', 'Settings changed since this fit.']);
   if (fit.success === false) out.push(['care', 'The search did not finish', 'Try harder, or give it start values under Range.']);
-  const strip = f.layers.res ? null : btn('Show residuals', () => { f.layers.res = true; f.layersTouched = true; emit(); });
+  const strip = f.layers.res ? null : btn('Show residuals', () => { f.layers.res = true; f.layersTouched = true; emit(); }, { kind: 'line' });
   if (smoothed) out.push(['idle', 'Residuals', 'Not checked: smoothing makes neighbouring points alike.']);
   else if (c && c.p_low != null) {
     if (c.p_low < 0.01) out.push(['care', 'The curve misses something', `Neighbouring residuals follow each other (by chance: ${chance(c.p_low)}), so the quoted errors are probably too small.`, strip]);
     else if (c.p_high < 0.01) out.push(['care', 'Residuals alternate', `From point to point, more than noise does (by chance: ${chance(c.p_high)}).`, strip]);
     else out.push(['good', 'Residuals look like noise', '']);
-    if (c.outliers.length) out.push(['care', c.outliers.length === 1 ? 'One point is far off' : `${c.outliers.length} points are far off`, c.outliers.slice(0, 3).map((o) => `${at(o.x)} (${Math.abs(o.t) > 20 ? 'over 20' : fmt(Math.abs(o.t), 2)}σ)`).join(', ') + (c.outliers.length > 3 ? ' and more' : ''), btn('Mark', () => markOutliers(f, c.outliers), { title: 'Pins them on the plot, where they can be left out' })]);
+    if (c.outliers.length) out.push(['care', c.outliers.length === 1 ? 'One point is far off' : `${c.outliers.length} points are far off`, c.outliers.slice(0, 3).map((o) => `${at(o.x)} (${Math.abs(o.t) > 20 ? 'over 20' : fmt(Math.abs(o.t), 2)}σ)`).join(', ') + (c.outliers.length > 3 ? ' and more' : ''), btn('Mark', () => markOutliers(f, c.outliers), { kind: 'line', title: 'Pins them on the plot, where they can be left out' })]);
   }
   const shot = fit.shot_check, chi = fit.extras?.reduced_chi2;
   if (sci.failsShotNoise(fit)) out.push(['care', 'More than counting noise', `The points scatter ${fmt(shot.ratio, 3)}× their shot noise around the curve. ${noise && noise.ratio < 1.15 ? 'The iterations agree with each other, so the real curve has another shape.' : ''}`]);
@@ -37,7 +37,7 @@ export function findings(f) {
   (fit.identifiability?.warnings || []).forEach((w) => out.push(['care', 'Poorly pinned down', w]));
   if (noise) { const t = sci.noiseText(noise), fine = noise.ratio - 3 * noise.error <= 1.05; out.push([fine ? 'good' : 'idle', fine ? 'Iterations agree' : 'Iterations differ', t.replace(/^Iterations scatter/, 'They scatter')]); }
   const shift = f.info.type === 'T1' && hasColour(f) ? loadColour(f) : null;
-  if (colourChanges(shift) && twoProcesses(shift)) out.push(['care', 'More than one process', `The two detectors do not follow the same course (${fmt(Math.sqrt(shift.same_course.chi2), 3)}× shot noise): charge-state changes may add to the spin relaxation.`, btn('Plot', () => openColour(f))]);
+  if (colourChanges(shift) && twoProcesses(shift)) out.push(['care', 'More than one process', `The two detectors do not follow the same course (${fmt(Math.sqrt(shift.same_course.chi2), 3)}× shot noise): charge-state changes may add to the spin relaxation.`, btn('Plot', () => openColour(f), { kind: 'line' })]);
   return out;
 }
 function markOutliers(f, list) {
@@ -50,13 +50,13 @@ function markOutliers(f, list) {
 const others = new WeakMap(); // fit -> null while asking, then { found }
 function better(f, fit) {
   const peaks = fit.model === 'GaussianPeaks';
-  if (!(peaks ? fit.extras?.shape_note : sci.failsShotNoise(fit) && /^(ODMR|T1)/.test(fit.model)) || fit.analysis?.settings?.robust) return null;
+  if (!(peaks ? fit.extras?.shape_note || fit.residual_check?.p_low < 0.01 : sci.failsShotNoise(fit) && /^(ODMR|T1)/.test(fit.model)) || fit.analysis?.settings?.robust) return null;
   if (!others.has(fit)) {
     others.set(fit, null);
     call('fit_alternative', { path: f.path, detector: f.detector, mode: f.mode, proc: f.proc, spec: fit.analysis?.settings || f.fitSpec }, { quiet: true }).then((found) => others.set(fit, { found }), () => others.set(fit, { found: null })).finally(() => emit('insp'));
   }
   const a = others.get(fit)?.found; if (!a) return null;
-  return finding('idea', `Try ${a.label}`, peaks ? `It follows the measured shape (BIC lower by ${fmt(a.bic_gain, 3)}). Along z a second peak often comes from the optics, not from a second particle.` : `The scatter drops to ${fmt(a.new_ratio, 3)}× shot noise (BIC lower by ${fmt(a.bic_gain, 3)}).`,
+  return finding('idea', `Try ${a.label}`, peaks ? `It follows the measured shape better (BIC lower by ${fmt(a.bic_gain, 3)}). Along z a second peak often comes from the optics, not from a second particle.` : `The scatter drops to ${fmt(a.new_ratio, 3)}× shot noise (BIC lower by ${fmt(a.bic_gain, 3)}).`,
     btn('Fit it', () => { commit('model'); Object.assign(f.fitSpec, a.patch); runFit(f); }, { kind: 'line', disabled: !!f.fitting }));
 }
 export function checksTool(f) {

@@ -151,7 +151,7 @@ export function mapPanels(f) {
 export function placePanels(fig, width, height = 0) {
   const room = fig.layout.meta?.panelRoom;
   if (!room) return fig;
-  if (stackPanels(fig, width, height)) return fig;
+  if (stackPanels(fig, width, height) || barsUnder(fig, width, height)) return fig;
   const cut = fig.layout.meta.cutRoom || 0;
   const avail = Math.max(width - fig.layout.margin.l - fig.layout.margin.r, 1), taken = room.reduce((s, r) => s + r.before + r.after + cut, 0);
   const w = Math.max((avail - taken) / room.length, 0.12 * avail), whole = Math.max(avail, taken + w * room.length);
@@ -164,6 +164,26 @@ export function placePanels(fig, width, height = 0) {
   });
   fitHeadings(fig, w * (avail / whole));
   return fig;
+}
+// On screen, maps that fill the width while height is left over get their colour scales underneath: they grow into the
+// room the scales had. Saved pictures keep them beside the map (meta.under is only set for the window).
+const BAR_ROOM = 46, mapScale = (spans, w, h) => (w > 0 && h > 0 ? Math.min(...spans.map(([x, y]) => Math.min(w / x, h / y))) : 0);
+function underWidth(L, W) { const { panelRoom: room, cutRoom: cut = 0 } = L.meta; return (W - room.reduce((s, r, i) => s + r.before + cut + (i < room.length - 1 ? 18 : 0), 0)) / room.length; }
+function barsUnder(fig, width, height) {
+  const L = fig.layout, { panelRoom: room, spans, cutRoom: cut = 0, under } = L.meta, n = room.length, bars = fig.data.filter((t) => t.type === 'heatmap' && t.showscale !== false);
+  if (!under || !height || !bars.length || spans?.length !== n || spans.some((s) => !s || !s.every((v) => v > 0))) return false;
+  const W = Math.max(1, width - L.margin.l - L.margin.r), H = Math.max(1, height - L.margin.t - L.margin.b), w = underWidth(L, W), beside = (W - room.reduce((s, r) => s + r.before + r.after + cut, 0)) / n;
+  if (w < 90 || mapScale(spans, w, H - BAR_ROOM) < 1.06 * mapScale(spans, beside, H)) return false;
+  L.meta.barDrop = L.margin.b; L.margin = { ...L.margin, b: L.margin.b + BAR_ROOM };
+  let at = 0;
+  for (let i = 0; i < n; i++) {
+    const from = at + room[i].before, to = from + w, ax = i ? String(i + 1) : ''; at = to + cut + 18;
+    if (L[`xaxis${ax}`]) L[`xaxis${ax}`].domain = [from / W, Math.min(1, to / W)];
+    for (const t of bars) if (t.xaxis === `x${ax}`) t.colorbar = { ...t.colorbar, orientation: 'h', x: (from + to) / 2 / W, xanchor: 'center', len: w / W, y: -L.meta.barDrop / (H - BAR_ROOM), yanchor: 'top', xpad: 0, ypad: 0, title: { ...t.colorbar.title, side: 'bottom' } };
+  }
+  const named = bars.map((t) => t.colorbar.title.text).filter(Boolean).at(-1); for (const t of bars) if (!t.colorbar.title.text && named) t.colorbar.title.text = named;
+  fitHeadings(fig, w);
+  return true;
 }
 function fitHeadings(fig, w) {
   // Headings and the blend note are centred on their panel: in a narrow one they shrink or wrap instead of being cut off.
@@ -180,7 +200,7 @@ function stackPanels(fig, width, height) {
   const W = Math.max(1, width - L.margin.l - L.margin.r), H = Math.max(1, height - L.margin.t - L.margin.b), size = (w, h) => Math.min(...spans.map(([x, y]) => Math.min(w / x, h / y)));
   const side = Math.max(...room.map((r, i) => (i === n - 1 ? r.after : Math.max(r.after, room[n - 1].after)))) + cut, gap = cutTop + Math.round(1.9 * base) + (linked ? 6 : Math.round(3.2 * base));
   const wide = W - side, high = (H - gap * (n - 1)) / n;
-  if (wide < 60 || high < 36 || (arrange !== 'column' && size(wide, high) < 1.12 * size((W - room.reduce((s, r) => s + r.before + r.after + cut, 0)) / n, H))) return false;
+  if (wide < 60 || high < 36 || (arrange !== 'column' && size(wide, high) < 1.12 * Math.max(size((W - room.reduce((s, r) => s + r.before + r.after + cut, 0)) / n, H), L.meta.under ? mapScale(spans, underWidth(L, W), H - BAR_ROOM) : 0))) return false;
   const bars = fig.data.filter((t) => t.type === 'heatmap'), named = bars.map((t) => t.colorbar.title.text).filter(Boolean).at(-1);
   bars.forEach((t) => { t.colorbar.x = (wide + 2 + cut) / W; if (!t.colorbar.title.text && named) t.colorbar.title.text = named; });
   for (let i = 0; i < n; i++) {
@@ -495,16 +515,20 @@ export function mapRelayoutView(gd, ev) {
 export function fitColorbars(gd) {
   const fl = gd._fullLayout;
   if (!fl) return Promise.resolve();
-  const idx = [], xs = [], ys = [], lens = [], few = [], cut = gd.layout?.meta?.cutRoom || 0;
+  const idx = [], xs = [], ys = [], lens = [], few = [], cut = gd.layout?.meta?.cutRoom || 0, drop = gd.layout?.meta?.barDrop;
   gd.data.forEach((t, i) => {
     if (t.type !== 'heatmap') return;
     const ax = fl[`yaxis${(t.yaxis || 'y').slice(1)}`];
     const across = fl[`xaxis${(t.xaxis || 'x').slice(1)}`];
     if (!ax?.domain || !across?.domain) return;
+    if (drop !== undefined) { // under the map: as wide as it is drawn
+      const [x0, x1] = across.domain, letter = t.colorbar?.tickfont?.size || 12; idx.push(i); xs.push((x0 + x1) / 2); lens.push(x1 - x0); ys.push(ax.domain[0] - drop / Math.max(fl._size.h, 1)); few.push(Math.max(2, Math.min(7, Math.floor((x1 - x0) * fl._size.w / (4.2 * letter)))));
+      return;
+    }
     idx.push(i); xs.push(across.domain[1] + (2 + cut) / Math.max(fl._size.w, 1)); ys.push((ax.domain[0] + ax.domain[1]) / 2); lens.push(ax.domain[1] - ax.domain[0]);
     const px = (ax.domain[1] - ax.domain[0]) * fl._size.h, letter = t.colorbar?.tickfont?.size || fl.font?.size || 12;
     few.push(px < 8 * letter ? Math.max(2, Math.floor(px / (1.9 * letter)) + 1) : 0); // a short scale gets fewer numbers, or they lie on each other
   });
   if (!idx.length) return Promise.resolve();
-  return Plotly.restyle(gd, { 'colorbar.x': xs, 'colorbar.y': ys, 'colorbar.len': lens, 'colorbar.nticks': few, 'colorbar.yanchor': idx.map(() => 'middle') }, idx);
+  return Plotly.restyle(gd, { 'colorbar.x': xs, 'colorbar.y': ys, 'colorbar.len': lens, 'colorbar.nticks': few, 'colorbar.yanchor': idx.map(() => (drop === undefined ? 'middle' : 'top')) }, idx);
 }

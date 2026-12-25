@@ -49,7 +49,7 @@ const readNext = debounce(async () => {
     emit(S.view === 'day' ? 'all' : 'runs'); // Day lists the same details
   } catch { /* keep going */ }
   if (queue.size) readNext();
-  else if (S.view === 'analyze' && active()?.info.dim === 'scan2d') emit(); // a map offers the scans taken on it, known only now
+  else if (S.view === 'analyze' && active()) emit(); // a map offers the scans taken on it, and a scan shows the map of its spot: known only now
 }, 30);
 // The latest request is read first: it is what is on the screen now.
 export function requestPeeks(paths) {
