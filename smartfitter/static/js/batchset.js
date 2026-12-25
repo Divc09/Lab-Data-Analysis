@@ -2,7 +2,7 @@
 // and reading what it saved. The page is in batch.js, the rules for its rows in batchstatus.js.
 import { call } from './api.js';
 import { S, emit, openFile, addCompareItem, useCustomCompare } from './state.js';
-import { num, basename, clone, toast } from './util.js';
+import { num, basename, clone, toast, isCheckpoint } from './util.js';
 import { copyText } from './export.js';
 import { infoOf, rowTime } from './library.js';
 import { BATCH_STATUSES, comparableBatchRow, needsBatchRetry, batchTableText, batchResult } from './batchstatus.js';
@@ -15,13 +15,13 @@ let timer = null;
 
 export function defaults() {
   const folder = S.library.folder || '';
-  return { input_dir: folder, output_dir: folder ? `${folder}\\SmartFitter batch` : '', recursive: false, skip_checkpoints: 'finished', detector: 'all', model: '', mode: 'contrast',
+  return { input_dir: folder, output_dir: folder ? `${folder}\\SmartFitter batch` : '', recursive: false, skip_checkpoints: 'finished', kinds: null, detector: 'all', model: '', mode: 'contrast',
     bin: 1, smooth: 1, multistart: 12, robust: false, odmr_multi: false, dpi: 180, origin: true, detector_labels: { detector1: 'Detector 1', detector2: 'Detector 2' } };
 }
 export function options() {
   const b = B(), folder = S.library.folder || '';
   // Until a folder is chosen here, it is the one that is open.
-  if (!b.opts || (!b.ownFolder && !b.rows.length && !b.job && b.opts.input_dir !== folder)) b.opts = { ...(b.opts || {}), ...defaults(), ...(b.opts ? { ...b.opts, input_dir: folder, output_dir: folder ? `${folder}\\SmartFitter batch` : '' } : {}) };
+  if (!b.opts || (!b.ownFolder && !b.rows.length && !b.job && b.opts.input_dir !== folder)) b.opts = { ...(b.opts || {}), ...defaults(), ...(b.opts ? { ...b.opts, kinds: null, input_dir: folder, output_dir: folder ? `${folder}\\SmartFitter batch` : '' } : {}) };
   return b.opts;
 }
 export const setOptions = (patch) => { Object.assign(B().opts, patch); emit(); };
@@ -30,9 +30,24 @@ export const whole = (v, lo, hi, fallback) => Math.min(hi, Math.max(lo, Math.rou
 export async function chooseFolder(key) {
   const o = options(), p = await call('dialog', { kind: 'open_folder', title: key === 'input_dir' ? 'Choose the folder to fit' : 'Choose where the results go', directory: o[key] || S.library.folder || '' }).catch(() => null);
   if (!p) return; if (key === 'input_dir') B().ownFolder = true;
-  setOptions({ [key]: p, ...(key === 'input_dir' && (!o.output_dir || o.output_dir === `${o.input_dir}\\SmartFitter batch`) ? { output_dir: `${p}\\SmartFitter batch` } : {}) });
+  setOptions({ [key]: p, ...(key === 'input_dir' ? { kinds: null } : {}), ...(key === 'input_dir' && (!o.output_dir || o.output_dir === `${o.input_dir}\\SmartFitter batch`) ? { output_dir: `${p}\\SmartFitter batch` } : {}) });
 }
-export const filesHere = () => (B().opts.input_dir === S.library.folder ? (S.library.listing?.files || []).length : null);
+// The files the next run takes, where the chosen folder is the open one; else null. Same rule as the fitting itself.
+export function filesHere() {
+  const o = B().opts; if (o.input_dir !== S.library.folder || o.recursive) return null;
+  const all = (S.library.listing?.files || []).map((f) => f.path), low = new Set(all.map((p) => p.toLowerCase()));
+  return all.filter((p) => !isCheckpoint(p) || !o.skip_checkpoints || (o.skip_checkpoints === 'finished' && !low.has(p.replace(/__?checkpoint\d*(?=\.mat$)/i, '').toLowerCase())));
+}
+// kind -> its files, the most frequent first.
+export function kindsHere() {
+  const by = new Map(); for (const p of filesHere() || []) { const t = S.library.peeks[p]?.type; if (t) by.set(t, [...(by.get(t) || []), p]); }
+  return [...by].sort((a, b) => (a[0] === 'Unreadable') - (b[0] === 'Unreadable') || b[1].length - a[1].length);
+}
+export const takes = (kind) => !B().opts.kinds?.length || B().opts.kinds.includes(kind);
+export function flipKind(kind) {
+  const all = kindsHere().map(([t]) => t), now = all.filter(takes), next = now.length === all.length && all.length > 1 ? [kind] : now.includes(kind) ? now.filter((t) => t !== kind) : [...now, kind];
+  setOptions({ kinds: !next.length || next.length === all.length ? null : next });
+}
 
 // ---------------------------------------------------------------- running
 export const running = () => B().status?.state === 'running' || !!B().starting;

@@ -790,8 +790,10 @@ def _run_batch_locked(
     write_origin_bundles: bool = True,
     recursive: bool = False,
     skip_checkpoints: bool | str = False,
+    kinds: list[str] | None = None,
     detector: str = "all",
     detector_labels: dict[str, str] | None = None,
+    kind_of=None,
     progress_callback=None,
     cancel_requested=None,
     resume_manifest=None,
@@ -816,6 +818,10 @@ def _run_batch_locked(
         Output plot resolution in dots-per-inch.
     write_origin_bundles : bool
         If False, skip writing per-file origin bundle CSVs.
+    kinds : list of str or None
+        Only runs of these kinds (experiment types such as "T1"). Files that cannot be read count as "Unreadable".
+    kind_of : callable or None
+        Tells the kind of a file without loading it, where that is known; only saves time.
     progress_callback : callable or None
         Called with (completed_rows, requested_rows, filename, status_msg); progress increments only after row commit.
     """
@@ -830,6 +836,10 @@ def _run_batch_locked(
         mat_files = _discover_mat_files(input_dir, recursive=recursive, skip_checkpoints=skip_checkpoints)
     if not mat_files:
         raise FileNotFoundError(f"No .mat files in {input_dir}")
+    if kinds and kind_of and resume_manifest is None:
+        mat_files = [p for p in mat_files if (kind_of(p) or "Unreadable") in kinds]
+        if not mat_files:
+            raise FileNotFoundError(f"No runs of these kinds in {input_dir}: {', '.join(kinds)}")
 
     options = {
         key: value
@@ -855,6 +865,7 @@ def _run_batch_locked(
             "write_origin_bundles",
             "recursive",
             "skip_checkpoints",
+            "kinds",
             "detector",
             "detector_labels",
         }
@@ -893,6 +904,8 @@ def _run_batch_locked(
             if fingerprint(mat_file)["sha256"] != expected["sha256"]:
                 raise ValueError("Source changed while loading")
         except Exception as exc:
+            if kinds and "Unreadable" not in kinds:
+                continue
             work_items.append(
                 (
                     mat_file,
@@ -909,6 +922,8 @@ def _run_batch_locked(
                     1,
                 )
             )
+            continue
+        if kinds and dataset.detectors and not any(t.experiment_type in kinds for t in dataset.detectors.values()):
             continue
         detector_count = len(dataset.available_detectors)
         requested_ids = list(dataset.available_detectors) if detector == "all" else [detector]
@@ -1676,6 +1691,7 @@ def main():
     )
     parser.add_argument("--skip-checkpoints", nargs="?", const="all", choices=("all", "finished"), default=None,
                         help="Skip checkpoint files: all of them, or with 'finished' only those whose finished run is in the same folder.")
+    parser.add_argument("--kind", action="append", default=None, dest="kinds", metavar="TYPE", help="Only runs of this kind, such as T1 (repeatable). Files that cannot be read are 'Unreadable'.")
     parser.add_argument(
         "--manifest", type=Path, help="Replay recorded sources and options; other fit flags are ignored."
     )
@@ -1710,6 +1726,7 @@ def main():
             write_origin_bundles=not args.no_origin_bundle,
             recursive=args.recursive,
             skip_checkpoints="finished" if args.skip_checkpoints == "finished" else bool(args.skip_checkpoints),
+            kinds=args.kinds,
             progress_callback=_cli_progress,
         )
     print(

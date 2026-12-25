@@ -34,6 +34,23 @@ export function samePlace(a, b) {
     return Math.min(a1, b1) - Math.max(a0, b0) >= 0.5 * Math.min(a1 - a0, b1 - b0);
   });
 }
+// The maps sorted by place. Maps of about the same size that overlap belong together, whatever their height; the place is
+// followed from map to map, because re-centring moves the stage with the particle. maps: [{path, info}] in order of time.
+export function placesOf(maps) {
+  const places = [], mid = ([a, b]) => (a + b) / 2, size = (e) => Math.max(...e.map(([a, b]) => b - a));
+  for (const { path, info } of maps) {
+    if (!info?.extent) continue;
+    let best = null, near = Infinity;
+    for (const p of places) {
+      const r = size(info.extent) / p.size; if (r > 3 || r < 1 / 3 || !samePlace(p.last, info)) continue;
+      const kb = axisKeys(info), d = Math.hypot(...axisKeys(p.last).map((k, i) => mid(p.last.extent[i]) - mid(info.extent[kb.indexOf(k)]))); if (d < near) { near = d; best = p; }
+    }
+    if (!best) places.push(best = { paths: [], first: info });
+    best.paths.push(path); best.last = info; best.size = size(info.extent);
+  }
+  return places;
+}
+export const middleOf = (info) => Object.fromEntries(axisKeys(info).map((k, i) => [k, (info.extent[i][0] + info.extent[i][1]) / 2]));
 export const isXY = (p) => {
   const info = peekOf(p);
   if (!info) return false;
@@ -69,7 +86,7 @@ const run = async (label, fn) => {
   try { await fn(); for (const result of [ST.stack, ST.traj, ST.drift]) if (result?.analysis) recordResult({ detector: ST.det }, result); return true; }
   catch { return false; /* said by the call */ } finally { ST.busy = ''; emit(); }
 };
-export const AT_ONCE = 40; // up to this many maps are built as soon as they are chosen
+export const AT_ONCE = 60; // up to this many maps are built as soon as they are chosen
 export const stale = () => !!ST.sel.length && ST.built !== selKey();
 export async function build() { const key = selKey(); failed = (await run('Reading the maps', buildStack)) ? '' : key; }
 export function buildSoon() { if (stale() && !ST.busy && failed !== selKey() && ST.sel.length <= AT_ONCE) queueMicrotask(() => { if (stale() && !ST.busy) build(); }); }
@@ -194,10 +211,25 @@ export function checkSources() {
       });
   }
 }
+// What is only good to know: maps of different sizes, several at one height.
+export function remarks() {
+  const sizes = new Map(); for (const s of ST.stack?.slices || []) { const k = `${s.shape[1]} × ${s.shape[0]}`; sizes.set(k, (sizes.get(k) || 0) + 1); }
+  const by = [...sizes].sort((a, b) => b[1] - a[1]);
+  return [by.length > 1 ? `The maps differ in size: ${by.slice(0, 4).map(([k, n]) => `${n} with ${k} px`).join(', ')}${by.length > 4 ? ' and others' : ''}. Each keeps its own pixels.` : '', (ST.stack?.warnings || []).some((w) => REPEATED.test(w)) ? 'Some maps were taken at the same height.' : ''].filter(Boolean);
+}
+const SIZES = /map shape \(.*differs from/, REPEATED = /^Duplicate third-axis/;
+// Hours over which the height went the way of the clock: then a movement with z and a drift look the same. Else 0.
+export function heightAndTime(slices = ST.stack?.slices || []) {
+  const p = slices.filter((s) => Number.isFinite(s.time) && Number.isFinite(s.third_value)), n = p.length; if (n < 3) return 0;
+  const mt = p.reduce((a, s) => a + s.time, 0) / n, mz = p.reduce((a, s) => a + s.third_value, 0) / n, [tz, tt, zz] = p.reduce(([a, b, c], s) => [a + (s.time - mt) * (s.third_value - mz), b + (s.time - mt) ** 2, c + (s.third_value - mz) ** 2], [0, 0, 0]);
+  const hours = (Math.max(...p.map((s) => s.time)) - Math.min(...p.map((s) => s.time))) / 3600;
+  return hours >= 0.5 && tt && zz && tz * tz / (tt * zz) > 0.5 ? hours : 0;
+}
+export const hoursOf = (slices = ST.stack?.slices || []) => { const t = slices.map((s) => s.time).filter(Number.isFinite); return t.length > 1 ? (Math.max(...t) - Math.min(...t)) / 3600 : 0; };
 export function warnings() {
   const skipped = (ST.stack?.skipped || []).map((s) => basename(s.path)); // already listed, with the reason, under Skipped
   return [
-    ...new Set([...historicalWarnings(), ...(ST.stack?.warnings || []).filter((w) => !(/excluded\.$/.test(w) && skipped.some((n) => w.startsWith(`${n}:`)))), ...(ST.traj?.warnings || []), ...(ST.drift?.warnings || [])]),
+    ...new Set([...historicalWarnings(), ...(ST.stack?.warnings || []).filter((w) => !(/excluded\.$/.test(w) && skipped.some((n) => w.startsWith(`${n}:`)))), ...(ST.traj?.warnings || []), ...(ST.drift?.warnings || [])].filter((w) => !SIZES.test(w) && !REPEATED.test(w))),
   ];
 }
 
@@ -233,7 +265,7 @@ function csvText(sep = '\t') {
     out.push('', '# Drift vs time', row(['file', 't_min', 'n_detected', 'n_matched', ...keysOf().flatMap((k) => [`drift_${k}`, `expected_from_stage_${k}`])]));
     (ST.drift.drift || []).forEach((d) => out.push(row([d.file_name, d.t_min, d.n_detected, d.n_matched, ...keysOf().flatMap((k) => [d.drift?.[k], d.stage?.[k]])])));
   }
-  const w = warnings();
+  const w = [...warnings(), ...remarks()];
   if (w.length) { out.push('', '# Warnings'); w.forEach((x) => out.push(q(x))); }
   return out.join('\n');
 }

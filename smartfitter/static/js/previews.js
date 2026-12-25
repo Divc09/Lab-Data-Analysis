@@ -34,6 +34,15 @@ export function ramp(name) {
   if (!ramps.has(name)) ramps.set(name, Array.from({ length: 256 }, (_, i) => { const n = parseInt(rampColor(CMAP_GRADIENT[name] || CMAP_GRADIENT.viridis, i / 255).slice(1), 16); return [n >> 16, (n >> 8) & 255, n & 255]; }));
   return ramps.get(name);
 }
+// Where a map is cut to fill its frame, the part with the brightest cells stays: 0 its start, 1 its end, 0.5 the middle.
+export function brightPart(sums, share) {
+  const n = sums.length, w = Math.max(1, Math.round(n * share)); if (w >= n) return 0.5;
+  const total = (i) => sums.slice(i, i + w).reduce((a, b) => a + b, 0), mid = Math.floor((n - w) / 2);
+  let best = mid; for (let i = 0; i <= n - w; i++) if (total(i) > total(best) * 1.02 || (total(i) >= total(best) && Math.abs(i - mid) < Math.abs(best - mid))) best = i;
+  if (total(best) < 1.15 * total(mid)) return 0.5; // no part stands out
+  let last = best; while (last < n - w && total(last + 1) > 0.98 * total(best)) last++; // the spot in the middle of what fits
+  return (best + last) / 2 / (n - w);
+}
 // Axes swapped like the map itself is shown; cells keep the shape of the scan.
 export function drawMap(g, pic, w, h, { swap = S.settings.swap_2d_axes !== false, cmap = S.settings.colormap || 'viridis', fill = false } = {}) {
   const bytes = pic.bytes ||= Uint8Array.from(atob(pic.cells), (c) => c.charCodeAt(0)), R = ramp(cmap);
@@ -42,8 +51,14 @@ export function drawMap(g, pic, w, h, { swap = S.settings.swap_2d_axes !== false
   for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) { const c = R[at(i, j)], o = 4 * ((ny - 1 - j) * nx + i); img.data.set([c[0], c[1], c[2], 255], o); }
   const small = document.createElement('canvas'); small.width = nx; small.height = ny; small.getContext('2d').putImageData(img, 0, 0);
   const [sx, sy] = swap ? [pic.span[1], pic.span[0]] : pic.span, k = (fill ? Math.max : Math.min)(w / sx, h / sy) || 1, dw = sx * k, dh = sy * k;
-  g.imageSmoothingEnabled = false; g.drawImage(small, (w - dw) / 2, (h - dh) / 2, dw, dh);
-  return { left: (w - dw) / 2, top: (h - dh) / 2, k };
+  let left = (w - dw) / 2, top = (h - dh) / 2;
+  if (fill && Math.max(dw / w, dh / h) > 1.05) {
+    const wide = dw > w * 1.01, sums = Array(wide ? nx : ny).fill(0);
+    for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) sums[wide ? i : ny - 1 - j] += at(i, j) ** 2;
+    const part = brightPart(sums, wide ? w / dw : h / dh); if (wide) left = (w - dw) * part; else top = (h - dh) * part;
+  }
+  g.imageSmoothingEnabled = false; g.drawImage(small, left, top, dw, dh);
+  return { left, top, k };
 }
 function draw(c) {
   const pic = known.get(c.dataset.path), w = +c.dataset.w, h = +c.dataset.h, q = Math.max(1, devicePixelRatio), C = colours(), f = S.files[c.dataset.path];

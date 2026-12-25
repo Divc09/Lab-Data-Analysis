@@ -60,7 +60,7 @@ export function mark(p, i) {
 function runRow({ file, of, step, own }, path = file.path) {
   const i = infoOf(path), f = S.files[path], main = active(), open = S.primary === path && S.view === 'analyze', over = !!main && main.path !== path && S.overlays.includes(path) && !!f && comparable(f.info, main.info);
   const fits = main && main.path !== path && comparable(i, main.info), dot = mark(path, i), color = over ? filePresentation(main, f).color : null, name = (S.ui.fileNames !== 'file' && own) || nameOf(path, i);
-  const when = file?.mtime ? fmtTime(lib.rowTime(file)) : f ? 'open' : '';
+  const when = file?.mtime ? fmtTime(lib.rowTime(file)) : f ? (f.info?.started ? fmtTime(f.info.started) : 'open') : '';
   return h('div', { class: `run ${open ? 'on' : ''} ${over ? 'laid' : ''} ${picked.has(path) ? 'picked' : ''} ${of || step || own ? 'child' : ''} ${f ? 'loaded' : ''}`, 'data-path': path, tabindex: '0', role: 'option', 'aria-selected': String(open), 'aria-label': `${name}, ${when}, ${keyFact(path, i)}`, style: color ? `--series:${color}` : null, draggable: 'true',
     onfocus: () => { focusOn = path; },
     onkeydown: keys,

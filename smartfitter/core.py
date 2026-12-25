@@ -2138,6 +2138,8 @@ def batch_start(ws: Workspace, opts: dict) -> str:
                     write_origin_bundles=bool(opts.get("origin", True)),
                     recursive=bool(opts.get("recursive")),
                     skip_checkpoints="finished" if opts.get("skip_checkpoints") == "finished" else bool(opts.get("skip_checkpoints")),
+                    kinds=opts.get("kinds") or None,
+                    kind_of=lambda p: ws.peek(str(p)).get("type"),
                     detector=opts.get("detector", "all"),
                     detector_labels=opts.get("detector_labels"),
                     ui_options=opts,
@@ -2337,6 +2339,8 @@ def batch_cli(opts: dict) -> str:
             args.append(flag)
     if opts.get("skip_checkpoints"):
         args += ["--skip-checkpoints", "finished" if opts["skip_checkpoints"] == "finished" else "all"]
+    for kind in opts.get("kinds") or []:
+        args += ["--kind", str(kind)]
     if not opts.get("origin", True):
         args.append("--no-origin-bundle")
     return subprocess.list2cmdline(args)

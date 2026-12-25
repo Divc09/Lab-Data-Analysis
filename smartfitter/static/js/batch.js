@@ -1,7 +1,7 @@
 // The Batch page: a whole folder fitted at once. Every fit is a small picture, the ones to look at stand out, the chosen one
 // is shown in full below, next to how its value changed from run to run.
-import { S, emit, openFile } from './state.js';
-import { h, icon, num, fmt, basename, fmtDate, fmtTime, typeName } from './util.js';
+import { S, emit } from './state.js';
+import { h, icon, num, fmt, basename, fmtDate, fmtTime, typeName, typeWords } from './util.js';
 import { modelName } from './modelinfo.js';
 import { btn, iconBtn, pick, list, line, switchLine, typed, note, care, row, gap, table, facts, doing, finding, more } from './ui.js';
 import { largeCards, pageSide, pageDock, sheet, nothing, plotHost, drawPlot } from './pageframe.js';
@@ -49,7 +49,7 @@ export function renderBatch({ main, side, dock }) {
 }
 const choose = (r) => { B().picked = K.idOf(r); emit(); };
 const nameRow = (r) => { const info = K.infoOfRow(r); return info.type ? nameOf(K.pathOf(r), info) : r.file.replace(/\.mat$/i, ''); };
-const pic = (r, place) => (r.status === 'PLOT_ONLY' || !r.manifest_path ? picture(K.pathOf(r), place) : fitPicture(r, K.stateOf(r), place));
+const pic = (r, place) => (r.status === 'PLOT_ONLY' || !r.manifest_path ? picture(K.pathOf(r), `${place}${r.detector_id || ''}`) : fitPicture(r, K.stateOf(r), place));
 const value = (r) => minus(K.resultOf(r).text?.replace(' = ', ' ') || (r.status === 'PLOT_ONLY' ? '' : K.WORDS[r.status] || r.status));
 const several = () => new Set(B().rows.map((r) => r.detector_id).filter(Boolean)).size > 1, detName = (r) => (several() ? r.detector_label || '' : '');
 const tip = (r) => [r.relative_path || r.file, K.reason(r), r.warnings, 'Double-click to open it in Analyze'].filter(Boolean).join('\n');
@@ -104,9 +104,10 @@ function fitTool(r) {
 // ---------------------------------------------------------------- Settings
 function folderLine(label, key) { const v = B().opts[key]; return line(label, h('button', { type: 'button', class: 't-folder', title: v ? `${v}\nClick to choose another` : 'Choose a folder', onclick: () => K.chooseFolder(key) }, icon('folder', 15), h('span', { class: 'ellip' }, v ? basename(v) : 'Choose…'))); }
 function howTool(o, first = false) {
-  const n = K.filesHere(), set = K.setOptions, whole = (key, lo, hi, def, title) => typed(o[key], (v) => set({ [key]: K.whole(v, lo, hi, def) }), { numeric: true, width: 74, title }), names = (d) => typed(o.detector_labels[d], (v) => set({ detector_labels: { ...o.detector_labels, [d]: v } }), { width: 150 });
+  const n = K.filesHere()?.length ?? null, set = K.setOptions, sorts = K.kindsHere(), whole = (key, lo, hi, def, title) => typed(o[key], (v) => set({ [key]: K.whole(v, lo, hi, def) }), { numeric: true, width: 74, title }), names = (d) => typed(o.detector_labels[d], (v) => set({ detector_labels: { ...o.detector_labels, [d]: v } }), { width: 150 });
   return [folderLine('Fit the runs in', 'input_dir'), n !== null && !first ? note(`${many(n, 'file')} in it.`) : null, switchLine('Folders inside it too', o.recursive, (v) => set({ recursive: v })), folderLine('Results go to', 'output_dir'),
     h('h3', { class: 'd-title' }, 'What is fitted'),
+    !first && sorts.length > 1 ? h('div', { class: 'b-chips', role: 'group', 'aria-label': 'Kinds' }, sorts.map(([t, l]) => h('button', { type: 'button', class: `pc-layer ${K.takes(t) ? 'on' : ''}`, 'aria-pressed': String(K.takes(t)), title: K_HINT, onclick: () => K.flipKind(t) }, `${typeName(t)} ${l.length}`))) : null,
     line('Curve', list(MODELS, o.model, (v) => set({ model: v }), { label: 'Curve', title: 'Leave it, unless every file is the same experiment' })),
     line('Values', list([['contrast', 'Contrast'], ['signal', 'Signal'], ['reference', 'Reference'], ['difference', 'Reference − signal']], o.mode, (v) => set({ mode: v }), { label: 'Values' })),
     line('Detectors', pick([['all', 'Both'], ['detector1', '1'], ['detector2', '2']], o.detector, (v) => set({ detector: v }), { label: 'Detectors' })),
@@ -151,10 +152,17 @@ function below(dock, rows, now) {
 }
 
 // ---------------------------------------------------------------- nothing fitted yet
+const K_HINT = 'Click to fit only this kind, click others to add them';
+// One card per kind of run in the folder; the ones that will be fitted are ticked.
+function kindCards(sorts) {
+  const words = (t, l) => (t === 'Unreadable' ? many(l.length, 'file') : `${many(l.length, 'run')}${t === 'Scan2D' ? ', only drawn' : ''}`);
+  return h('div', { class: 'b-kinds', role: 'group', 'aria-label': 'Kinds of runs' }, sorts.map(([t, l]) => { const on = K.takes(t), pics = [l[0], l[l.length >> 1], l[l.length - 1]].filter((p, i, a) => a.indexOf(p) === i);
+    return h('button', { type: 'button', class: `b-sort ${on ? 'on' : ''}`, 'aria-pressed': String(on), disabled: sorts.length < 2, title: K_HINT, onclick: () => K.flipKind(t) }, h('span', { class: `s-pile ${t === 'Scan2D' ? '' : 'is-wide'}` }, t === 'Unreadable' ? h('span', { class: 'u-pic b-none' }, icon('info', 20)) : pics.map((p) => picture(p, 'kinds'))), h('b', {}, typeName(t)), h('small', {}, words(t, l)), h('i', { class: 'b-tick' }, icon('check', 13))); }));
+}
 function welcome(main, side, dock, o) {
-  const n = K.filesHere(), name = basename(o.input_dir);
+  const here = K.filesHere(), sorts = K.kindsHere(), some = here && sorts.length ? sorts.filter(([t]) => K.takes(t)).reduce((a, [, l]) => a + l.length, 0) + here.length - sorts.reduce((a, [, l]) => a + l.length, 0) : here?.length, n = some, only = o.kinds?.length === 1 ? ` ${typeWords(o.kinds[0])}` : '', name = basename(o.input_dir);
   main.replaceChildren(sheet({ title: 'Batch', body: nothing('Fit a whole folder at once', 'Every run gets the curve of its kind. You see all fits next to each other, with the ones to look at marked, and get one table with every value.',
-    row(btn(name ? `Fit ${n ? many(n, 'run') : 'the runs'} of ${name}` : 'Choose a folder…', name ? K.start : () => K.chooseFolder('input_dir'), { kind: 'main', disabled: !!name && !o.output_dir }), o.output_dir ? btn('Show earlier results', K.readSaved, { kind: 'line', title: `Reads what was saved in ${o.output_dir}` }) : null, gap()),
-    h('div', { class: 'b-first' }, h('div', {}, howTool(o, true)), n && !o.recursive ? h('div', { class: 't-runs' }, S.library.listing.files.slice(0, 24).map((f) => h('button', { type: 'button', title: f.name, onclick: () => openFile(f.path).catch(() => {}) }, picture(f.path, 'tofit'), h('b', {}, nameOf(f.path)), h('small', {}, typeName(K.infoOfRow({ source_path: f.path }).type || ''))))) : null)) }));
+    row(btn(name ? `Fit ${n ? `${n}${only} run${n === 1 ? '' : 's'}` : 'the runs'} of ${name}` : 'Choose a folder…', name ? K.start : () => K.chooseFolder('input_dir'), { kind: 'main', disabled: !!name && !o.output_dir }), o.output_dir ? btn('Show earlier results', K.readSaved, { kind: 'line', title: `Reads what was saved in ${o.output_dir}` }) : null, gap()),
+    h('div', { class: 'b-first' }, h('div', {}, howTool(o, true)), sorts.length ? kindCards(sorts) : null)) }));
   dock.replaceChildren(); side.replaceChildren();
 }

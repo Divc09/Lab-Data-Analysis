@@ -123,7 +123,7 @@ function section(g, long) {
   return h('section', { class: 'd-group', 'data-group': g.key },
     h('header', {}, h('h2', {}, g.name), h('span', {}, [many ? `${g.rows.length} runs` : '', g.place ? `x ${g.place.x.toFixed(2)}, y ${g.place.y.toFixed(2)} µm`.replaceAll('-', '−') : ''].filter(Boolean).join(' · ')), h('i'),
       runs.length > 1 && runs.length <= A.COMPARE_AT_ONCE ? btn(`Compare ${runs.length === g.rows.length ? 'all ' : ''}${runs.length}`, () => lib.compareRuns(runs), { ic: 'compare', title: 'Lay these runs over each other in Analyze' }) : null),
-    h('div', { class: 'd-cards' }, g.rows.map((s) => card(s, long))));
+    h('div', { class: `d-cards ${g.rows.every((s) => s.info.dim === 'scan2d') ? 'is-maps' : ''}` }, g.rows.map((s) => card(s, long))));
 }
 // What a run says about itself: its result first, else what can be told without a fit.
 const words = (s) => (s.lines.length ? s.lines.map(A.lineText) : [(s.info.grid ? s.nothing.split(' · ').pop() : s.nothing) || A.levelText(s) || (['not fitted', 'plot-only'].includes(s.status) ? '' : s.status)]).filter(Boolean).map(pm);
