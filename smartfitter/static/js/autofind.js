@@ -1,559 +1,210 @@
-import { finiteExtent } from './numeric.js';
-// AutoFind: saved search evidence in native absolute stage coordinates (µm).
-import { call } from './api.js';
-import { S, emit, openFile } from './state.js';
-import { h, mount, select, seg, check, field, fmt, toast, basename, startPanel, fmtDate, fmtTime, tailInput } from './util.js';
-import { copyText } from './export.js';
+// The AutoFind page: a particle search on one map. Play it through, pick a spot it looked at, and see below what it saw there.
+import { S, emit } from './state.js';
+import { h, icon, fmt, basename } from './util.js';
+import { btn, iconBtn, pick, list, line, switchLine, toggle, note, care, row, gap, table, facts, doing, more, menuAt, part } from './ui.js';
+import { pageSide, pageDock, sheet, nothing, plotHost, drawPlot } from './pageframe.js';
+import { big } from './resultcard.js';
+import { picture } from './previews.js';
+import { renderImage, copyImage, copyText } from './export.js';
+import * as P from './searchplots.js';
+import * as K from './searchset.js';
 
-const COLORS = { coarse: '#757575', confirm: '#757575', refine: '#eb6834', z: '#2a78d6', fine: '#1baf7a', patch: '#1baf7a', repeat: '#2a78d6', other: '#757575' };
-const DASH = { coarse: 'solid', confirm: 'dot', refine: 'solid', fine: 'solid', patch: 'dash', repeat: 'dashdot', other: 'dot' };
-const RAMP = [[0, '#cde2fb'], [0.35, '#6da7ec'], [0.7, '#2a78d6'], [1, '#0d366b']];
-const PALETTE = ['#2a78d6', '#eb6834', '#1baf7a'];
-const MODES = [['metric', 'AutoFind metric'], ['det1', 'Raw det1'], ['det2', 'Raw det2'], ['ratio', 'Line-normalized ratio']];
-// 'live' = autoFindLivePlot's log10(max(v,1)); it blanks everything below 1, i.e. the background of the dimensionless metrics.
-const SCALES = [['linear', 'Linear scale'], ['log', 'log10 (v ≤ 0 blank)'], ['live', 'log10 max(v, 1), as live']];
-const SCALE_LABEL = { live: 'log10 max(value, 1)', log: 'log10 value', linear: 'value (linear)' };
-// Colour-bar and axis title in the scan's own quantity and unit, e.g. "det1 (counts/s)"; the full label is in the note.
-const quantity = (m) => { const [, name, unit] = /^(?:AutoFind |Raw )?(.+?) \(([^;)]+)/.exec(m?.metric_label || '') || []; return name ? { name, unit } : { name: 'value', unit: '' }; };
-const scaleTitle = (m, br = '<br>') => { const { name, unit } = quantity(m); return `${ST.scale === 'linear' ? name : ST.scale === 'log' ? `log10 ${name}` : `log10 max(${name}, 1)`}${unit ? `${br}(${unit})` : ''}`; };
-const ST = { root: '', runs: [], source: '', run: null, view: 'map', mode: 'metric', scale: 'linear', contours: false, selected: [], busy: '', errors: [],
-  pursuit: null, pursuitData: [], refine: '', fine: '', ztag: '', exportDir: '', exportResult: null, progress: '', epoch: 0, compare: [], colors: new Map() };
-const cache = new Map();
-const plots = new Map();
-const note = (text) => h('div', { class: 'note', style: 'margin:6px 0;white-space:pre-line;overflow-wrap:anywhere' }, text);
-const button = (text, fn, disabled = false) => h('button', { class: 'btn sm', disabled, onclick: () => action(text, fn) }, text);
-const textInput = (value, onChange, placeholder) => h('input', { class: 'field', value, placeholder, style: 'min-width:0;flex:1 1 30px', onchange: (e) => onChange(e.target.value) });
-const table = (heads, rows) => h('div', { class: 'af-tbl' }, h('table', { class: 'tbl bigtbl' },
-  h('thead', {}, h('tr', {}, heads.map((v) => h('th', {}, v)))), h('tbody', {}, rows.map((r) => h('tr', {}, r.map((v) => h('td', {}, v)))))));
-const numArray = (v) => Array.isArray(v) ? v : v === null || v === undefined ? [] : [v];
-const timeScale = (seconds) => seconds >= 7200 ? [3600, 'h'] : seconds >= 120 ? [60, 'min'] : [1, 's'];
-const runLength = (s) => { if (!Number.isFinite(s)) return 'length unknown'; const [k, u] = timeScale(s); return `${fmt(s / k, 3)} ${u}`; };
-const logValues = (m) => m.values.map((row) => row.map((v) => v === null || !Number.isFinite(v) ? null
-  : ST.scale === 'linear' ? v : ST.scale === 'log' ? (v > 0 ? Math.log10(v) : null) : Math.log10(Math.max(v, 1))));
-const scans = () => ST.run?.scans || [];
-const key = (source, mode) => JSON.stringify([source, mode]);
-const mapsOf = (source) => cache.get(key(source, ST.mode))?.maps || [];
+const { ST } = K;
+export { canExportAutoFind, exportAutoFind } from './searchset.js';
+const MODES = [['metric', 'What the search used'], ['det1', 'Detector 1'], ['det2', 'Detector 2'], ['ratio', 'Times the background']];
+const SCALES = [['linear', 'As measured'], ['log', 'Logarithmic'], ['live', 'Logarithmic from 1, like the live plot']];
+const minus = (t) => String(t).replace(/(^|[\s(])-(?=[\d.])/g, '$1−'), at = (pos, d = 2) => minus(pos.map((v) => (Number.isFinite(v) ? v.toFixed(d) : '–')).join(', ')), whole = (v) => Math.round(v).toLocaleString('en-US').replace('-', '−');
+let map = null, near = null, focus = null, ratio = null, showing = 'all', playing = 0, hovered = null;
 
-// Navigation (views, runs, metric) pre-empts a running load: the loaders check ST.epoch and stop, so clicks made
-// while 60+ rasters stream in are not silently dropped. Only export waits for an idle workspace.
-let busyToken = 0, runRequest = 0, discoveryRequest = 0;
-async function action(label, fn, { preempt = true } = {}) {
-  if (ST.busy && !preempt) { toast(`Wait: ${ST.busy} is still running.`); return; }
-  const token = ++busyToken;
-  ST.busy = label; emit();
-  try { await fn(); } catch (e) { toast(e.message, 'err'); } finally { if (token === busyToken) { ST.busy = ''; emit(); } }
+export function renderAutoFind({ main, side, dock }) {
+  const folder = S.library.folder || '';
+  if (ST.looked === null && folder) queueMicrotask(() => { if (ST.looked === null) K.discover(folder); });
+  if (!ST.run) return welcome(main, side, dock);
+  map ??= host(); const run = ST.run, both = ST.together && ST.chosen.length > 1, spots = K.spotsOf(run), spot = spots.find((p) => p.id === ST.spot) || null, state = K.mapsState(ST.source), maps = K.mapsOf(ST.source), warnings = notesOf(run, maps, state);
+  const drawn = ST.loaded.slice(0, K.AT_ONCE);
+  main.replaceChildren(sheet({
+    title: both ? `${ST.chosen.length} searches` : K.nameOfRun(run), about: both ? `In the coordinates of the stage, each in its own colours${ST.chosen.length > K.AT_ONCE ? `; the first ${K.AT_ONCE} are drawn` : ''}` : h('span', { class: 'a-about', title: run.folder }, moment(run) || K.outcome(run)),
+    right: [ST.chosen.length > 1 ? pick([[false, 'One'], [true, 'Together']], ST.together, (v) => { stop(); ST.together = v; emit(); if (v) K.loadTogether(); }, { label: 'Shown' }) : null, list(MODES, ST.mode, K.setMode, { label: 'What the map shows', title: 'What the map shows' }), iconBtn('copy', 'Copy the picture', () => copyPicture(map, 6.5, 5.5))],
+    body: h('section', { class: 'plotcard' }, map, !both && !maps.length && state?.done ? h('div', { class: 'a-none' }, note('No tile can be shown: the files are missing, or a later search wrote over them. The outlines come from the log.')) : null, both ? key(drawn) : null),
+    bar: both ? null : [iconBtn(playing ? 'pause' : 'play', playing ? 'Stop' : 'Play the search from the start', play), band(run)] }));
+  if (both) drawPlot(map, P.togetherFigure(drawn, K.mapsOf), { view: `both|${ST.chosen}`, left: 54, bottom: 42, top: 8, right: 14 }); else drawMap();
+  pageSide(side, 'autofind', [
+    ['spots', 'Spots', 'autofind', () => spotsTool(spots), { hint: 'Everything the search looked at more closely', badge: spots.length, quiet: true }],
+    ['runs', 'Searches', 'folder', runsTool, { hint: 'The searches of this folder, and which are compared', right: iconBtn('refresh', 'Look for new searches and scans', K.refresh, { disabled: !!ST.busy }) }],
+    ['map', 'Map', 'process', () => mapTool(spots), { hint: 'Colours, and what is drawn on the map' }],
+    ['time', 'Time', 'clock', () => timeTool(run), { hint: 'What the time went into' }],
+    ['how', 'Settings', 'filter', () => (both ? differsTool() : settingsTool(run)), { hint: 'The settings the search ran with' }],
+    ['log', 'Log', 'table', () => logTool(run), { hint: 'What it decided when, and every scan' }],
+    warnings.length ? ['notes', 'Notes', 'info', () => warnings.map((w) => care(w)), { hint: 'What to keep in mind', badge: warnings.length }] : null,
+    ['save', 'Save', 'export', saveTool, { hint: 'Pictures and tables as files' }],
+  ], { above: both ? null : summary(run, spot) });
+  if (both) return togetherDock(dock);
+  if (spot) spotDock(dock, run, spot); else dock.replaceChildren();
 }
-function trimCache() {
-  let count = [...cache.values()].reduce((n, v) => n + v.maps.length, 0);
-  for (const [k, v] of cache) {
-    if (cache.size <= 6 && count <= 160) break;
-    if (k === key(ST.source, ST.mode)) continue;
-    count -= v.maps.length; cache.delete(k);
-  }
-}
-async function discover() {
-  if (!ST.root.trim()) { toast('Enter a run folder or a parent folder.'); return; }
-  ST.epoch++; runRequest++;
-  const request = ++discoveryRequest;
-  const d = await call('autofind_discover', { path: ST.root });
-  if (request !== discoveryRequest) return;
-  ST.root = d.root; ST.runs = d.runs; ST.errors = d.errors.map((e) => JSON.stringify(e));
-  ST.selected = ST.selected.filter((p) => ST.runs.some((r) => r.source === p));
-  if (!d.runs.length) { ST.run = null; ST.source = ''; }
-  ST.progress = `Indexed ${d.runs.length} runs in ${fmt(d.load_seconds)} s; rasters load only when needed.`;
-  if (d.runs.length && !d.runs.some((r) => r.source === ST.source)) await chooseRun(mainRun(d.runs).source);
-}
-// Open on the newest run that found something, else the one that scanned most; the newest log is often a start that was stopped at once.
-export const mainRun = (runs) => runs.find((r) => r.definitive) || runs.find((r) => r.particles) || runs.reduce((a, b) => (b.scans > a.scans ? b : a));
-const startedText = (r) => (Number.isFinite(r.started_at) ? `${fmtDate(r.started_at)} ${fmtTime(r.started_at)}` : '');
-const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
-// What the run was asked for, what it found and why it ended, from its log.
-export function outcome(r) {
-  const s = r.summary, wanted = r.params?.nParticles, sure = s.definitive;
-  const found = !s.particles ? 'Found no particle' : sure === s.particles ? `Found ${plural(sure, 'particle')}` : `Found ${plural(s.particles, 'particle')}, ${sure || 'none'} definitive`;
-  return [`${found}${Number.isFinite(wanted) ? ` (${wanted} wanted)` : ''}`, `${plural(s.pursued, 'candidate')} pursued in ${plural(s.tiles, 'tile')}`, `ended: ${s.stop_reason}`,
-    [startedText(r), runLength(r.duration_s)].filter(Boolean).join(', ')].join(' · ');
-}
-// Re-index the folder (new runs, scan counts, durations of a run still being written), then reload the open run.
-async function refresh() {
-  cache.clear(); scanCache.clear();
-  const keep = ST.source;
-  if (ST.root.trim()) await discover();
-  if (keep && ST.runs.some((r) => r.source === keep)) await chooseRun(keep);
-}
-async function browseRoot() {
-  const p = await call('dialog', { kind: 'open_folder', title: 'Choose AutoFind run or parent', directory: ST.root || S.library.folder || '' });
-  if (p) { ST.root = p; await discover(); }
-}
-// Open on the candidate that became a particle; the first one pursued is usually a rejection.
-const firstPursuit = (r) => (r.pursuits.find((g) => g.particle?.definitive) || r.pursuits.find((g) => g.particle) || r.pursuits[0]).id;
-async function chooseRun(source) {
-  ST.epoch++;
-  const request = ++runRequest;
-  const r = await call('autofind_run', { source });
-  if (request !== runRequest) return;
-  // A view/metric switch cancels raster work, not the selected run itself.
-  ST.source = source; ST.run = r; ST.pursuit = null; ST.pursuitData = [];
-  emit();
-  if (ST.view === 'pursuit' && r.pursuits.length) await choosePursuit(firstPursuit(r));
-  else if (ST.view === 'particles') await showParticles();
-  else if (ST.view === 'map') await loadMaps(source, ST.epoch);
-}
-async function loadMaps(source, epoch = ST.epoch) {
-  const mode = ST.mode, k = key(source, mode);
-  let entry = cache.get(k);
-  if (!entry) { entry = { maps: [], offset: 0, total: Infinity, errors: [] }; cache.set(k, entry); }
-  while (entry.offset < entry.total && epoch === ST.epoch) {
-    const offset = entry.offset;
-    const d = await call('autofind_maps', { source, mode, offset, limit: 12 });
-    if (epoch !== ST.epoch || cache.get(k) !== entry) return;
-    if (entry.offset !== offset) continue; // Another loader already appended this batch.
-    entry.maps.push(...d.maps); entry.offset = d.next_offset; entry.total = d.total;
-    entry.errors.push(...d.errors); trimCache();
-    const shown = entry.maps.filter((m) => m.values).length;
-    ST.progress = entry.offset < entry.total ? `Loading coarse maps: ${entry.offset} of ${entry.total}` : shown < entry.total ? `${shown} of ${plural(entry.total, 'coarse map')} can be shown` : `${plural(shown, 'coarse map')} loaded`; emit();
-    // Yield so progressive rendering/input is not blocked by a long run.
-    await new Promise((resolve) => requestAnimationFrame(resolve));
-  }
-}
-async function changeMode(mode) {
-  ST.mode = mode; const epoch = ++ST.epoch;
-  ST.pursuitData = []; emit();
-  if (ST.view === 'pursuit' && ST.pursuit) await choosePursuit(ST.pursuit.id);
-  else if (ST.view === 'compare') await buildCompare(epoch);
-  else if (ST.view === 'particles' && ST.run) await showParticles(epoch);
-  else if (ST.run) await loadMaps(ST.source, epoch);
-}
-async function changeView(view) {
-  ST.view = view; const epoch = ++ST.epoch; emit();
-  if (view === 'map' && ST.run) await loadMaps(ST.source, epoch);
-  if (view === 'compare') await buildCompare(epoch);
-  if (view === 'pursuit' && ST.run?.pursuits.length && !ST.pursuit) await choosePursuit(firstPursuit(ST.run));
-  if (view === 'particles' && ST.run) await showParticles();
-}
-// Particle cards: each card needs its best x/y scan and its last z search; one scan at a time so cards fill in progressively.
-const scanCache = new Map();
-const scanKey = (source, mode, id) => JSON.stringify([source, mode, id]);
-const zMode = (s) => (s.type === 'z' && ST.mode === 'ratio' ? 'metric' : ST.mode);
-async function showParticles(epoch = ST.epoch) {
-  const source = ST.source;
-  for (const r of particleRows(ST.run)) {
-    for (const s of [r.best, ...r.z].filter(Boolean)) {
-      const k = scanKey(source, zMode(s), s.id);
-      if (scanCache.has(k)) continue;
-      let d;
-      try { d = await call('autofind_scan', { source, scan_id: s.id, mode: zMode(s) }); } catch (e) { d = { scan: s, unavailable: e.message }; }
-      if (epoch !== ST.epoch || source !== ST.source) return;
-      scanCache.set(k, d);
-      if (scanCache.size > 300) scanCache.delete(scanCache.keys().next().value);
-      emit();
-    }
-  }
-}
-async function exploreParticle(id) {
-  ST.view = 'pursuit'; ST.epoch++; emit();
-  await choosePursuit(id);
-}
-async function openScan(source, id) {
-  const r = source === ST.source ? ST.run : ST.compare.find((r) => r.source === source);
-  const scan = r?.scans.find((s) => s.id === String(id));
-  if (!scan?.path || scan.evidence_unavailable) { toast('Missing/overwritten scan evidence; no substitute is opened.'); return; }
-  await openFile(scan.path, { primary: true });
-}
-async function choosePursuit(id) {
-  const epoch = ++ST.epoch, source = ST.source;
-  const p = await call('autofind_pursuit', { source, pursuit_id: id });
-  const data = [];
-  for (const s of p.scans) {
-    if (epoch !== ST.epoch) return;
-    try { data.push(await call('autofind_scan', { source, scan_id: s.id, mode: s.type === 'z' && ST.mode === 'ratio' ? 'metric' : ST.mode })); }
-    catch (e) { data.push({ scan: s, unavailable: e.message }); }
-  }
-  if (epoch !== ST.epoch) return;
-  ST.pursuit = p; ST.pursuitData = data;
-  ST.refine = data.filter((m) => m.scan.kind === 'refine').at(-1)?.scan.id || '';
-  ST.fine = data.filter((m) => ['fine', 'repeat'].includes(m.scan.kind)).at(-1)?.scan.id || '';
-  ST.ztag = zTags()[0] || ''; emit();
-}
-async function buildCompare(epoch = ++ST.epoch) {
-  if (!ST.selected.length) { ST.compare = []; return; }
-  const d = await call('autofind_compare', { sources: ST.selected });
-  if (epoch !== ST.epoch) return;
-  ST.compare = d.runs;
-  const visible = ST.compare.slice(0, 3).map((r) => r.source);
-  for (const source of ST.colors.keys()) if (!visible.includes(source)) ST.colors.delete(source);
-  for (const source of visible) if (!ST.colors.has(source)) ST.colors.set(source, [0, 1, 2].find((i) => ![...ST.colors.values()].includes(i)));
-  for (const r of ST.compare.slice(0, 3)) { await loadMaps(r.source, epoch); if (epoch !== ST.epoch) return; }
-}
-async function exportSet() {
-  const sources = ST.view === 'compare' ? ST.selected : [ST.source];
-  if (!sources.length || !ST.exportDir) { toast('Choose run(s) and an export directory outside the acquisition folder.'); return; }
-  ST.exportResult = await call('autofind_export', { sources, directory: ST.exportDir, mode: ST.mode, contours: ST.contours, scale: ST.scale }, { label: 'Writing white 300-DPI figures' });
-  toast(`Exported ${ST.exportResult.pngs.length} PNGs; ${ST.exportResult.errors.length} errors. See export.json for provenance.`);
-}
-
-export const canExportAutoFind = () => !!ST.source && !ST.busy;
-export const exportAutoFind = () => action('Export figure set', async () => {
-  if (!ST.exportDir) {
-    const dir = await call('dialog', { kind: 'open_folder', title: 'Choose figure export directory', directory: '' });
-    if (!dir) return;
-    ST.exportDir = dir;
-  }
-  await exportSet();
-}, { preempt: false });
-
-function layout(title, extra = {}) {
-  return { paper_bgcolor: 'white', plot_bgcolor: 'white', font: { family: 'Arial, sans-serif', size: 11, color: '#111111' },
-    title: { text: title, font: { size: 13 } }, margin: { l: 72, r: 30, b: 65, t: 55 }, hovermode: 'closest',
-    xaxis: { title: { text: 'x (µm)' }, showgrid: false, zeroline: false, exponentformat: 'none', tickformat: '.6~g', constrain: 'domain' },
-    yaxis: { title: { text: 'y (µm)' }, showgrid: false, zeroline: false, scaleanchor: 'x', scaleratio: 1, constrain: 'domain', tickformat: '.6~g' },
-    legend: { orientation: 'h', y: -0.18, font: { size: 10 } }, ...extra };
-}
-function plot(name, data, lay, height = 520) {
-  let el = plots.get(name);
-  if (!el) { el = h('div', { style: `width:100%;height:${height}px;min-width:0;background:white`, 'aria-label': name, 'data-autofind-plot': name }); plots.set(name, el); }
-  el.style.height = `${height}px`;
-  const version = el._autofindVersion = (el._autofindVersion || 0) + 1;
-  requestAnimationFrame(() => {
-    const draw = async () => {
-      if (!el.isConnected || S.view !== 'autofind' || version !== el._autofindVersion) return;
-      el._autofindRendering = true;
-      try {
-        await Plotly.react(el, data, lay, { responsive: true, displaylogo: false, toImageButtonOptions: { format: 'png', scale: 3 } });
-        el.removeAllListeners('plotly_click');
-        el.on('plotly_click', (e) => {
-          const p = e.points?.[0];
-          if (p?.data?.meta?.scanId !== undefined) action('Open scan', () => openScan(p.data.meta.source, p.data.meta.scanId));
-          else if (p?.data?.type === 'bar' && p?.customdata?.[2] !== undefined) action('Open scan', () => openScan(ST.source, p.customdata[2]));
-        });
-      } catch (e) { toast(`AutoFind plot: ${e.message}`, 'err'); console.error(e); }
-      finally { el._autofindRendering = false; }
-    };
-    el._autofindPending = (el._autofindPending || Promise.resolve()).then(draw);
-  });
+// A plot whose clicks pick the spot under the mouse; the right button offers the scan.
+function host() {
+  const el = plotHost(), wire = () => { if (el._wired || !el.on) return; el._wired = true;
+    el.on('plotly_click', (e) => { if (e.event?.button) return; const id = e.points?.map((p) => p.customdata).find((c) => typeof c === 'string'); if (id) choose(id); });
+    el.on('plotly_hover', (e) => { hovered = e.points; }); el.on('plotly_unhover', () => { hovered = null; }); };
+  el.wire = wire;
+  el.addEventListener('contextmenu', (e) => { const id = hovered?.map((p) => p.data?.meta?.scan).find((s) => s !== undefined), s = ST.run?.scans.find((q) => q.id === id), pt = hovered?.[0]; if (!pt) return; e.preventDefault();
+    menuAt(e, 'a-map', [s ? { label: `Open ${K.stepName(s).toLowerCase()} in Analyze`, run: () => K.openScan(s) } : undefined, Number.isFinite(pt.x) ? { label: `Copy ${at([pt.x, pt.y], 3)} µm`, run: () => copyText(`${pt.x}\t${pt.y}`, 'Position copied') } : undefined, { label: 'Copy the picture', run: () => copyPicture(map, 6.5, 5.5) }]); });
   return el;
 }
-function heatmap(m, source, opts = {}) {
-  return { type: 'heatmap', x: m.x, y: m.y, z: logValues(m), zsmooth: false, hoverongaps: false,
-    coloraxis: 'coloraxis', meta: { source, scanId: m.scan.id, mode: m.mode }, name: m.scan.label,
-    hovertemplate: `${m.scan.label}<br>${m.axes[0]} %{x:.6g} µm<br>${m.axes[1]} %{y:.6g} µm<br>${SCALE_LABEL[ST.scale]} %{z:.4g}<br>Scan completion ${fmt(m.scan.t)} s<extra></extra>`, ...opts };
-}
-// Share of the planned coarse grid that holds data (null when the rasters use different steps).
-function coverage(maps) {
-  const planned = new Set(), measured = new Set();
-  let step = null;
-  for (const m of maps) {
-    if (m.x.length < 2 || m.y.length < 2) return null;
-    const s = Math.abs(m.x.at(-1) - m.x[0]) / (m.x.length - 1);
-    if (step !== null && Math.abs(s - step) > 0.01 * step) return null;
-    step ??= s;
-    m.values.forEach((row, i) => row.forEach((v, j) => {
-      const cell = `${Math.round(m.x[j] / step)},${Math.round(m.y[i] / step)}`;
-      planned.add(cell); if (v !== null && Number.isFinite(v)) measured.add(cell);
-    }));
+const copyPicture = (el, width_in, height_in) => renderImage(structuredClone(el.figure), { width_in, height_in, dpi: 300 }).then(copyImage);
+const drawMap = () => { drawPlot(map, P.mapFigure(ST.run, K.mapsOf(ST.source), { until: ST.until, spot: ST.spot, hide: ST.hide }), { view: `${ST.source}`, left: 54, bottom: 42, top: 8, right: 10 }); map.wire(); };
+const choose = (id) => { const p = K.spotsOf(ST.run).find((q) => q.id === id); if (p && ST.until !== null && p.from > ST.until) ST.until = null; K.openSpot(id); };
+const key = (runs) => h('div', { class: 'd-key a-key' }, runs.map((r, i) => h('span', { style: `--series:${P.RUN_COLOR[i]}` }, h('i'), K.nameOfRun(r))));
+
+// ---------------------------------------------------------------- the search in time
+const scanAt = (run, t) => run.scans.filter((s) => s.start_t <= t).at(-1);
+const moment = (run) => { if (ST.until === null) return ''; const s = scanAt(run, ST.until); return `After ${K.long(ST.until)}${s ? ` · ${(/T\d+C\d+/.exec(s.label || '') || [s.tile ? `Tile ${s.tile}` : ''])[0]}${s.kind === 'coarse' ? '' : `, ${K.stepName(s).toLowerCase()}`}` : ''}`; };
+// Every scan as a piece of the strip, in the colour of its kind. Drag along it to see the map as it was at that moment.
+function band(run) {
+  const T = run.duration_s || Math.max(...run.scans.map((s) => s.end_t), 1), pct = (t) => `${(100 * Math.min(1, Math.max(0, t / T))).toFixed(3)}%`, on = K.spotsOf(run).find((p) => p.id === ST.spot);
+  const el = h('div', { class: `a-band ${ST.until === null ? '' : 'is-past'}`, role: 'slider', tabindex: '0', 'aria-label': 'Time in the search', 'aria-valuemin': 0, 'aria-valuemax': Math.round(T), 'aria-valuenow': Math.round(ST.until ?? T), 'aria-valuetext': moment(run) || 'The whole search',
+    title: 'Drag to see the map as it was then\nDouble-click: the whole search', onpointerdown: drag, ondblclick: () => { stop(); ST.until = null; emit(); },
+    onkeydown: (e) => { const by = { ArrowRight: 1, ArrowLeft: -1 }[e.key]; if (by) { e.preventDefault(); e.stopPropagation(); stop(); step(by); document.querySelector('.a-band')?.focus(); } else if (e.key === 'End') { ST.until = null; emit(); } } },
+  h('div', { class: 'a-scans' }, run.scans.map((s) => h('i', { style: `left:${pct(s.start_t)};width:max(1px, ${pct(s.duration_s)});--series:${P.KIND_COLOR[s.kind]}`, class: on?.scans.includes(s) ? 'on' : '' })), on?.pursuit?.time_range ? h('b', { style: `left:${pct(on.scans[0]?.start_t ?? on.from)};width:max(3px, ${pct(on.pursuit.time_range[1] - (on.scans[0]?.start_t ?? on.from))})` }) : null), h('u', { style: `left:${pct(ST.until ?? T)}` }));
+  function drag(e) {
+    if (e.button) return; stop(); el.setPointerCapture(e.pointerId); el.classList.add('is-held'); let asked = false;
+    const go = (ev) => { const r = el.getBoundingClientRect(), f = Math.min(1, Math.max(0, (ev.clientX - r.left) / r.width)); ST.until = f > 0.998 ? null : f * T; if (asked) return; asked = true; requestAnimationFrame(() => { asked = false; light(el, run); }); };
+    const end = () => { el.removeEventListener('pointermove', go); el.classList.remove('is-held'); emit(); };
+    el.addEventListener('pointermove', go); el.addEventListener('pointerup', end, { once: true }); el.addEventListener('pointercancel', end, { once: true }); go(e);
   }
-  return planned.size ? measured.size / planned.size : null;
+  return el;
 }
-function range(maps) {
-  const v = maps.flatMap((m) => m.values ? logValues(m).flat().filter((x) => x !== null) : []).sort((a, b) => a - b);
-  const lo = v.length ? v[Math.max(0, Math.round(0.02 * v.length) - 1)] : 0;
-  const hi = v.length ? v[Math.min(v.length - 1, Math.max(1, Math.round(0.998 * v.length) - 1))] + 1e-6 : 1;
-  return { cmin: lo, cmax: Math.max(hi, lo + 1e-6), colorscale: RAMP };
+// While the time runs only the map, the marker and the line under the title change.
+function light(el, run) {
+  const T = run.duration_s || 1; el.classList.toggle('is-past', ST.until !== null); el.querySelector('u').style.left = `${100 * Math.min(1, (ST.until ?? T) / T)}%`;
+  const about = document.querySelector('.a-about'); if (about) about.textContent = moment(run) || K.outcome(run);
+  drawMap();
 }
-function contourTraces(m, run, showlegend = true) {
-  if (!ST.contours || ST.mode !== 'ratio') return [];
-  return ['weakRatio', 'strongRatio'].flatMap((k) => {
-    const v = run.params[k];
-    if (typeof v !== 'number' || m.x.length < 2 || m.y.length < 2) return [];
-    return [{ type: 'contour', x: m.x, y: m.y, z: m.values, contours: { start: v, end: v, size: 1, coloring: 'none', showlabels: true },
-      showscale: false, line: { color: '#111111', width: k === 'strongRatio' ? 2 : 1 }, hoverinfo: 'skip', name: `${k} ${v}x`, legendgroup: k, showlegend }];
-  });
-}
-function footprints(run) {
-  const present = new Set();
-  return run.scans.filter((s) => s.xLim && s.yLim).map((s) => {
-    const [x0, x1] = finiteExtent(s.xLim), [y0, y1] = finiteExtent(s.yLim);
-    const showlegend = !present.has(s.kind); present.add(s.kind);
-    return { type: 'scatter', mode: 'lines', x: [x0, x1, x1, x0, x0], y: [y0, y0, y1, y1, y0],
-      line: { color: COLORS[s.kind], width: 1, dash: DASH[s.kind] || 'dot' }, name: s.kind === 'coarse' ? 'Coarse scan (planned area)' : `${s.kind[0].toUpperCase()}${s.kind.slice(1)} scan`, showlegend,
-      meta: { source: run.source, scanId: s.id }, hovertemplate: `${s.label}<br>${s.kind}<br>Completion ${fmt(s.t)} s<br>Click: Analyze<extra></extra>` };
-  });
-}
-function markerTraces(run, maps) {
-  const out = [], candidates = maps.flatMap((m) => m.candidates || []);
-  if (candidates.length) out.push({ type: 'scatter', mode: 'markers', x: candidates.map((c) => c.pos1), y: candidates.map((c) => c.pos2),
-    marker: { symbol: 'circle-open', size: 9, color: PALETTE[0], line: { width: 1.5 } }, name: 'Candidate (recomputed)',
-    text: candidates.map((c) => `Ratio ${fmt(c.ratio)}x; ${c.provenance}`), hovertemplate: '%{text}<br>Position %{x:.6g}, %{y:.6g} µm<extra></extra>' });
-  const ended = run.pursuits.filter((p) => !p.particle && p.verdict !== 'unavailable' && p.center);
-  for (const [name, color, symbol, list] of [['Count rate outside range', '#c2570c', 'x-thin', ended.filter((p) => p.verdict.startsWith('count rate'))],
-    ['Rejected', '#d03b3b', 'x', ended.filter((p) => !p.verdict.startsWith('count rate'))]]) {
-    if (list.length) out.push({ type: 'scatter', mode: 'markers', x: list.map((p) => p.center[0]), y: list.map((p) => p.center[1]),
-      marker: { symbol, size: 10, color, line: { color, width: symbol === 'x' ? 0 : 2.5 } }, name, text: list.map((p) => `${p.id}: ${p.reason}`), hovertemplate: '%{text}<extra></extra>' });
-  }
-  for (const definitive of [false, true]) {
-    const p = run.particles.filter((p) => Boolean(p.definitive) === definitive);
-    if (p.length) out.push({ type: 'scatter', mode: 'markers', x: p.map((p) => p.position[0]), y: p.map((p) => p.position[1]),
-      marker: { symbol: definitive ? 'star' : 'diamond', size: definitive ? 14 : 10, color: definitive ? '#0ca30c' : '#fab219', line: { color: 'white', width: 2 } },
-      name: definitive ? 'Definitive particle (logged)' : 'Not definitive (logged)', text: p.map((p) => `Logged ratio ${fmt(p.ratio)}x; z ${fmt(p.position[2])} µm`), hovertemplate: '%{text}<extra></extra>' });
-  }
-  for (const [field, name, symbol] of [['start', 'Start', 'square-open'], ['final_position', 'Final', 'cross-thin']]) {
-    const p = run[field];
-    const label = field === 'final_position' && run.final_position_source !== 'L.finalPosition' ? 'Last saved stage (final not logged)' : name;
-    if (p?.length >= 2 && p.slice(0, 2).every((v) => typeof v === 'number' && Number.isFinite(v))) out.push({ type: 'scatter', mode: 'markers', x: [p[0]], y: [p[1]],
-      marker: field === 'start' ? { symbol, size: 19, color: '#111111', line: { width: 2 } } : { symbol, size: 26, color: '#111111', line: { color: '#111111', width: 1.5 } }, name: label, hovertemplate: `${label}<br>%{x:.6g}, %{y:.6g} µm<extra></extra>` });
-  }
-  return out;
-}
-function mapView() {
-  const run = ST.run, maps = mapsOf(ST.source), good = maps.filter((m) => m.values);
-  const visits = run.visits;
-  const path = { type: 'scatter', mode: 'lines+markers', x: visits.map((v) => v.x), y: visits.map((v) => v.y), marker: { size: 6, color: '#52514e' }, line: { width: 1, color: '#52514e' }, name: 'Coarse visit order', text: visits.map((v, i) => `Visit ${i + 1}; tile ${v.tile ?? 'unknown'}; ${fmt(v.t)} s`), hovertemplate: '%{text}<extra></extra>' };
-  const coloraxis = { ...range(good), colorbar: { title: { text: scaleTitle(good[0]) }, thickness: 15 } };
-  const share = coverage(good), full = cache.get(key(ST.source, ST.mode)), done = full && full.offset >= full.total;
-  return h('div', {}, note(good[0] ? `${good[0].metric_label}${done && share !== null && share < 0.995 ? ` · ${fmt(100 * share, 3)} % of the planned area was measured; blank parts inside the grey outlines were not scanned.` : ''}` : 'No coarse map can be shown: its file is missing or was overwritten by a later run. The outlines come from the log.'),
-    plot('stitched search map', [...good.flatMap((m, i) => [heatmap(m, run.source), ...contourTraces(m, run, i === 0)]), ...footprints(run), path, ...markerTraces(run, maps)],
-      layout(`${run.run_id}: search map`, { coloraxis, uirevision: `${ST.source}:${ST.mode}`, xaxis: { ...layout('').xaxis, title: { text: `${good[0]?.axes[0] || 'x'} (µm)` } }, yaxis: { ...layout('').yaxis, title: { text: `${good[0]?.axes[1] || 'y'} (µm)` } } }), 640),
-    note('Pixels as measured, x and y to the same scale. The grey line is the order the tiles were visited in. Crosses mark the centre of a candidate’s last x/y scan, not a fitted position; hover for the reason in the log. “Definitive” is what the search decided at the time.'),
-    ...[...new Set(good.flatMap((m) => m.notes))].map(note),
-    ...cache.get(key(ST.source, ST.mode))?.errors.map((e) => note(`Raster error ${e.scan_id}: ${e.error}`)) || [], scanTable(run));
-}
-function scanTable(run, list = run.scans) {
-  return h('details', { open: true }, h('summary', {}, `Scans (${list.length}): click one to open it in Analyze`), table(['Scan', 'Step', 'Finished (s)', 'Took (s)', 'File'], list.map((s) => [
-    button(s.label || s.file_name, () => openScan(run.source, s.id), !s.path || s.evidence_unavailable), s.kind, fmt(s.t), fmt(s.duration_s),
-    s.evidence_unavailable ? 'overwritten by a later run' : !s.path ? 'file missing' : s.logged ? 'in the log' : 'not in the log; found in the folder',
-  ])));
-}
-function timelineView() {
-  const r = ST.run, [scale, unit] = timeScale(r.duration_s);
-  const kinds = Object.keys(COLORS).filter((k) => r.scans.some((s) => s.kind === k));
-  const bands = kinds.map((kind) => {
-    const ss = r.scans.filter((s) => s.kind === kind);
-    return { type: 'bar', orientation: 'h', y: ss.map(() => kind), x: ss.map((s) => s.duration_s / scale), base: ss.map((s) => s.start_t / scale), width: 0.6,
-      marker: { color: COLORS[kind], line: { width: 0 } }, name: kind, showlegend: false,
-      customdata: ss.map((s) => [s.label, s.duration_source, s.id]),
-      hovertemplate: '%{customdata[0]}<br>%{x:.5g} ' + unit + '<br>%{customdata[1]}<br>Click scan to Analyze<extra></extra>' };
-  });
-  const short = r.scans.filter((s) => s.duration_s < r.duration_s / 1000);
-  const ticks = short.map((s) => ({ type: 'scatter', mode: 'markers', x: [s.end_t / scale], y: [s.kind], marker: { symbol: 'line-ns', size: 8, color: COLORS[s.kind], line: { width: 1 } },
-    name: 'Short scan completion tick', showlegend: false, meta: { source: r.source, scanId: s.id }, hovertemplate: `${s.label}<br>Completion ${fmt(s.end_t)} s<br>Interval ${fmt(s.duration_s)} s<extra></extra>` }));
-  const events = { type: 'scatter', mode: 'markers', x: r.events.map((e) => e.t / scale), y: r.events.map(() => 'events'), marker: { symbol: 'diamond', size: 8, color: '#111111' }, name: 'Events', text: r.events.map((e) => `${e.type}: ${e.message}`), hovertemplate: '%{text}<br>%{x:.5g} ' + unit + '<extra></extra>' };
-  // Each bar point has its own scan ID (unlike whole-raster traces).
-  const el = plot('search timeline', [...bands, ...ticks, events], layout(`${r.run_id}: what the search did when`, { barmode: 'overlay', xaxis: { title: { text: `Elapsed time (${unit})` }, range: [0, 1.012 * Math.max(1, r.duration_s / scale)], showgrid: true, gridcolor: '#e1e0d9' }, yaxis: { type: 'category', categoryorder: 'array', categoryarray: [...kinds, 'events'], automargin: true } }), 420);
-  const active = Object.entries(r.activity_seconds).filter(([k, v]) => v > 0);
-  return h('div', {}, el, note(`${r.scans.some((s) => s.duration_source !== 'L.diag.seconds') ? 'The log gives when each scan finished. Scans without a recorded duration are drawn from the end of the scan before, so their bars include moving and deciding. ' : 'Bars are the recorded duration of each scan. '}“Unassigned” is time that belongs to no scan. Scans too short to see are drawn as ticks. Click a bar to open the scan.`),
-    plot('time by activity', [{ type: 'bar', x: active.map(([k]) => k), y: active.map(([k, v]) => v / scale), marker: { color: active.map(([k]) => COLORS[k] || '#b9b7ae') }, text: active.map(([k, v]) => `${fmt(v / scale, 3)} ${unit}`), textposition: 'outside', cliponaxis: false, hovertemplate: '%{x}: %{y:.5g} ' + unit + '<extra></extra>' }],
-      layout('Time spent on each step', { xaxis: { title: { text: 'Step' } }, yaxis: { title: { text: `Time (${unit})` }, gridcolor: '#e1e0d9' } }), 280),
-    table(['Elapsed (s)', 'Decision / event', 'Message'], r.events.map((e) => [fmt(e.t), e.type, e.message])), scanTable(r));
-}
-function zTags() { return [...new Set(ST.pursuitData.filter((m) => m.scan.type === 'z').map((m) => m.scan.label.split('_Z')[1]?.split('_')[0] || m.scan.label))]; }
-function zLabel(m) { return m.scan.label.split('_Z')[1]?.split('_')[0] || m.scan.label; }
-function xyPanel(kind, id, assign) {
-  const options = ST.pursuitData.filter((m) => kind === 'refine' ? m.scan.kind === 'refine' : ['fine', 'repeat', 'confirm', 'patch'].includes(m.scan.kind));
-  const m = options.find((m) => m.scan.id === id) || options.at(-1);
-  if (!options.length) return h('div', { style: 'flex:0 1 200px' }, note(`No ${kind} scan`));
-  return h('div', { class: 'af-panel' }, select(options.map((m) => [m.scan.id, m.scan.label]), m?.scan.id || '', (v) => { assign(v); emit(); }),
-    !m?.values ? note(m?.unavailable || `No ${kind} scan`) : plot(`${kind} pursuit map`, [heatmap(m, ST.source), ...contourTraces(m, ST.run), ...loggedRing(ST.pursuit?.particle?.position)],
-      layout(`${m.scan.label}`, { coloraxis: { ...range([m]), colorbar: { title: { text: scaleTitle(m) }, thickness: 10 } }, showlegend: false, xaxis: { ...layout('').xaxis, nticks: 5, title: { text: `${m.axes[0]} (µm)` } }, yaxis: { ...layout('').yaxis, title: { text: `${m.axes[1]} (µm)` } } }), 350),
-    note(m?.metric_label || ''), m?.scan ? button('Open scan in Analyze', () => openScan(ST.source, m.scan.id), !m.scan.path || m.scan.evidence_unavailable) : null);
-}
-// The position AutoFind logged for a particle, on an x/y map.
-const loggedRing = (pos) => pos?.length >= 2 ? [{ type: 'scatter', mode: 'markers', x: [pos[0]], y: [pos[1]], marker: { symbol: 'circle-open', size: 16, color: '#d03b3b', line: { width: 2 } }, hovertemplate: 'Logged position<br>%{x:.4f}, %{y:.4f} µm<extra></extra>' }] : [];
-function zPanel(height = 350) {
-  if (!zTags().length) return h('div', { style: 'flex:0 1 200px' }, note('No z scan was recorded for this candidate (the pursuit ended before a z search).'));
-  const z = ST.pursuitData.filter((m) => m.scan.type === 'z' && zLabel(m) === ST.ztag && m.values);
-  const zseries = z.map((m) => ({ type: 'scatter', mode: 'lines+markers', x: m.z, y: m.values, name: m.scan.label, meta: { source: ST.source, scanId: m.scan.id }, marker: { size: 7, symbol: m.scan.label.includes('_rev') ? 'square' : 'circle' },
-    line: { width: 2, dash: m.scan.label.includes('_rev') ? 'dash' : m.scan.label.includes('fine') ? 'dot' : 'solid', color: m.scan.label.includes('_rev') ? PALETTE[1] : PALETTE[0] }, hovertemplate: `${m.scan.label}<br>z %{x:.6g} µm<br>%{y:.6g}<extra></extra>` }));
-  const at = ST.pursuit?.particle?.position?.[2];
-  const zMark = Number.isFinite(at) ? [{ type: 'line', x0: at, x1: at, yref: 'paper', y0: 0, y1: 1, line: { color: '#d03b3b', width: 1, dash: 'dot' } }] : [];
-  return h('div', { class: 'af-panel' }, select(zTags().map((t) => [t, `Z search ${t}: all passes`]), ST.ztag, (v) => { ST.ztag = v; emit(); }),
-    zseries.length ? plot('pursuit z passes', zseries, layout(z.length > 1 ? 'z passes (no sign flip)' : z[0].scan.label, { xaxis: { title: { text: 'z (µm); lower z = stage higher' }, exponentformat: 'none', tickformat: '.6~g', hoverformat: '.7g' }, yaxis: { title: { text: `${quantity(z[0]).name} (${quantity(z[0]).unit})` }, gridcolor: '#e1e0d9' }, hovermode: 'x unified', showlegend: z.length > 1, margin: { l: 62, r: 15, b: z.length > 1 ? 105 : 65, t: 55 }, legend: { orientation: 'h', y: -0.38, font: { size: 9 } }, shapes: zMark }), height) : note('This z search has no readable scans.'), zseries.length ? note(z[0]?.metric_label || '') : null);
-}
-// Particles: every logged particle with its exact stage position, a MATLAB move command, and its plots on one screen.
-const um4 = (v) => typeof v === 'number' && Number.isFinite(v) ? v.toFixed(4) : 'NaN';
-const samePos = (a, b) => a?.length >= 3 && b?.length >= 3 && a.slice(0, 3).every((v, i) => Math.abs(v - b[i]) < 1e-9);
-// best = last fine/repeat x/y scan (what the definitive call used), else last refine/confirm/patch; z = every pass of the last z search.
-function particleRows(run) {
-  return (run?.particles || []).map((p, i) => {
-    const pursuit = run.pursuits.find((g) => samePos(g.particle?.position, p.position));
-    const seq = pursuit ? run.scans.filter((s) => pursuit.scan_ids.includes(s.id) && !s.evidence_unavailable) : [];
-    const xy = (kinds) => seq.filter((s) => s.type !== 'z' && kinds.includes(s.kind)).at(-1);
-    const zs = seq.filter((s) => s.type === 'z'), tag = (s) => s.label.split('_Z')[1]?.split('_')[0] || s.label;
-    const last = zs.at(-1);
-    return { i, p, pursuit, best: xy(['fine', 'repeat']) || xy(['refine']) || xy(['confirm', 'patch']), z: last ? zs.filter((s) => tag(s) === tag(last)) : [] };
-  });
-}
-// Same order as autoFindStageAcq moveTo: z first if the target z is higher than now, then x, y, then z.
-// Unlike moveTo there is no zLimits guard, so the panel says to check z before running it.
-function moveCommand(pos) {
-  const [x, y, z] = pos.slice(0, 3).map(um4);
-  return `t = [${x} ${y} ${z}]; zi = strcmpi(ex.PIstage.axisSum(:,1),'z'); if t(3) >= ex.PIstage.axisSum{zi,2}, ex.PIstage = absoluteMove(ex.PIstage,'z',t(3)); end; `
-    + `ex.PIstage = absoluteMove(ex.PIstage,'x',t(1)); ex.PIstage = absoluteMove(ex.PIstage,'y',t(2)); ex.PIstage = absoluteMove(ex.PIstage,'z',t(3));`;
-}
-const compact = (extra) => layout('', { margin: { l: 46, r: 8, b: 36, t: 8 }, showlegend: false, font: { family: 'Arial, sans-serif', size: 10, color: '#111111' }, ...extra });
-// Why a particle did not count toward the number wanted; an empty reason is saved as an empty array.
-const countWhy = (p) => (typeof p.countWhy === 'string' ? p.countWhy.replace(/p\.peakCounts/, 'the wanted range') : '');
-function particleCard(r) {
-  const p = r.p, pos = p.position, src = ST.source;
-  const best = r.best && scanCache.get(scanKey(src, ST.mode, r.best.id));
-  const zs = r.z.map((s) => scanCache.get(scanKey(src, zMode(s), s.id))).filter((m) => m?.values);
-  const peak = best?.values ? Math.max(...best.values.flat().filter((v) => v !== null && Number.isFinite(v))) : null;
-  const xyPlot = !r.best ? note('No x/y scan linked to this particle.') : !best ? note('Loading…') : !best.values ? note(best.unavailable || 'Scan unavailable')
-    : plot(`particle ${r.i} xy`, [heatmap(best, src), ...loggedRing(pos)], compact({ coloraxis: { ...range([best]), colorbar: { thickness: 8, len: 0.9, tickfont: { size: 9 } } },
-      xaxis: { ...layout('').xaxis, title: { text: 'x (µm)', standoff: 2 } }, yaxis: { ...layout('').yaxis, title: { text: 'y (µm)', standoff: 2 } }, uirevision: `${src}:${r.i}:xy` }), 230);
-  const zPlot = !r.z.length ? note('No z search recorded.') : !zs.length ? note('Loading…')
-    : plot(`particle ${r.i} z`, [...zs.map((m) => ({ type: 'scatter', mode: 'lines+markers', x: m.z, y: m.values, name: m.scan.label, marker: { size: 4 },
-      line: { width: 1.5, dash: m.scan.label.includes('_rev') ? 'dash' : 'solid', color: m.scan.label.includes('_rev') ? PALETTE[1] : PALETTE[0] }, hovertemplate: `${m.scan.label}<br>z %{x:.4f} µm<br>%{y:.4g}<extra></extra>` })),
-      { type: 'scatter', mode: 'lines', x: [pos[2], pos[2]], y: [0, Math.max(...zs.flatMap((m) => m.values.filter(Number.isFinite)))], line: { color: '#d03b3b', width: 1, dash: 'dot' }, hoverinfo: 'skip' }],
-      compact({ xaxis: { title: { text: 'z (µm)', standoff: 2 }, exponentformat: 'none', tickformat: '.6~g' }, yaxis: { gridcolor: '#e1e0d9' }, hovermode: 'x unified' }), 230);
-  const status = p.definitive ? ['definitive', 'PASS'] : ['not definitive', 'WARN'];
-  return h('div', { class: 'card', style: 'padding:12px;min-width:0' },
-    h('div', { class: 'row', style: 'justify-content:space-between;gap:6px' },
-      h('span', { style: 'font-weight:600' }, `Particle ${r.i + 1} `, h('span', { class: 'dim', style: 'font-weight:400' }, r.pursuit?.id || 'unlinked')),
-      h('span', { class: `pill ${status[1]}` }, status[0])),
-    h('div', { style: 'display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:6px;margin:9px 0;background:white;border-radius:8px;overflow:hidden' },
-      h('div', { style: 'min-width:0' }, xyPlot), h('div', { style: 'min-width:0' }, zPlot)),
-    h('div', { style: 'font-family:var(--mono, monospace);font-size:12px;user-select:all' }, `(${pos.slice(0, 3).map(um4).join(', ')}) µm`),
-    h('div', { class: 'dim', style: 'font-size:11px;margin-top:2px' }, `peak ${peak === null ? '?' : fmt(peak)} · contrast ${fmt(p.ratio)}x · z FWHM ${fmt(p.zFWHM)} µm${r.best ? ` · ${r.best.label}` : ''}`),
-    Number.isFinite(p.counts) || countWhy(p) ? h('div', { class: 'dim', style: 'font-size:11px', title: 'Above background at focus, as the search measured it' }, [Number.isFinite(p.counts) ? `${Math.round(p.counts).toLocaleString('en-US')} counts/s above background` : '', p.counted === undefined ? '' : p.counted ? 'counted' : `not counted: ${countWhy(p) || 'no reason logged'}`].filter(Boolean).join(' · ')) : null,
-    h('div', { class: 'row', style: 'gap:5px;margin-top:8px' },
-      button('Copy move', () => copyText(moveCommand(pos), `Move command for particle ${r.i + 1} copied`)),
-      button('Explore', () => exploreParticle(r.pursuit.id), !r.pursuit),
-      button('Analyze', () => openScan(src, r.best.id), !r.best?.path)));
-}
-function particlesView() {
-  const rows = particleRows(ST.run);
-  if (!rows.length) return note('This run found no particle. The Map and Candidates views show what was rejected and why.');
-  const tsv = [['particle', 'pursuit', 'definitive', 'x_um', 'y_um', 'z_um', 'ratio', 'sigma', 'zFWHM_um', 'counts_per_s'].join('\t'),
-    ...rows.map((r) => [r.i + 1, r.pursuit?.id || '', r.p.definitive ? 1 : 0, ...r.p.position.slice(0, 3).map(um4), r.p.ratio, r.p.sigma, r.p.zFWHM, r.p.counts ?? ''].join('\t'))].join('\n');
-  const label = rows.map((r) => r.best && scanCache.get(scanKey(ST.source, ST.mode, r.best.id))?.metric_label).find(Boolean);
-  return h('div', {},
-    h('div', { class: 'row', style: 'gap:8px;margin:4px 0 8px;flex-wrap:wrap' }, h('h3', { style: 'margin:0' }, `${rows.length} particle${rows.length === 1 ? '' : 's'}`),
-      button('Copy all coordinates (TSV)', () => copyText(tsv, 'Particle coordinates copied')), h('span', { class: 'dim', style: 'font-size:11px' }, label ? `Plots: ${label}; red ring / dotted line = logged position.` : '')),
-    h('div', { style: 'display:grid;grid-template-columns:repeat(auto-fill,minmax(460px,1fr));gap:10px' }, rows.map(particleCard)),
-    note('Positions are absolute stage positions (µm) as the search logged them. Copy move gives a MATLAB command that needs ex in the workspace; it does not check the z limits, so check z first. Explore opens all scans of that candidate.'));
-}
-function pursuitView() {
-  const p = ST.pursuit;
-  const list = ST.run.pursuits, at = list.findIndex((g) => g.id === p?.id);
-  const where = (g) => g.center ? ` · (${g.center.map((v) => v.toFixed(2)).join(', ')}) µm` : '';
-  const go = (id) => action('Loading candidate', () => choosePursuit(id));
-  const step = (d, text, title) => h('button', { class: 'btn sm', title, 'aria-label': title, disabled: at < 0 || !list[at + d], onclick: () => go(list[at + d].id) }, text);
-  const chooser = h('div', { class: 'row', style: 'gap:6px' }, step(-1, '‹', 'Previous candidate'),
-    select(list.map((g) => [g.id, `${g.id}: ${g.verdict}${where(g)}`]), p?.id || '', go, { style: 'max-width:560px', 'aria-label': 'Candidate' }),
-    step(1, '›', 'Next candidate'), h('span', { class: 'dim', style: 'font-size:11px' }, at >= 0 ? `${at + 1} of ${list.length}` : ''));
-  if (!p) return h('div', {}, chooser, note('No pursued candidate available. Recomputed coarse candidates are shown on the map.'));
-  return h('div', {}, chooser, h('h3', { style: 'margin:10px 0 0' }, `${p.id} — ${p.verdict}`), note(p.reason),
-    note(p.bleaching === null ? 'No particle-level bleaching flag saved. Logged z-pass bleaching messages, if present, are shown below; no new bleaching diagnosis is inferred.' : `Particle bleaching flag in log: ${p.bleaching ? 'true' : 'false'}.`),
-    h('div', { style: 'display:flex;gap:12px;flex-wrap:wrap' },
-      xyPanel('refine', ST.refine, (v) => { ST.refine = v; }), zPanel(), xyPanel('fine / repeat', ST.fine, (v) => { ST.fine = v; })),
-    plot('pursuit ratio history', [{ type: 'scatter', mode: 'lines+markers', x: p.ratios.map((r) => r.t), y: p.ratios.map((r) => r.ratio), marker: { color: PALETTE[0], size: 8 }, line: { color: PALETTE[0], width: 2 }, text: p.ratios.map((r) => r.source), hovertemplate: '%{text}<br>%{x:.5g} s<br>ratio %{y:.5g}x<extra></extra>' }],
-      layout('Blob contrast versus time (rounded message values if exact history absent)', { xaxis: { title: { text: 'Elapsed time (s)' } }, yaxis: { title: { text: 'Blob contrast (dimensionless)' }, gridcolor: '#e1e0d9' }, hovermode: 'x unified' }), 310),
-    (p.bleaching_events || []).length ? plot('logged z-pass bleaching events', [{ type: 'scatter', mode: 'markers', x: p.bleaching_events.map((e) => e.t), y: p.bleaching_events.map(() => 'logged z-pass bleaching'), marker: { color: PALETTE[1], symbol: 'triangle-down', size: 10 }, text: p.bleaching_events.map((e) => e.message), hovertemplate: '%{text}<br>%{x:.5g} s<extra></extra>' }],
-      layout('Bleaching evidence: event times only (not blob contrast)', { xaxis: { title: { text: 'Elapsed time (s)' } }, yaxis: { type: 'category', automargin: true } }), 190) : null,
-    note(p.ratio_note), table(['Elapsed (s)', 'Blob contrast', 'Source'], p.ratios.map((r) => [fmt(r.t), fmt(r.ratio), r.source])),
-    table(['Elapsed (s)', 'Event', 'Verdict / evidence'], p.events.map((e) => [fmt(e.t), e.type, e.message])), scanTable(ST.run, p.scans));
-}
-// Every setting the search ran with, from its log. Units and meanings for the ones that are not self-explanatory.
-const SETTING_NOTES = { nParticles: 'particles wanted', tileSize: 'µm, side of a coarse tile', coarseStep: 'µm between coarse points', fineStep: 'µm', finePatch: 'µm', xyLimits: 'µm, stage range allowed', zRange: 'µm from the start z',
-  strongRatio: '× background: pursued at once', strongSigma: 'noise units: pursued at once', weakRatio: '× background: checked again first', weakSigma: 'noise units: checked again first', jumpDistance: 'µm to the next area', tilesPerRegion: 'empty tiles before a jump',
-  maxTiles: 'tiles', maxCoarseStep: 'µm', maxTileSize: 'µm', maxParticleSize: 'µm; larger is an area, not a particle', compactSize: 'µm', diffuseRatio: '× background needed by a wider spot', maxRefineHalf: 'µm', minStep: 'µm', spotFWHM: 'µm', zHalfWidth: 'µm', zStep: 'µm', peakCounts: 'counts/s wanted at focus' };
-const settingText = (v) => (v === null || v === undefined ? '–' : typeof v === 'object' ? JSON.stringify(v) : String(v));
-function settingsBox(run) {
-  const rows = Object.entries(run.params || {});
-  return rows.length && ST.view !== 'compare' ? h('details', { class: 'af-notes', open: !!ST.settingsOpen, ontoggle: (e) => { ST.settingsOpen = e.target.open; } }, h('summary', { class: 'dim', style: 'cursor:pointer;margin:6px 0' }, `Search settings (${rows.length})`),
-    h('div', { style: 'display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:2px 18px;font-size:12px;margin-bottom:8px' }, rows.map(([k, v]) => h('div', { style: 'overflow-wrap:anywhere' }, h('span', { class: 'dim' }, `${k} `), h('span', { class: 'mono' }, settingText(v)), SETTING_NOTES[k] ? h('span', { class: 'dim' }, ` ${SETTING_NOTES[k]}`) : null)))) : null;
-}
-function logBox(run) {
-  if (!run.has_console || ST.view === 'compare') return null;
-  if (ST.log?.source !== run.source) ST.log = { source: run.source, open: !!ST.log?.open };
-  const st = ST.log;
-  if (st.open && !st.data && !st.loading && !st.error) {
-    st.loading = true;
-    call('autofind_log', { source: run.source }, { quiet: true }).then((r) => { st.data = r; }, (e) => { st.error = e.message; }).finally(() => { st.loading = false; emit(); });
-  }
-  return h('details', { class: 'af-notes', open: st.open, ontoggle: (e) => { if (e.target.open !== st.open) { st.open = e.target.open; emit(); } } }, h('summary', { class: 'dim', style: 'cursor:pointer;margin:6px 0' }, 'Run log (MATLAB console)'),
-    !st.open ? null : st.error ? note(st.error) : !st.data ? note('Reading…') : h('div', { style: 'margin-bottom:8px' }, h('button', { class: 'btn sm', style: 'margin-bottom:6px', onclick: () => copyText(st.data.text, 'Run log copied') }, 'Copy'), h('pre', { class: 'runlog', tabindex: 0 }, st.data.short)));
-}
-// Settings that are not the same in every run compared: [name, value per run].
-export function differingSettings(runs) {
-  const names = [...new Set(runs.flatMap((r) => Object.keys(r.params || {})))];
-  return names.map((k) => [k, runs.map((r) => settingText(r.params?.[k]))]).filter(([, v]) => new Set(v).size > 1);
-}
-function compareView() {
-  const runs = ST.compare, subset = runs.slice(0, 3), traces = [], axes = {};
-  const allMaps = subset.flatMap((r) => mapsOf(r.source)).filter((m) => m.values);
-  const xs = allMaps.flatMap((m) => m.x_edges), ys = allMaps.flatMap((m) => m.y_edges);
-  for (const r of subset) { xs.push(...r.visits.map((v) => v.x)); ys.push(...r.visits.map((v) => v.y)); }
-  const bounds = (v) => v.length ? finiteExtent(v, [0, 1]) : [0, 1];
-  subset.forEach((r) => {
-    const i = ST.colors.get(r.source) || 0, maps = mapsOf(r.source).filter((m) => m.values), axis = `coloraxis${i === 0 ? '' : i + 1}`;
-    axes[axis] = { ...range(maps), colorscale: [[0, 'white'], [1, PALETTE[i]]], showscale: false };
-    traces.push(...maps.map((m) => heatmap(m, r.source, { coloraxis: axis, opacity: 0.45 })));
-    traces.push({ type: 'scatter', mode: 'lines+markers', x: r.visits.map((v) => v.x), y: r.visits.map((v) => v.y), name: r.run_id,
-      marker: { color: PALETTE[i], size: 7, symbol: ['circle', 'square', 'triangle-up'][i] }, line: { color: PALETTE[i], width: 2, dash: ['solid', 'dash', 'dashdot'][i] }, hovertemplate: `${r.run_id}<br>%{x:.6g}, %{y:.6g} µm<extra></extra>` });
-  });
-  return h('div', {}, note('Check runs in the left list, then Build comparison. Overlay shows the first three selected runs, in shared absolute coordinates with independent colour ranges. Transparent rasters compare geometry, not calibrated brightness. Select fewer runs for unambiguous overlay; exports facet larger selections in groups of three.'),
-    button('Build comparison', () => buildCompare(), !ST.selected.length),
-    allMaps.length ? plot('multi-run comparison', traces, layout('Shared absolute stage coordinates — no alignment or interpolation', { ...axes,
-      xaxis: { ...layout('').xaxis, range: bounds(xs), autorange: false }, yaxis: { ...layout('').yaxis, range: bounds(ys), autorange: false } }), 600) : note('No available overlay rasters loaded; build comparison or select a run with acquired data.'),
-    table(['Run', 'Duration (s)', 'Tiles', 'Scans', 'Candidate detections*', 'Pursued', 'Particles / definitive', 'Stop reason', 'Key parameters'], runs.map((r) => {
-      const s = r.summary, p = r.params;
-      return [button(r.run_id, () => chooseRun(r.source)), fmt(s.duration_s), s.tiles, s.scans, s.candidate_detections ?? 'unavailable', s.pursued, `${s.particles} / ${s.definitive}`, s.stop_reason,
-        `detectors ${numArray(p.detectors).join(',') || '?'} / ${p.detectorCombine || '?'}; coarse ${p.coarseStep ?? '?'} µm; tile ${p.tileSize ?? '?'} µm; weak ${p.weakRatio ?? '?'}x; strong ${p.strongRatio ?? '?'}x; maxTiles ${p.maxTiles ?? '?'}`];
-    })), note('*Summed event candidate detections, not necessarily unique candidates. Coordinate-frame equality is assumed from recorded stage axes; no physical registration is inferred.'),
-    ...(runs.length > 1 ? [h('h3', { style: 'margin:12px 0 4px' }, 'Settings that differ'), ((d) => (d.length ? table(['Setting', ...runs.map((r) => r.run_id)], d.map(([k, v]) => [k, ...v])) : note('These runs used the same settings.')))(differingSettings(runs))] : []),
-    ...runs.map((r) => h('details', {}, h('summary', {}, `${r.run_id}: all logged parameters / warnings`), h('pre', { style: 'white-space:pre-wrap' }, JSON.stringify(r.params, null, 2)), ...r.warnings.map(note))));
+const step = (by) => { const run = ST.run, ends = run.scans.map((s) => s.end_t), now = ST.until ?? Infinity, next = by > 0 ? ends.find((t) => t > now + 1e-6) : ends.filter((t) => t < now - 1e-6).at(-1); ST.until = next ?? (by > 0 ? null : ends[0]); emit(); };
+const stop = () => { clearInterval(playing); playing = 0; };
+function play() {
+  if (playing) { stop(); emit(); return; }
+  const run = ST.run, ends = run.scans.map((s) => s.end_t); let i = ST.until === null ? 0 : ends.findIndex((t) => t > ST.until);
+  playing = setInterval(() => { const el = document.querySelector('.a-band'); if (S.view !== 'autofind' || ST.run !== run || !el || i >= ends.length || i < 0) { stop(); ST.until = null; emit(); return; } ST.until = ends[i++]; light(el, run); }, Math.max(60, Math.min(260, 12000 / ends.length)));
+  ST.until = 0; emit();
 }
 
-export function renderAutoFind(root) {
-  if (!ST.root) ST.root = S.library.folder || '';
-  const runCard = (r) => h('div', { class: `af-run ${r.source === ST.source ? 'on' : ''}`, title: `Ended: ${r.stop_reason}`, onclick: () => action(r.run_id, () => chooseRun(r.source)) },
-    h('input', { type: 'checkbox', checked: ST.selected.includes(r.source), title: 'Include in Compare runs', 'aria-label': `Compare ${r.run_id}`, onclick: (e) => e.stopPropagation(), onchange: (e) => {
-      if (e.target.checked && ST.selected.length >= 24) { e.target.checked = false; toast('Select up to 24 runs.'); return; }
-      ST.selected = e.target.checked ? [...ST.selected, r.source] : ST.selected.filter((p) => p !== r.source); emit();
-    } }),
-    h('div', { style: 'min-width:0;flex:1' },
-      h('div', { class: 'row', style: 'gap:6px' }, h('div', { class: 'fname ellip', style: 'flex:1;min-width:0', role: 'button', tabindex: 0, onkeydown: (e) => { if (e.key === 'Enter') action(r.run_id, () => chooseRun(r.source)); } }, r.run_id),
-        r.particles ? h('span', { class: `pill ${r.definitive ? 'PASS' : ''}`, title: `${plural(r.particles, 'particle')} in the log, ${r.definitive} definitive` }, `${r.definitive || r.particles} found`) : null),
-      r.name && r.name !== r.run_id ? h('div', { class: 'note' }, r.name) : null,
-      h('div', { class: 'note' }, [startedText(r), runLength(r.duration_s), r.has_log ? '' : 'no log'].filter(Boolean).join(' · ')),
-      h('div', { class: 'note' }, `${plural(r.scans, 'scan')} · ${plural(r.tiles, 'tile')}`)));
-  const left = h('aside', { class: 'library af-side' },
-    field('Run folder, or a folder of runs', tailInput(textInput(ST.root, (v) => { ST.root = v; }, 'Run folder or parent'))), // no re-render here: it would swallow the click on Find runs
-    h('div', { class: 'row', style: 'gap:6px' }, button('Browse', browseRoot), button('Find runs', discover), ST.runs.length ? button('Refresh', refresh) : null),
-    ST.busy ? h('div', { class: 'row busy' }, h('span', { class: 'spinner' }), ST.busy) : ST.progress ? h('div', { class: 'note' }, ST.progress) : null, ...ST.errors.map(note),
-    ST.runs.length ? h('div', { class: 'lbl' }, `Runs (${ST.runs.length})${ST.selected.length ? ` · ${ST.selected.length} ticked for comparison` : ''}`) : null,
-    ...ST.runs.map(runCard),
-    ST.runs.length ? h('div', { class: 'note' }, 'Newest first. Each log is its own run, even when several share a folder.') : null);
-  if (!ST.run) {
-    mount(root, left, h('main', { class: 'main' }, startPanel('Review an AutoFind search',
-      'Replays what a particle search did from its saved log and scans: where it looked, what it chased, and which particles it kept.',
-      ['Point the box on the left at an AutoFind run folder, or at a folder that holds several runs.', 'Press Find runs. This only reads the logs; scans load when you open a run.', 'Click a run to see its stitched map, particles, timeline and each candidate it pursued. Tick several to compare them.'],
-      ST.root.trim() ? h('button', { class: 'btn primary', disabled: !!ST.busy, title: ST.root, onclick: () => action('Finding runs', discover) }, `Find runs in ${basename(ST.root)}`) : null,
-      h('button', { class: 'btn', disabled: !!ST.busy, onclick: () => action('Browse', browseRoot) }, 'Choose another folder'),
-      ST.progress && !ST.runs.length && !ST.busy ? h('div', { class: 'note', style: 'color:var(--warn);flex-basis:100%' }, 'No AutoFind runs in that folder.') : null)));
-    return;
-  }
-  const main = h('main', { class: 'main', style: 'display:block' },
-    h('div', { class: 'row wrap', style: 'margin-bottom:8px' }, h('h1', {}, ST.run.run_id), h('span', { class: 'sp' }),
-      h('span', { class: 'note mono ellip path-tail', style: 'max-width:50%', title: ST.run.folder || ST.run.source }, h('bdi', {}, ST.run.folder || ST.run.source))),
-    h('div', { class: 'muted', style: 'margin:-2px 0 10px;font-size:12.5px' }, outcome(ST.run)),
-    h('div', { class: 'row wrap' }, seg([['map', 'Map'], ['particles', 'Particles'], ['timeline', 'Timeline'], ['pursuit', 'Candidates'], ['compare', 'Compare runs']], ST.view, (k) => action('Loading view', () => changeView(k))),
-      ...(ST.view === 'timeline' ? [] : [select(MODES, ST.mode, (v) => action('Metric', () => changeMode(v)), { style: 'width:165px', title: 'What the maps show. AutoFind metric: the detector or combination the search used, from its log. Line-normalized ratio: as computed by autoFindDetect.', 'aria-label': 'Map metric' }),
-      select(SCALES, ST.scale, (v) => { ST.scale = v; emit(); }, { style: 'width:165px', title: 'Colour scale. The last one matches autoFindLivePlot.', 'aria-label': 'Colour scale' }),
-      check('Contours', ST.contours, (v) => { ST.contours = v; emit(); }, { disabled: ST.mode !== 'ratio', title: ST.mode === 'ratio' ? 'Draw strongRatio / weakRatio contours' : 'Contours need the line-normalized ratio metric' })])),
-    // Provenance and caveats stay one click away instead of pushing the plot down.
-    h('div', { class: 'af-details' }, (() => {
-      const notes = ['Replotted saved evidence; positions µm, times s (or labelled min/h), detector units read from perSecond. Default colour is linear (raw values); "log10 max(v,1) (live)" matches autoFindLivePlot but blanks the background of dimensionless metrics (ratios near 1). No new particle/bleaching verdict is inferred.', ...(ST.run?.warnings || [])];
-      return h('details', { class: 'af-notes', open: !!ST.notesOpen, ontoggle: (e) => { ST.notesOpen = e.target.open; } },
-        h('summary', { class: 'dim', style: 'cursor:pointer;margin:6px 0' }, `Provenance & caveats (${notes.length})`), ...notes.map(note));
-    })(), settingsBox(ST.run), logBox(ST.run)),
-    ST.view === 'map' ? mapView() : ST.view === 'timeline' ? timelineView() : ST.view === 'pursuit' ? pursuitView() : ST.view === 'particles' ? particlesView() : compareView(),
-    h('div', { class: 'af-export', style: 'margin-top:14px' }, h('div', { style: 'font-weight:600' }, 'Export figure set'),
-      h('div', { class: 'row wrap' }, textInput(ST.exportDir, (v) => { ST.exportDir = v; },'Output folder (outside acquisition data)'),
-        button('Browse output', async () => { const p = await call('dialog', { kind: 'open_folder', title: 'Choose figure export directory', directory: ST.exportDir || '' }); if (p) ST.exportDir = p; }),
-        h('button', { class: 'btn sm primary', disabled: !ST.source, onclick: () => action('Export figure set', exportSet, { preempt: false }) }, 'Export figure set')),
-      h('div', { class: 'note' }, 'White backgrounds, 300 DPI, written to a new folder: maps, timeline, pursuit pages, comparison, CSV tables and a provenance file.'),
-      ST.exportResult ? note(`${ST.exportResult.pngs.length} PNGs written to ${ST.exportResult.directory}${ST.exportResult.errors.length ? `\n${ST.exportResult.errors.length} errors: ${ST.exportResult.errors.map((e) => (typeof e === 'string' ? e : JSON.stringify(e))).join('; ')}` : ''}`) : null));
-  mount(root, left, main);
+// ---------------------------------------------------------------- the card on top: the spot that is chosen
+function summary(run, p) {
+  const wanted = run.params?.nParticles;
+  if (!p) return h('section', { class: 'rc', role: 'status' }, big('Spots looked at', '0', '', ''), note('Nothing stood out from the background enough for a closer look.'));
+  const q = p.particle, why = q ? K.whyNot(q) : K.plain(p.pursuit?.reason), kind = q ? [K.classOf(q), K.classWhy(q)] : [];
+  const value = p.counts !== null ? [whole(p.counts), 'counts/s above background'] : Number.isFinite(p.ratio) ? [fmt(p.ratio, 3), '× background'] : ['–', 'no count rate saved'];
+  return h('section', { class: 'rc', role: 'status', 'aria-label': 'Chosen spot' },
+    big(p.id, value[0], '', value[1], { right: [h('span', { class: `a-state is-${p.state}` }, h('i'), K.WORDS[p.state])] }),
+    facts([p.at ? ['Position', h('button', { type: 'button', class: 'a-pos', title: 'Click to copy x, y and z in µm', onclick: () => copyText(p.at.slice(0, 3).map(K.um4).join('\t'), 'Position copied') }, `${at(p.at.slice(0, 3))} µm`)] : null,
+      p.counts !== null && Number.isFinite(p.ratio) ? ['Peak', `${fmt(p.ratio, 3)} × background`] : null, Number.isFinite(q?.zFWHM) ? ['Width in z', `${fmt(q.zFWHM, 3)} µm`, 'FWHM of the last search for the focus'] : null, kind[0] ? ['Kind', kind[0], kind[1]] : null]),
+    why ? (q ? note(`Does not count towards the ${wanted ?? 'number'} wanted: ${why.charAt(0).toLowerCase()}${why.slice(1)}.`) : note(why)) : null,
+    row(p.best ? btn('Open in Analyze', () => K.openScan(p.best), { kind: 'main', disabled: !K.canOpen(p.best), title: p.best.file_name }) : null, q ? btn('Copy move', () => copyText(K.moveCommand(p.at), 'Move command copied. Check z before you run it.'), { title: 'A MATLAB command that sends the stage here (needs ex in the workspace).\nIt does not check the limits in z: look at z before you run it.' }) : null));
+}
+
+// ---------------------------------------------------------------- Spots
+function spotsTool(spots) {
+  const groups = [['all', 'All', spots], ['kept', 'Particles', spots.filter((p) => p.particle)], ['rest', 'Set aside', spots.filter((p) => !p.particle)]].filter((g, i) => !i || g[2].length), [, , mine] = groups.find(([k]) => k === showing) || groups[0];
+  if (!spots.length) return note('The search never took a closer look at anything.');
+  return [groups.length > 2 ? pick(groups.map(([k, name, l]) => [k, `${name} ${l.length}`]), groups.some(([k]) => k === showing) ? showing : 'all', (v) => { showing = v; emit(); }, { cls: 'wide', label: 'Spots shown' }) : null,
+    h('div', { class: 'a-spots', role: 'listbox', 'aria-label': 'Spots', onkeydown: (e) => { const by = { ArrowDown: 1, ArrowUp: -1 }[e.key]; if (!by) return; e.preventDefault(); const next = mine[mine.findIndex((p) => p.id === ST.spot) + by]; if (next) { choose(next.id); requestAnimationFrame(() => document.querySelector('.a-spots .on')?.focus()); } } },
+      mine.map((p) => h('button', { type: 'button', role: 'option', class: p.id === ST.spot ? 'on' : '', 'aria-selected': String(p.id === ST.spot), title: p.pursuit?.reason || '', onclick: () => choose(p.id), ondblclick: () => K.openScan(p.best) },
+        h('span', { class: 'a-pic' }, p.best?.path ? picture(p.best.path, 'spot') : icon('autofind', 18)), h('span', { class: 'a-what' }, h('b', {}, p.id), h('small', { class: `a-state is-${p.state}` }, h('i'), K.WORDS[p.state])),
+        h('span', { class: 'a-much' }, p.counts !== null ? h('b', {}, whole(p.counts)) : null, h('small', {}, p.counts !== null ? 'counts/s' : Number.isFinite(p.ratio) ? `${fmt(p.ratio, 2)} ×` : ''))))),
+    spots.some((p) => p.particle) ? row(btn('Copy all particles', K.copyParticles, { ic: 'copy', title: 'Position, count rate, width and kind of every particle, as a table to paste' })) : null];
+}
+
+// ---------------------------------------------------------------- Searches
+function sketch(source) {
+  const s = K.sketches.get(source); if (!s?.tiles.length) return h('span', { class: 'a-sketch' });
+  const xs = s.tiles.flatMap((t) => [t[0], t[1]]).concat(s.pins.map((p) => p[0])), ys = s.tiles.flatMap((t) => [t[2], t[3]]).concat(s.pins.map((p) => p[1])), x0 = Math.min(...xs), y1 = Math.max(...ys), w = Math.max(...xs) - x0 || 1, t = y1 - Math.min(...ys) || 1, k = Math.min(60 / w, 40 / t), X = (v) => ((60 - w * k) / 2 + (v - x0) * k + 3).toFixed(1), Y = (v) => ((40 - t * k) / 2 + (y1 - v) * k + 3).toFixed(1);
+  const el = h('span', { class: 'a-sketch', 'aria-hidden': 'true' });
+  el.innerHTML = `<svg viewBox="0 0 66 46"><g>${s.tiles.map(([a, b, c, d]) => `<rect x="${X(a)}" y="${Y(d)}" width="${((b - a) * k).toFixed(1)}" height="${((d - c) * k).toFixed(1)}"/>`).join('')}</g>${s.pins.toSorted((a) => (a[2] === 'sure' ? 1 : -1)).map(([x, y, st]) => `<circle class="is-${st}" cx="${X(x)}" cy="${Y(y)}" r="${st === 'sure' ? 2.6 : 1.4}"/>`).join('')}</svg>`;
+  return el;
+}
+function runsTool() {
+  return [h('div', { class: 'a-folder' }, h('button', { type: 'button', class: 't-folder', title: `${ST.root}\nClick to choose another folder`, onclick: K.browse }, icon('folder', 15), h('span', { class: 'ellip' }, basename(ST.root) || ST.root)), S.library.folder && S.library.folder !== ST.root ? btn('This folder', () => K.discover(S.library.folder), { title: S.library.folder }) : null),
+    h('div', { class: 'a-runs', role: 'listbox', 'aria-label': 'Searches' }, ST.runs.map((r) => { const on = r.source === ST.source && !ST.together, picked = ST.chosen.includes(r.source);
+      return h('div', { class: `${on ? 'on' : ''} ${picked ? 'is-picked' : ''}` }, h('button', { type: 'button', role: 'option', 'aria-selected': String(on), title: `${r.run_id}\n${r.name}`, onclick: () => { stop(); K.openRun(r.source); } }, sketch(r.source),
+        h('span', { class: 'a-what' }, h('b', {}, K.nameOfRun(r)), h('small', {}, [r.particles ? `${r.definitive || r.particles} ${r.definitive ? '' : 'uncertain '}found` : 'nothing found', K.long(r.duration_s)].join(' · ')), h('small', {}, [K.plural(r.tiles, 'tile'), K.plural(r.scans, 'scan'), r.has_log ? '' : 'no log'].filter(Boolean).join(' · ')))),
+      ST.runs.length > 1 ? iconBtn(picked ? 'check' : 'plus', picked ? 'Take out of the comparison' : 'Compare with others', () => { if (!ST.chosen.length && !picked && r.source !== ST.source) ST.chosen = [ST.source]; K.toggleChosen(r.source); }, { on: picked, size: 14 }) : null); })),
+    ST.busy ? note(`${ST.busy}…`) : null, ST.errors.length ? more('a-errors', `Could not be read (${ST.errors.length})`, ST.errors.map((e) => note(e))) : null];
+}
+
+// ---------------------------------------------------------------- Map
+const mark = (state) => h('span', { class: `a-pin is-${state}` });
+function mapTool(spots) {
+  const set = (patch) => { Object.assign(ST, patch); emit(); }, layer = (id, label, sign, title) => line(h('span', { class: 'a-layer' }, sign, label), toggle(!ST.hide[id], (v) => { ST.hide = { ...ST.hide, [id]: !v }; emit(); }, { label }), { title }), has = (s) => spots.filter((p) => p.state === s).length, share = K.coverage(K.mapsOf(ST.source));
+  return [line('Values', list(MODES, ST.mode, K.setMode, { label: 'Values', title: 'What the search used: the detector, or both taken together, as set in its log.\nTimes the background: every line divided by its own background, as the search does it.' })), line('Colours', list(SCALES, ST.scale, (v) => set({ scale: v }), { label: 'Colours' })),
+    ST.mode === 'ratio' ? switchLine('Lines at its limits', ST.contours, (v) => set({ contours: v }), { hint: 'Where a spot is worth a closer look' }) : null,
+    h('h3', { class: 'd-title' }, 'On the map'), ['sure', 'maybe', 'range', 'no', 'none'].filter(has).map((s) => layer(s, `${K.WORDS[s]}, ${has(s)}`, mark(s))),
+    layer('finds', 'Everything that stands out', mark('finds'), 'Found again here with the limits of the search. The log does not hold this list.'), layer('outlines', 'Outlines of the scans', mark('outline')), layer('path', 'Way from tile to tile', mark('path')), layer('ends', 'Start and end', mark('ends')),
+    note(`${P.quantity(K.mapsOf(ST.source)[0]).name}. Every pixel is drawn as it was measured, x and y to the same scale.${share !== null && share < 0.995 ? ` ${fmt(100 * share, 3)} % of the planned tiles was measured; the search leaves a tile early when it finds something.` : ''}`)];
+}
+
+// ---------------------------------------------------------------- Time
+function timeTool(run) {
+  const rows = Object.entries(run.activity_seconds || {}).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]), T = rows.reduce((s, [, v]) => s + v, 0) || 1, found = run.summary.definitive || 0, guess = run.scans.some((s) => s.duration_source !== 'L.diag.seconds');
+  return [h('div', { class: 'a-times' }, rows.map(([k, v]) => h('div', { style: `--series:${P.KIND_COLOR[k] || 'color-mix(in srgb, var(--ink) 22%, transparent)'}` }, h('b', {}, P.KIND_NAME[k] || k), h('span', {}, K.long(v)), h('em', {}, `${fmt(100 * v / T, 2)} %`), h('i', {}, h('u', { style: `width:${100 * v / rows[0][1]}%` }))))),
+    facts([['Whole search', K.long(run.duration_s)], ['Scans', run.scans.length], ['Tiles', run.summary.tiles], found ? ['Time for each particle', K.long(run.duration_s / found)] : null, run.candidate_detections == null ? null : ['Stood out', `${run.candidate_detections} times`, 'Counted over all tiles; one spot can count more than once']]),
+    guess ? note('Some scans do not say how long they took. They are drawn from the end of the scan before, so moving and deciding is in them.') : null];
+}
+
+// ---------------------------------------------------------------- Settings
+function settingsTool(run) {
+  const p = run.params || {}, known = new Set(K.SETTINGS.flatMap(([, l]) => l.map(([k]) => k))), rest = Object.keys(p).filter((k) => !known.has(k));
+  if (!Object.keys(p).length) return note('This search has no log, so its settings are not known.');
+  return [K.SETTINGS.map(([name, l]) => { const mine = l.filter(([k]) => p[k] !== undefined && p[k] !== null && p[k] !== ''); return mine.length ? part(name, facts(mine.map(([k, words, unit]) => [words, `${K.settingText(p[k])}${unit ? ` ${unit}` : ''}`, k]))) : null; }),
+    rest.length ? more('a-rest', `All other settings (${rest.length})`, table(null, rest.map((k) => [k, K.settingText(p[k])]), { cls: 'words' })) : null];
+}
+function differsTool() {
+  const runs = ST.loaded, d = K.differingSettings(runs);
+  return [h('div', { class: 'd-key a-key is-side' }, runs.map((r, i) => h('span', { style: `--series:${P.RUN_COLOR[i] || 'var(--mute)'}` }, h('i'), K.nameOfRun(r)))), d.length ? d.map(([k, v]) => { const [, words, unit] = K.SETTINGS.flatMap(([, l]) => l).find(([q]) => q === k) || [k, k]; return h('div', { class: 'a-differs', title: k }, h('b', {}, words), v.map((q, i) => h('span', { style: `--series:${P.RUN_COLOR[i] || 'var(--mute)'}` }, h('i'), `${q}${unit && q !== '–' ? ` ${unit}` : ''}`))); }) : note('These searches used the same settings.')];
+}
+
+// ---------------------------------------------------------------- Log
+function logTool(run) {
+  const [k, u] = K.timeScale(run.duration_s), then = (t) => { stop(); ST.until = t; emit(); }, log = run.has_console ? () => { const L = K.readLog(); return L.error ? note(L.error) : L.text === undefined ? note('Reading…') : [row(btn('Copy', () => copyText(L.text, 'Log copied'), { ic: 'copy' })), h('pre', { class: 'a-text', tabindex: 0 }, L.short)]; } : null;
+  return [run.events.length ? table([[u, 'Time in the search'], 'Decision'], run.events.map((e) => ({ cells: [fmt(e.t / k, 3), minus(String(e.message || e.type).replace(/\bum\b/g, 'µm'))], title: `${e.type}\nClick to see the map as it was then`, run: () => then(e.t), on: ST.until === e.t })), { cls: 'words a-events' }) : note('No decisions were saved.'),
+    more('a-scans', `Every scan (${run.scans.length})`, table([[u, 'Finished'], 'Scan', [' ', ''], ['s', 'Took']], run.scans.map((s) => ({ cells: [fmt(s.end_t / k, 3), s.label || s.file_name, s.evidence_unavailable ? h('small', {}, 'overwritten') : !s.path ? h('small', {}, 'missing') : s.logged ? '' : h('small', { title: 'Found in the folder' }, 'not in the log'), fmt(s.duration_s, 3)], title: K.canOpen(s) ? `${s.file_name}\nClick to open in Analyze` : '', run: K.canOpen(s) ? () => K.openScan(s) : null })), { cls: 'words' })),
+    log ? more('a-console', 'What MATLAB printed', log) : null];
+}
+function notesOf(run, maps, state) { return [...(run.warnings || []), ...new Set(maps.flatMap((m) => m.notes || [])), ...(state?.errors || []), run.error ? `The search ended with an error: ${run.error}` : '', run.simulated ? 'This search was simulated: no stage moved.' : ''].filter(Boolean); }
+
+// ---------------------------------------------------------------- Save
+function saveTool() {
+  return [line('Folder', h('button', { type: 'button', class: 't-folder', title: ST.exportDir || 'Choose a folder outside the measured data', onclick: K.chooseExportDir }, icon('folder', 15), h('span', { class: 'ellip' }, ST.exportDir ? basename(ST.exportDir) : 'Choose…'))),
+    row(doing(ST.together ? `Save ${ST.chosen.length} searches` : 'Save the pictures', ST.busy === 'Writing the pictures' && 'Writing…', K.exportAutoFind, { kind: 'main', title: 'Ctrl+S' })),
+    note('The map, the time line and every spot as white pictures with 300 DPI, the tables as CSV, and a file that says where it all comes from. They go into a new folder.'),
+    ST.exported ? [note(`${ST.exported.pngs.length} pictures are in ${basename(ST.exported.directory)}.`), ST.exported.errors.length ? ST.exported.errors.map((e) => note(typeof e === 'string' ? e : JSON.stringify(e))) : null] : null,
+    h('h3', { class: 'd-title' }, 'To paste'), row(btn('Particles', K.copyParticles, { ic: 'copy' }), btn('Map', () => copyPicture(map, 6.5, 5.5), { ic: 'copy' }), gap())];
+}
+
+// ---------------------------------------------------------------- below the map: what it saw at this spot
+function spotDock(dock, run, p) {
+  near ??= plotHost(); focus ??= plotHost(); ratio ??= plotHost();
+  const xy = p.scans.filter((s) => s.type !== 'z'), zs = p.scans.filter((s) => s.type === 'z'), s = xy.find((q) => q.id === ST.step) || p.best || xy.at(-1), tags = [...new Set(zs.map(K.focusTag))], passes = zs.filter((q) => K.focusTag(q) === ST.focus), g = p.pursuit;
+  const m = K.scanOf(s), seen = passes.map(K.scanOf).filter((q) => q?.values), why = (d) => h('div', { class: 'a-none' }, note(d ? d.unavailable || 'Nothing was measured here.' : 'Reading…')), copy = (el, w) => iconBtn('copy', 'Copy the picture', () => copyPicture(el, w, 4));
+  const choice = (all, value, name, run2) => (all.length > 1 ? (all.length < 4 ? pick : list)(all.map((q) => [q, name(q)]), value, run2, { label: 'Scan' }) : h('b', {}, all.length ? name(all[0]) : ''));
+  pageDock(dock, 'autofind', [
+    s ? ['near', choice(xy.map((q) => q.id), s.id, (id) => K.stepName(xy.find((q) => q.id === id)), (id) => { ST.step = id; emit(); }), m?.values ? h('section', { class: 'plotcard' }, near) : why(m), { right: [iconBtn('analyze', 'Open this scan in Analyze', () => K.openScan(s), { disabled: !K.canOpen(s) }), copy(near, 5)] }] : null,
+    tags.length ? ['focus', choice(tags, ST.focus, (t) => `Focus ${t}`, (t) => { ST.focus = t; emit(); }), seen.length ? h('section', { class: 'plotcard' }, focus) : why(passes.length ? K.scanOf(passes[0]) : null), { right: [iconBtn('analyze', 'Open this scan in Analyze', () => K.openScan(passes.at(-1)), { disabled: !K.canOpen(passes.at(-1)) }), copy(focus, 6)] }] : null,
+    g?.ratios?.length > 1 ? ['ratio', 'Peak over time', h('section', { class: 'plotcard' }, ratio), { right: copy(ratio, 6) }] : null]);
+  const pos = p.particle?.position;
+  if (m?.values) drawPlot(near, P.nearFigure(m, pos, run), { view: `${ST.source}|${s.id}`, bottom: 34, top: 6, left: 50 });
+  if (seen.length) drawPlot(focus, P.focusFigure(seen, pos?.[2]), { view: `${ST.source}|${p.id}|${ST.focus}`, bottom: 36, top: 8, left: 50 });
+  if (g?.ratios?.length > 1) drawPlot(ratio, P.ratioFigure(g), { view: `${ST.source}|${p.id}`, bottom: 36, top: 8, left: 46 });
+}
+function togetherDock(dock) {
+  pageDock(dock, 'autofind-both', [['table', 'What each one did', table(['Search', 'Took', 'Tiles', 'Scans', 'Looked closer', 'Particles', 'Certain', 'Ended'], ST.loaded.map((r, i) => ({ cells: [h('span', { class: 'd-key' }, h('span', { style: `--series:${P.RUN_COLOR[i] || 'var(--faint)'}` }, h('i'), K.nameOfRun(r))), K.long(r.summary.duration_s), r.summary.tiles, r.summary.scans, r.summary.pursued, r.summary.particles, r.summary.definitive, K.ended(r.summary)], run: () => K.openRun(r.source), title: `${r.run_id}\nClick to open it` })), { cls: 'a-each' })]]);
+}
+
+// ---------------------------------------------------------------- nothing open yet
+function welcome(main, side, dock) {
+  const folder = ST.root || S.library.folder || '', looked = ST.looked !== null && !ST.busy;
+  main.replaceChildren(sheet({ title: 'AutoFind', body: nothing('See what a particle search did', 'Where it looked, what it looked at more closely, and which particles it kept, from its log and its scans.',
+    ST.busy ? note(`${ST.busy} in ${basename(folder)}…`) : null, looked && !ST.runs.length ? care(ST.errors[0] || `There is no search in ${basename(folder) || 'this folder'}.`) : null,
+    row(doing('Choose a folder…', false, K.browse, { kind: 'main', disabled: !!ST.busy, title: 'One search, or a folder that holds several' }), S.library.folder && S.library.folder !== ST.root && looked ? btn(`Look in ${basename(S.library.folder)}`, () => K.discover(S.library.folder)) : null, gap())) }));
+  dock.replaceChildren(); side.replaceChildren();
 }

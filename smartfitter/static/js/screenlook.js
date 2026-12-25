@@ -132,11 +132,13 @@ export function dressed(fig, { left = 46, right = 14, top = 12, bottom = 40 } = 
     hoverlabel: { bgcolor: dark() ? 'rgb(58,65,75)' : 'rgb(38,44,52)', bordercolor: 'rgba(0,0,0,0)', font: { family: SANS, size: 12, color: '#f2f4f6' }, align: 'left' } });
   for (const name of Object.keys(L)) if (/^[xy]axis\d*$/.test(name)) { const a = L[name];
     Object.assign(a, { showline: false, mirror: false, ticks: '', gridcolor: light, zerolinecolor: ink('--axis', .5), automargin: true, tickfont: { size: 11.5, color: quiet }, title: { ...a.title, text: plain(a.title?.text), font: { size: 12, color: quiet }, standoff: 8 } }); }
+  for (const name of Object.keys(L)) if (/^coloraxis\d*$/.test(name) && L[name].colorbar) { const b = L[name].colorbar; L[name].colorbar = { ...b, outlinewidth: 0, thickness: 9, ticks: '', tickfont: { size: 11.5, color: quiet }, title: { ...b.title, font: { size: 11.5, color: quiet } } }; }
   L.annotations = (L.annotations || []).map((a) => ({ ...a, ...(a.arrowcolor ? { arrowcolor: onCard(a.arrowcolor) } : {}), font: { ...a.font, color: onCard(a.font?.color) || quiet } }));
   L.shapes = (L.shapes || []).map((s) => ({ ...s, ...(s.fillcolor ? { fillcolor: onCard(s.fillcolor) } : {}), ...(s.line?.color ? { line: { ...s.line, color: onCard(s.line.color) } } : {}) }));
   const data = fig.data.map((src) => {
     const t = { ...src }, role = t.meta?.role, own = t.line?.color || (typeof t.marker?.color === 'string' ? t.marker.color : null), c = own ? onCard(own) : null;
     if (t.colorbar) t.colorbar = { ...t.colorbar, outlinewidth: 0, thickness: 9, ticks: '', tickfont: { size: 11.5, color: quiet }, title: { ...t.colorbar.title, font: { size: 11.5, color: quiet } } };
+    if (t.meta?.ring || t.meta?.pins) return t; // drawn on a map: made to be seen on any colour
     if (t.line) t.line = { ...t.line, color: c };
     if (t.marker) t.marker = { ...t.marker, color: Array.isArray(t.marker.color) ? t.marker.color.map(onCard) : c };
     if (t.fillcolor) t.fillcolor = onCard(t.fillcolor);
