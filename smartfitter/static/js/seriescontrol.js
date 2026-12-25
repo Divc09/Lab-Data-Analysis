@@ -157,7 +157,7 @@ export async function fitAllSeries(f, { robust } = {}) {
       catch (e) { toast(`Fit failed for ${o.info.name}: ${e.message}`, 'err'); }
     }
     const done = Object.values(count).reduce((a, b) => a + b, 0);
-    if (files.length > 1 && done) toast(`Fitted ${done} files: ${['PASS', 'WARN', 'FAIL'].filter((k) => count[k]).map((k) => `${count[k]} ${k}`).join(', ')}`, count.FAIL ? '' : 'ok');
+    if (files.length > 1 && done) toast(`Fitted ${done} runs${count.WARN || count.FAIL ? `: ${[[count.PASS, 'good'], [count.WARN, 'to check'], [count.FAIL, 'without a fit']].filter(([n]) => n).map(([n, w]) => `${n} ${w}`).join(', ')}` : ''}`, count.FAIL ? '' : 'ok');
   } finally { f.compareFitting = false; emit(); }
 }
 // v1 "Make primary": swap the primary with a compared file, keeping the comparison set and every per-file presentation

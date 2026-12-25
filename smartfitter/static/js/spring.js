@@ -52,11 +52,11 @@ export class Picture {
 }
 const themeListeners = new Set();
 let palette = null;
-export const forgetColours = () => { palette = null; };
-if (typeof MutationObserver !== 'undefined') new MutationObserver(() => { palette = null; themeListeners.forEach((fn) => fn()); }).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'data-look'] });
-export const onColours = (fn) => themeListeners.add(fn);
+// Everything drawn on a canvas looks its colours up again.
+export function recolour() { palette = null; themeListeners.forEach((fn) => fn()); }
+export const onColours = (fn) => { themeListeners.add(fn); return () => themeListeners.delete(fn); };
 export function colours() {
   if (palette) return palette;
   const css = getComputedStyle(document.documentElement), v = (n) => css.getPropertyValue(n).trim();
-  return (palette = { ink: v('--text'), mut: v('--text3'), grid: v('--line'), soft: v('--hover'), d1: v('--d1'), d2: v('--d2'), d3: v('--d3'), fit: v('--dfit'), note: v('--warn'), acc: v('--accent') });
+  return (palette = { ink: v('--ink'), mut: v('--mute'), grid: v('--rule'), soft: v('--soft'), d1: v('--d1'), d2: v('--d2'), d3: v('--d3'), fit: v('--dfit'), note: v('--care'), acc: v('--key') });
 }

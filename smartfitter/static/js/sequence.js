@@ -2,7 +2,11 @@
 // Widths grow with the logarithm of the duration, because one sequence mixes 10 ns buffers with ms waits.
 import { call } from './api.js';
 import { emit } from './state.js';
-import { h, fmt, modal, dialogHead, stem, download } from './util.js';
+import { h, fmt, stem, download } from './util.js';
+import { btn, note, table } from './ui.js';
+import { dialog } from './dialogs.js';
+import { copyText } from './export.js';
+import { runName } from './names.js';
 
 const ORDER = ['AOM', 'Data', 'RF', 'I', 'Q', 'RF2'];
 const PRINTED = { AOM: '#2E9E4F', Data: '#6B7280', RF: '#1F5FBF', I: '#7A4FD6', Q: '#B0489E', RF2: '#C2571A' };
@@ -70,14 +74,11 @@ export const sequencePicture = (s, o = {}) => h('div', { class: 't-pulses', html
 
 export function openSequence(f) {
   const s = sequenceOf(f); if (!s) return;
-  const save = () => download(`${stem(f.info.name)}_sequence.svg`, sequenceSVG(s.pulses, { row: 26, fill: 1040 }), 'image/svg+xml');
-  const m = modal(h('div', { class: 'dlg' },
-    dialogHead('Pulse sequence', () => m.close(), { sub: f.info.name.replace(/\.mat$/i, ''), actions: h('button', { class: 'btn sm', onclick: save }, 'Save as SVG') }),
-    h('div', { class: 'note' }, `${sequenceWords(s)}. Widths are not to scale; numbers above the RF pulses are ns. Swept pulses show the last point measured.`),
-    sequencePicture(s, { row: 26, fill: 1040 }),
-    h('div', { style: 'flex:none' }, h('table', { class: 'tbl' }, h('tr', {}, ['#', 'Pulse', 'Channels on', 'Duration'].map((t, i) => h('th', i === 1 || i === 2 ? { style: 'text-align:left' } : {}, t))),
-      s.pulses.map((p, i) => h('tr', {}, h('td', {}, String(i + 1)), h('td', { class: 'txt', style: 'text-align:left' }, `${p.label}${p.swept ? ' (swept)' : ''}`), h('td', { class: 'txt', style: 'text-align:left' }, p.channels.filter((c) => c !== 'Signal').map((c) => NAMES[c] || c).join(', ') || '–'), h('td', {}, duration(p.duration_ns))))))));
-  m.box.style.width = 'min(1100px,95vw)';
+  const on = (p) => p.channels.filter((c) => c !== 'Signal').map((c) => NAMES[c] || c).join(', ') || 'all off', copy = () => copyText([['#', 'Pulse', 'Channels on', 'Duration (ns)'], ...s.pulses.map((p, i) => [i + 1, p.label, on(p), p.duration_ns])].map((r) => r.join('\t')).join('\n'), 'Pulses copied');
+  dialog({ title: 'Pulse sequence', sub: runName(f.path, f.info), name: 'sequence', free: true, of: f, width: 1080, height: 620, cls: 'is-sequence',
+    tools: () => [btn('Copy data', copy), btn('Save as SVG', () => download(`${stem(f.info.name)}_sequence.svg`, sequenceSVG(s.pulses, { row: 26, fill: 1040 }), 'image/svg+xml'))],
+    content: () => [sequencePicture(s, { row: 26, fill: 1040 }), note(`${sequenceWords(s)}. Widths are not to scale; the numbers over the RF pulses are ns. Swept pulses show the last point measured.`),
+      table([['#'], ['Pulse'], ['Channels on'], ['Duration']], s.pulses.map((p, i) => ({ class: p.swept ? 'care' : '', cells: [String(i + 1), [p.label, p.swept ? h('small', {}, 'swept') : null], on(p), duration(p.duration_ns)] })), { label: 'Pulses in order' })] });
 }
 
 // The pulses the file saved, or null while they are read or when there are none.

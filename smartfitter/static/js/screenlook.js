@@ -24,7 +24,7 @@ function token(name) {
 export const ink = (name, a = 1) => `rgba(${token(name).join(',')},${a})`;
 const dark = () => document.documentElement.dataset.theme !== 'light';
 // Colours chosen for white paper stay recognisable on a dark card: same hue, light enough to read.
-function onCard(c) {
+export function onCard(c) {
   if (!c || typeof c !== 'string' || !dark()) return c;
   const key = `c:${c}`; if (known[key]) return known[key];
   const m = /^rgba?\(([^)]*)\)$/.exec(c), parts = m ? m[1].split(',').map(Number) : null, a = parts?.length === 4 ? parts[3] : 1;

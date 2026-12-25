@@ -8,6 +8,7 @@ import { keepNav, openFilesDialog, openSessionDialog, saveSessionAs, chooseFolde
 import { focusRun, runsNarrow } from './runs.js';
 import { openFinder } from './finder.js';
 import { openCustomize } from './customize.js';
+import { setMode } from './themes.js';
 import { openShortcuts } from './help.js';
 import { errors } from './util.js';
 
@@ -34,13 +35,13 @@ function mainMenu(anchor) {
   pop(anchor, 'main', (redraw) => [
     actions([{ label: 'Open files…', key: 'Ctrl O', run: () => openFilesDialog() }, { label: 'Open folder…', run: chooseFolder }, null,
       { label: 'Save session…', key: 'Ctrl Shift S', run: saveSessionAs }, { label: 'Open session…', key: 'Ctrl Alt O', run: openSessionDialog }, null]),
-    h('div', { class: 'u-group' }, line('Theme', pick([['light', 'Light'], ['dark', 'Dark']], document.documentElement.dataset.theme, () => { use.theme(); redraw(); })),
+    h('div', { class: 'u-group' }, line('Colours', pick([['light', 'Light'], ['dark', 'Dark'], ['auto', 'As Windows']], S.settings.theme || 'dark', (v) => { setMode(v, anchor.getBoundingClientRect ? { currentTarget: anchor } : null); redraw(); })),
       S.desktop ? line('Size', h('div', { class: 'u-pick' }, h('button', { type: 'button', 'aria-label': 'Smaller', onclick: async () => { await use.zoom(-1); redraw(); } }, '−'), h('button', { type: 'button', title: 'Back to normal', onclick: async () => { await use.zoom(0); redraw(); } }, `${Math.round((S.settings.zoom || 1) * 100)} %`), h('button', { type: 'button', 'aria-label': 'Larger', onclick: async () => { await use.zoom(1); redraw(); } }, '+'))) : null),
-    actions([null, { label: 'Customize the window…', run: openCustomize }, { label: 'Start page', run: () => { S.view = 'home'; emit(); } }, { label: 'Shortcuts', key: '?', run: openShortcuts }]),
+    actions([null, { label: 'Themes…', run: () => openCustomize('theme') }, { label: 'Customize the window…', run: () => openCustomize('layout') }, { label: 'Start page', run: () => { S.view = 'home'; emit(); } }, { label: 'Shortcuts', key: '?', run: openShortcuts }]),
     h('small', { class: 'about' }, `SmartFitter ${S.version || ''}`),
   ], { cls: 'mainmenu', end: true });
 }
-// use: { save(), saveInfo(), pane(key), theme(), zoom(step) }
+// use: { save(), saveInfo(), pane(key), zoom(step) }
 export function buildTop(given) {
   use = given;
   const page = ([k, name]) => h('button', { type: 'button', 'data-page': k, onclick: () => { S.view = k; emit(); } }, name), pane = (k) => h('button', { type: 'button', class: 'u-icon', 'data-pane': k, onclick: () => use.pane(k) });

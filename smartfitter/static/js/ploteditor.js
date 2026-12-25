@@ -1,6 +1,6 @@
 // Changing the plot: styles that travel between plots, edits made on the plot itself. The panel is editpanel.js.
 import { S, emit, commit } from './state.js';
-import { h, input, field, clone } from './util.js';
+import { h, input, clone } from './util.js';
 import { PRESETS } from './plotstyle.js';
 import { currentFigure, plotDiv } from './analyze.js';
 import { filePresentation, updateFilePresentation } from './seriescontrol.js';
@@ -80,7 +80,7 @@ export function applyPlotlyEdit(f, ev, el, kind = 'relayout') {
 // Double-click edits stay anchored to the element; Escape cancels, Enter/blur applies once.
 // A text on the plot, changed where it stands.
 export function typeOver(rect, value, apply) {
-  const edit = h('input', { class: 'field plot-inline-edit', value, 'aria-label': 'Edit plot text', style: `position:fixed;z-index:65;left:${Math.max(8, Math.min(rect.left, innerWidth - 320))}px;top:${Math.max(8, rect.top - 4)}px;width:${Math.min(520, Math.max(300, rect.width + 30))}px` });
+  const edit = h('input', { class: 'plot-inline-edit', value, 'aria-label': 'Edit plot text', style: `position:fixed;z-index:65;left:${Math.max(8, Math.min(rect.left, innerWidth - 320))}px;top:${Math.max(8, rect.top - 4)}px;width:${Math.min(520, Math.max(300, rect.width + 30))}px` });
   let done = false;
   const finish = (save) => { if (done) return; done = true; if (save && edit.value !== value) apply(edit.value); edit.remove(); };
   edit.addEventListener('blur', () => finish(true));

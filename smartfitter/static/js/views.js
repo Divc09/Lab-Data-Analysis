@@ -177,15 +177,15 @@ VIEWS.where = { name: 'Where it was taken', kinds: ['1d', 'tt'], hint: 'The late
 
 // ---- every fit made on this file
 VIEWS.history = { name: 'Fit history', kinds: ['1d', 'tt'], hint: 'Click a fit to go back to it',
-  dom: (f) => h('div', { class: 'vhist' }, f.fitHistory.length ? f.fitHistory.map((e) => { const l = headline(e.res, f.info), on = f.fit[e.det] === e.res; return h('button', { class: on ? 'on' : '', title: 'Restore this fit and its settings (Ctrl+Z goes back)', onclick: () => restoreFit(f, e) },
-    h('span', { class: 'ellip' }, `${e.at.slice(0, 5)} ${modelName(e.res.model, e.res.params)}${f.info.detectors.length > 1 ? `, ${detLabel(f, e.det).replace('Detector ', 'D')}` : ''}`), h('b', {}, l ? displayValue(l.value, l.err, l.unit === '-' ? '' : l.unit).withUnit : `R² ${fmt(e.res.r2, 3)}`)); }) : h('div', { class: 'note' }, 'Every fit you make is kept here.')) };
+  dom: (f) => h('div', { class: 'fits' }, f.fitHistory.length ? f.fitHistory.map((e) => { const l = headline(e.res, f.info), on = f.fit[e.det] === e.res; return h('button', { class: on ? 'on' : '', title: 'Restore this fit and its settings (Ctrl+Z goes back)', onclick: () => restoreFit(f, e) },
+    h('span', {}, `${e.at.slice(0, 5)} ${modelName(e.res.model, e.res.params)}${f.info.detectors.length > 1 ? `, ${detLabel(f, e.det).replace('Detector ', 'D')}` : ''}`), h('b', {}, l ? displayValue(l.value, l.err, l.unit === '-' ? '' : l.unit).withUnit : `R² ${fmt(e.res.r2, 3)}`)); }) : h('p', { class: 'u-note' }, 'Every fit you make is kept here.')) };
 
 // ---- maps: cuts through one cross that can be dragged here or on the map
 export const cross = (f) => f.map.cursor || (f.map.cursorAuto ||= peakCell(f, f.detector));
 const shown = (f, det = f.detector) => (f.data[det]?.map ? displayMap(f.data[det].map, f.map.swap, f.map.source || 'value') : null);
 const unitOf = (label) => (/\[(.*)\]/.exec(friendlyAxis(label)) || [])[1] || '', nameOf = (label) => friendlyAxis(label).split(' [')[0];
 const cut = (along) => ({ kinds: ['2d'], hint: 'Drag to move the cut',
-  spec(f) { const d = shown(f), c = cross(f); if (!d || !c) return null; const i = nearest(d.x, c[0]), j = nearest(d.y, c[1]); return along === 'x' ? { v: d.z[j], at: d.x, k: i, l: d.xl, other: `${nameOf(d.yl)} ${fmt(d.y[j], 5)}` } : { v: d.z.map((r) => r[i]), at: d.y, k: j, l: d.yl, other: `${nameOf(d.xl)} ${fmt(d.x[i], 5)}` }; },
+  spec(f) { const d = shown(f), c = cross(f); if (!d || !c) return null; const i = nearest(d.x, c[0]), j = nearest(d.y, c[1]); return along === 'x' ? { v: d.z[j], at: d.x, k: i, l: d.xl, other: `${nameOf(d.yl)} ${fmt(d.y[j], 5).replace('-', '−')}` } : { v: d.z.map((r) => r[i]), at: d.y, k: j, l: d.yl, other: `${nameOf(d.xl)} ${fmt(d.x[i], 5).replace('-', '−')}` }; },
   move(p, x) { p.host.style.cursor = x > 0 ? 'ew-resize' : ''; },
   drag(p, x, y, f) { const c = this.spec(f); if (!c) return; const i = Math.max(0, Math.min(c.at.length - 1, Math.round((x - 50) / Math.max(1, p.w - 62) * (c.at.length - 1)))), old = [...cross(f)]; old[along === 'x' ? 0 : 1] = c.at[i]; actions.cross(f, old); },
   paint(p, g, w, H, f) {

@@ -1,4 +1,5 @@
 import { parseNumber } from './numeric.js';
+import { toast } from './messages.js';
 // Small DOM + formatting helpers shared by every view.
 
 // Views pass optional children (cond ? node : null) and arrays to append(); make the
@@ -164,162 +165,14 @@ export const clone = (o) => (o === undefined ? undefined : JSON.parse(JSON.strin
 export const debounce = (fn, ms = 200) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; };
 export const num = (v) => { if (v === '' || v === null || v === undefined) return null; const n = Number(String(v).replace(/[^\d.eE+\-−]/g, '').replace('−', '-')); return Number.isFinite(n) ? n : null; };
 
-// ---- feedback ----
-// Short "it worked" messages go to one line in the status bar, where they cover nothing. Everything else pops up.
-let okLine = null, okTimer = 0;
-export const statusLine = () => (okLine = okLine || h('span', { class: 'status-msg', role: 'status' }));
-export function toast(msg, kind = '', ms = 3800) {
-  if (kind === 'ok' && okLine?.isConnected && !document.querySelector('.modal-back') && String(msg).length <= 110 && !String(msg).includes('\n')) {
-    okLine.textContent = String(msg); okLine.title = String(msg);
-    okLine.classList.remove('show'); void okLine.offsetWidth; okLine.classList.add('show'); // restart the highlight
-    clearTimeout(okTimer); okTimer = setTimeout(() => { okLine.textContent = ''; okLine.classList.remove('show'); }, ms * 2);
-    return;
-  }
-  let box = document.querySelector('.toasts');
-  if (!box) { box = h('div', { class: 'toasts' }); document.body.appendChild(box); }
-  // Repeats of a visible message refresh it (with a ×n count) instead of stacking; at most 3 non-error notices show.
-  const same = [...box.children].find((c) => c.dataset.msg === String(msg) && c.dataset.kind === kind);
-  if (same) {
-    same.dataset.count = String(Number(same.dataset.count || 1) + 1);
-    same.textContent = `${msg} ×${same.dataset.count}`;
-    clearTimeout(same._timer); same._timer = setTimeout(() => same.remove(), kind === 'err' ? Math.max(ms, 8000) : ms);
-    return;
-  }
-  const t = h('div', { class: `toast ${kind}`, role: kind === 'err' ? 'alert' : 'status', title: 'Click to dismiss', onclick: () => t.remove() }, msg);
-  t.dataset.msg = String(msg); t.dataset.kind = kind;
-  box.appendChild(t);
-  const calm = [...box.children].filter((c) => c.dataset.kind !== 'err');
-  while (calm.length > 3) calm.shift().remove();
-  t._timer = setTimeout(() => t.remove(), kind === 'err' ? Math.max(ms, 8000) : ms);
-}
-
-// Persistent error tray: failed operations stay listed until dismissed, with Details (server message and
-// trace), Copy diagnostics, and Retry when the caller can redo the whole user action (not just the request).
-const errorLog = [];
-export const errors = () => errorLog.slice();
-export function reportError({ title, message, trace = '', context = null, retry = null }) {
-  const entry = { id: `${Date.now()}-${errorLog.length}`, at: new Date(), title, message, trace, context, retry };
-  const same = errorLog.find((e) => e.title === title && e.message === message);
-  if (same) { same.count = (same.count || 1) + 1; same.at = entry.at; same.retry = retry || same.retry; }
-  else errorLog.push(entry);
-  renderErrorTray();
-  return same || entry;
-}
-export function dismissError(id) {
-  const i = errorLog.findIndex((e) => e.id === id);
-  if (i >= 0) errorLog.splice(i, 1);
-  renderErrorTray();
-}
-function diagnostics(e) {
-  return [`SmartFitter error · ${e.at.toLocaleString()}`, `${e.title}: ${e.message}`,
-    e.context ? `Context: ${JSON.stringify(e.context)}` : '', e.trace ? `Trace:\n${e.trace}` : ''].filter(Boolean).join('\n');
-}
-function renderErrorTray() {
-  let tray = document.querySelector('.error-tray');
-  if (!errorLog.length) { tray?.remove(); return; }
-  if (!tray) { tray = h('div', { class: 'error-tray', role: 'region', 'aria-label': 'Errors' }); document.body.appendChild(tray); }
-  tray.replaceChildren(...errorLog.slice(-4).map((e) => {
-    const details = h('pre', { class: 'error-details', hidden: true }, diagnostics(e));
-    return h('div', { class: 'error-item', role: 'alert' },
-      h('div', { class: 'error-head' }, h('b', {}, e.title), e.count > 1 ? h('span', { class: 'dim' }, ` ×${e.count}`) : null, h('span', { class: 'sp' }),
-        h('button', { class: 'btn sm', title: 'Dismiss', 'aria-label': 'Dismiss error', onclick: () => dismissError(e.id) }, '×')),
-      h('div', { class: 'error-msg' }, e.message),
-      h('div', { class: 'row', style: 'gap:6px' },
-        e.retry ? h('button', { class: 'btn sm primary', onclick: async () => { dismissError(e.id); try { await e.retry(); } catch { /* a new entry reports it */ } } }, 'Retry') : null,
-        h('button', { class: 'btn sm', onclick: () => { details.hidden = !details.hidden; } }, 'Details'),
-        h('button', { class: 'btn sm', onclick: () => navigator.clipboard.writeText(diagnostics(e)).then(() => toast('Diagnostics copied'), () => {}) }, 'Copy')),
-      details);
-  }), errorLog.length > 4 ? h('div', { class: 'dim', style: 'font-size:11px' }, `${errorLog.length - 4} earlier error(s) hidden`) : '');
-}
-
-export function modal(content, { onClose, className = '' } = {}) {
-  const back = h('div', { class: 'modal-back' });
-  const before = document.activeElement;
-  const box = h('div', { class: `modal ${className}`, role: 'dialog', 'aria-modal': 'true', tabindex: '-1' });
-  box.append(content);
-  back.append(box);
-  const close = () => {
-    if (!back.isConnected) return;
-    back.remove(); document.removeEventListener('keydown', esc, true); onClose && onClose();
-    if (before?.isConnected) before.focus?.({ preventScroll: true });
-  };
-  // Keys belong to the window on top: Esc closes only that one, and Tab stays inside it.
-  const esc = (e) => {
-    if ([...document.querySelectorAll('.modal-back')].pop() !== back) return;
-    if (e.key === 'Escape') { e.stopPropagation(); close(); }
-    if (e.key !== 'Tab') return;
-    const all = [...box.querySelectorAll('button,input,select,textarea,summary,a[href]')].filter((x) => !x.disabled && x.offsetParent);
-    const end = e.shiftKey ? all[0] : all[all.length - 1];
-    if (all.length && (document.activeElement === end || !box.contains(document.activeElement))) { e.preventDefault(); (e.shiftKey ? all[all.length - 1] : all[0]).focus(); }
-  };
-  back.addEventListener('mousedown', (e) => { if (e.target === back) close(); });
-  document.addEventListener('keydown', esc, true);
-  document.body.append(back);
-  const title = box.querySelector('h2');
-  if (title) box.setAttribute('aria-label', title.textContent);
-  box.focus({ preventScroll: true });
-  return { close, box };
-}
-
-// Every window over the page starts the same way: what it is, its own actions, and a cross.
-export const dialogHead = (title, close, { sub = '', actions = null } = {}) => h('div', { class: 'dlg-head' },
-  h('div', { class: 'dlg-title' }, h('h2', { class: 'ellip', title }, title), sub ? h('div', { class: 'ellip dim', title: sub }, sub) : null), actions,
-  h('button', { class: 'ibtn', title: 'Close (Esc)', 'aria-label': 'Close', onclick: () => close() }, icon('close', 14)));
-
-// A question before something is lost. `buttons` are [label, run, kind]; Cancel comes first and holds the focus.
-export function confirmBox(title, text, buttons) {
-  const cancel = h('button', { class: 'btn', onclick: () => m.close() }, 'Cancel');
-  const m = modal(h('div', { class: 'dlg' }, h('h2', {}, title), h('div', { class: 'dlg-text' }, text),
-    h('div', { class: 'dlg-foot' }, cancel, buttons.map(([label, run, kind = '']) => h('button', { class: `btn ${kind}`, onclick: () => { m.close(); run(); } }, label)))), { className: 'confirm' });
-  cancel.focus();
-  return m;
-}
-
-export function contextMenu(x, y, items) {
-  document.querySelectorAll('.ctx').forEach((m) => m.remove());
-  const menu = h('div', { class: 'ctx', style: { left: `${x}px`, top: `${y}px` } },
-    items.filter(Boolean).map((it) => h('button', { disabled: !!it.disabled, onclick: () => { menu.remove(); it.run(); } }, h('span', {}, it.label), it.kbd ? h('span', { class: 'kbd' }, it.kbd) : null)));
-  document.body.append(menu);
-  // Up and Down walk the menu, Enter runs the item, Esc closes it.
-  menu.addEventListener('keydown', (e) => {
-    const all = [...menu.querySelectorAll('button:not(:disabled)')], i = all.indexOf(document.activeElement);
-    const to = { ArrowDown: i + 1, ArrowUp: i < 0 ? all.length - 1 : i - 1, Home: 0, End: all.length - 1 }[e.key];
-    if (e.key === 'Escape') menu.remove(); else if (to === undefined || !all.length) return; else all[(to + all.length) % all.length].focus();
-    e.preventDefault(); e.stopPropagation();
-  });
-  menu.tabIndex = -1; menu.focus({ preventScroll: true });
-  const r = menu.getBoundingClientRect();
-  if (r.right > innerWidth) menu.style.left = `${innerWidth - r.width - 8}px`;
-  if (r.bottom > innerHeight) menu.style.top = `${innerHeight - r.height - 8}px`;
-  setTimeout(() => document.addEventListener('mousedown', function off(e) { if (!menu.contains(e.target)) { menu.remove(); document.removeEventListener('mousedown', off); } }), 0);
-}
-
-// segmented control
-export function seg(options, value, onChange, { disabled = [] } = {}) {
-  return h('div', { class: 'seg', role: 'group' }, options.map((o) => {
-    const [val, label, title] = Array.isArray(o) ? o : [o, o];
-    return h('button', { class: val === value ? 'on' : '', title, disabled: disabled.includes(val), onclick: () => onChange(val) }, label);
-  }));
-}
-
-export function select(options, value, onChange, props = {}) {
-  return h('select', { class: 'field', ...props, onchange: (e) => onChange(e.target.value) },
-    options.map((o) => { const [v, l] = Array.isArray(o) ? o : [o, o]; return h('option', { value: v, selected: String(v) === String(value) }, l); }));
-}
+export { toast, statusLine, errors, reportError, dismissError } from './messages.js';
 
 // text/number input committing on Enter or blur (keeps focus stable during re-renders)
 // props.numeric validates the text before committing (see parseNumber); props.unit is the field's native unit,
 // so a compatible typed unit is converted. Invalid text stays visible with an inline error and is not applied.
-// Long paths: show the end, which names the folder.
-export function tailInput(el) {
-  const end = () => { el.scrollLeft = el.scrollWidth; };
-  requestAnimationFrame(end); el.addEventListener('blur', () => setTimeout(end)); el.title = el.value;
-  return el;
-}
 export function input(value, onCommit, props = {}) {
-  const { numeric, unit, tail, ...rest } = props;
-  const el = h('input', { class: 'field', value: value ?? '', ...rest });
-  if (tail) tailInput(el);
+  const { numeric, unit, ...rest } = props;
+  const el = h('input', { value: value ?? '', ...rest });
   // Enter commits and then blurs; remembering the committed text stops the blur from committing it a second time.
   let committed = String(value ?? '');
   const commit = () => {
@@ -342,34 +195,12 @@ export function input(value, onCommit, props = {}) {
   return el;
 }
 
-export function check(label, value, onChange, props = {}) {
-  return h('label', { class: 'ck', title: props.title }, h('input', { type: 'checkbox', checked: value, disabled: props.disabled, 'aria-label': props['aria-label'], onchange: (e) => onChange(e.target.checked) }), label);
-}
-
-export function field(label, control, props = {}) {
-  const single = control.matches('input,select,textarea');
-  if (control.matches('select') && !control.getAttribute('aria-label')) control.setAttribute('aria-label', label);
-  return h(single ? 'label' : 'div', { class: 'f', ...(single ? {} : { role: 'group', 'aria-label': label }), ...props }, h('span', { class: 'lbl' }, label), control);
-}
-
-// What a workspace shows before it has anything to show: purpose, steps, and the buttons that start it.
-export function startPanel(title, purpose, steps, ...actions) {
-  return h('section', { class: 'card start-panel' }, h('h2', {}, title), h('p', {}, purpose),
-    steps.length ? h('ol', {}, steps.map((s) => h('li', {}, s))) : null, actions.length ? h('div', { class: 'row wrap' }, actions) : null);
-}
-
 // Run families: "X__checkpoint.mat", "X__checkpoint2.mat" and the final "X.mat" are one acquisition run.
 export const isCheckpoint = (name) => /__?checkpoint\d*(\.mat)?$/i.test(name);
 // One key per run: a checkpoint carries the start time of its finished run (same in all 29 December pairs); older files go by name.
 export const runKey = (path, info) => (Number.isFinite(info?.started) ? `@${Math.round(info.started)}` : runFamily(path));
 export const runFamily = (name) => basename(name).replace(/\.mat$/i, '').replace(/__?checkpoint\d*$/i, '').toLowerCase();
 
-export const TAG_COLORS = {
-  RABI: ['#3A2A18', '#FFC78A'], ODMR: ['#182A3C', '#8EC5FF'], RAMSEY: ['#26213A', '#C4B5FF'], ECHO: ['#1F2E22', '#9FE0AC'],
-  DD: ['#1F2E22', '#9FE0AC'], T1: ['#2F2A1A', '#E8D38A'], DEER: ['#2A1E2E', '#E3A6F0'], Z: ['#1E3330', '#8FE3CF'],
-  X: ['#1E3330', '#8FE3CF'], Y: ['#1E3330', '#8FE3CF'], XZ: ['#2A2240', '#C9B6FF'], YZ: ['#2A2240', '#C9B6FF'],
-  XY: ['#2A2240', '#C9B6FF'], TT: ['#33261E', '#F2B48C'], RH: ['#1E2A3A', '#9CC8F0'], SEQ: ['#2B2F38', '#C9D1DD'], '?': ['#3A1B1B', '#FF8A80'],
-};
 // Type names as shown; the others read well as they are.
 // Experiment types in words; the code names stay in files and settings.
 const TYPE_NAMES = { CustomSequence: 'Custom sequence', Scan2D: '2D map', LineScan: 'Line scan', TimeTrace: 'Time trace', SpinEcho: 'Spin echo', DynamicDecoupling: 'Dynamical decoupling',
@@ -383,16 +214,6 @@ export function mapSize(info) {
   return `${stage && info.extent ? `${order.map(span).join(' × ')} µm · ` : ''}${order.map((i) => info.grid[1 - i]).join(' × ')} px`;
 }
 export const typeName = (t) => TYPE_NAMES[t] || t;
-// A file name that keeps its end when there is no room: runs of one evening mostly differ there.
-export function fileLabel(name, props = {}) {
-  const text = String(name).replace(/\.mat$/i, ''), cut = text.length > 22 ? text.length - Math.min(12, Math.round(text.length * 0.3)) : text.length;
-  return h('div', { ...props, class: `fname split ${props.class || ''}` }, h('span', { class: 'ellip' }, text.slice(0, cut)), cut < text.length ? h('span', {}, text.slice(cut)) : null);
-}
-export function tag(t) {
-  const [bg, fg] = TAG_COLORS[t] || ['#2A2F3A', '#C9D1DD'];
-  return h('span', { class: 'tag', style: `--tb:${bg};--tf:${fg}` }, t || '…');
-}
-
 export function download(name, dataUrlOrText, mime = 'text/plain') {
   const a = document.createElement('a');
   a.href = dataUrlOrText.startsWith('data:') ? dataUrlOrText : URL.createObjectURL(new Blob([dataUrlOrText], { type: mime }));

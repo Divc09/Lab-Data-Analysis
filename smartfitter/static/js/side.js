@@ -1,7 +1,9 @@
 // The right side: the result, the column of tools and the one that is open. Or all of them in one card, or in tabs.
 import { S, active, emit, subscribe } from './state.js';
-import { h, icon, modal, dialogHead, mount, toast, fmt } from './util.js';
-import { btn, iconBtn, pick, note, menuAt, head } from './ui.js';
+import { h, icon, mount, toast, fmt } from './util.js';
+import { dialog } from './dialogs.js';
+import { runName } from './names.js';
+import { iconBtn, pick, note, menuAt, head } from './ui.js';
 import { kindOf, refitSoon, xField } from './fitting.js';
 import { setUi, motionOff } from './layout.js';
 import { roll } from './morph.js';
@@ -157,8 +159,6 @@ function openWhatFits(box) {
 
 // ---- the fit settings of a run that is only compared
 export function openFitSettings(o) {
-  const body = h('div', { class: 't-two' });
-  const draw = () => { const was = held(body); mount(body, h('div', { class: 't-body' }, head('Model'), modelTool(o)), h('div', { class: 't-body' }, head('Range'), startTool(o))); giveBack(body, was); };
-  const m = modal(h('div', { class: 'dlg' }, dialogHead('Its own fit settings', () => m.close(), { sub: o.info.name, actions: btn('Done', () => m.close(), { kind: 'main' }) }), body), { onClose: () => off(), className: 'wide-two' }), off = subscribe(draw);
-  draw();
+  const w = dialog({ title: 'Its own fit settings', sub: runName(o.path, o.info), name: 'own-fit', free: true, of: o, width: 700, height: 560, cls: 'is-two', content: () => [h('div', { class: 't-body' }, head('Model'), modelTool(o)), h('div', { class: 't-body' }, head('Range'), startTool(o))], onClose: () => off() });
+  const off = subscribe(() => w.redraw());
 }

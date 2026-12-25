@@ -20,6 +20,7 @@ export const UI_DEFAULTS = {
   views: {}, share: {},  // pictures of the dock per kind of file, and how wide each is
   pops: {},              // parts lifted out of their panel: key -> { x, y, w, h, min }
   saved: [],             // own arrangements
+  theme: 'mist', themes: [], // the colours (themes.js) and your own ones
 };
 const LAYOUT_KEYS = ['panel', 'panelOpen', 'libSide', 'toolSide', 'icons', 'names', 'showLib', 'showTools', 'showDock', 'showStatus', 'showTop', 'libView', 'dockSide', 'dockH', 'strip'];
 

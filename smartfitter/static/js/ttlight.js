@@ -1,6 +1,6 @@
 // What the 488 switch log saved with a time trace says: when the light was on, at which setpoint and filter,
 // and when the stage was being re-centred. Nothing here is read from file names.
-import { h, fmt } from './util.js';
+import { fmt } from './util.js';
 
 export const lightOf = (f) => f.data[f.detector]?.time?.light || Object.values(f.data || {}).find((d) => d?.time?.light)?.time.light || null;
 
@@ -60,20 +60,4 @@ export function lightShapes(light, scale, xEnd) {
     if (!k && !light.intervals.length) label(p.start, 're-centring', '#8A6500');
   });
   return { shapes, annotations };
-}
-
-const pct = (v) => (v == null || !Number.isFinite(v) ? '–' : `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(100 * v).toFixed(1)} %`);
-
-// One row per stretch between re-centrings or switches, per detector: what the live log prints as SEG lines.
-export function segmentsCard(f, stats, detLabel, counts) {
-  const dets = f.info.detectors.filter((det) => (stats[det]?.segments || []).length > 1);
-  if (!dets.length) return null;
-  const n = stats[dets[0]].segments[0].edge_n, recentred = lightOf(f)?.tracking?.length;
-  return h('div', { class: 'card pad', style: 'display:flex;flex-direction:column;gap:6px' },
-    h('span', { style: 'font-weight:600' }, recentred ? 'Between re-centrings' : 'Each time the 488 was on'),
-    dets.map((det) => h('div', {}, dets.length > 1 ? h('span', { class: 'lbl' }, detLabel(f, det)) : null,
-      h('table', { class: 'tbl tight' }, h('tr', {}, ['From–to (s)', 'Start', 'End', 'Change', 'Back'].map((t) => h('th', {}, t))),
-        stats[det].segments.map((s) => h('tr', { title: `${s.n} samples, mean ${counts(s.mean)}` }, h('td', {}, `${fmt(s.t0, 3)}–${fmt(s.t1, 3)}`),
-          h('td', {}, counts(s.start)), h('td', {}, counts(s.end)), h('td', {}, pct(s.change)), h('td', {}, pct(s.recovery))))))),
-    h('div', { class: 'note' }, `Start and end are means of up to ${n} samples. “Back” compares a start with the end before it: fluorescence that returns after ${recentred ? 're-centring was lost to drift, not to bleaching' : 'a dark pause'}.`));
 }

@@ -1,7 +1,8 @@
 // The open folder and the files in it: reading, sorting, searching, opening, closing, sessions. What it looks like is in runs.js.
 import { call } from './api.js';
 import { S, emit, active, comparable, openFile, sessionDoc, applySession, addOverlay, removeOverlay, acquisitionTime, isDirty, markClean, commit, useCustomCompare, addCompareItem, byAcquisition } from './state.js';
-import { toast, confirmBox, fmtDate, basename, dirname, debounce, isCheckpoint, runFamily, typeName } from './util.js';
+import { ask } from './dialogs.js';
+import { toast, fmtDate, basename, dirname, debounce, isCheckpoint, runFamily, typeName } from './util.js';
 import { matches } from './libsearch.js';
 import { sameParticle } from './places.js';
 import { runName } from './names.js';
@@ -178,8 +179,8 @@ export async function asBaseline(p) { await openFile(p, { primary: false }); con
 // ---- closing. Unsaved work is asked about first; nothing on the disk is ever touched.
 export function confirmDiscard(question, go, detail = '') {
   if (!isDirty()) return go();
-  confirmBox(question, `${detail ? `${detail} ` : ''}There are changes since the last session save. Save a session (Ctrl+Shift+S) to keep them.`,
-    [['Discard and continue', go, 'danger'], ['Save session…', async () => { if (await saveSessionAs()) go(); }, 'primary']]);
+  ask(question, `${detail ? `${detail} ` : ''}There are changes since the last session save. Save a session (Ctrl+Shift+S) to keep them.`,
+    [['Discard and continue', go, 'risk'], ['Save session…', async () => { if (await saveSessionAs()) go(); }, 'main']]);
 }
 export function closeFile(p) {
   const f = S.files[p], work = f && (Object.keys(f.fit).length || Object.keys(f.iterationFits || {}).length || f.pins?.length), go = () => {
@@ -201,7 +202,7 @@ export function closeAllFiles() {
   };
   const question = n === 1 ? 'Close the open file?' : `Close all ${n} open files?`;
   if (!fitted) return confirmDiscard(question, go);
-  confirmBox(question, `${n === 1 ? 'It has' : fitted === n ? 'All of them have' : `${fitted} of them ${fitted === 1 ? 'has' : 'have'}`} fit results. They are lost unless you saved them (Ctrl+S) or saved a session (Ctrl+Shift+S). The data files stay as they are.`, [[n === 1 ? 'Close it' : 'Close all', go, 'danger']]);
+  ask(question, `${n === 1 ? 'It has' : fitted === n ? 'All of them have' : `${fitted} of them ${fitted === 1 ? 'has' : 'have'}`} fit results. They are lost unless you saved them (Ctrl+S) or saved a session (Ctrl+Shift+S). The data files stay as they are.`, [[n === 1 ? 'Close it' : 'Close all', go, 'risk']]);
 }
 
 // ---- sessions

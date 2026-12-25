@@ -3,7 +3,7 @@ import { call } from './api.js';
 import { finiteExtent } from './numeric.js';
 import { canonical, sourcePath } from './analysisidentity.js';
 import { S, emit, active, commit, detLabel, recordResult, resultFreshness, currentResult, openFile } from './state.js';
-import { h, mount, select, fmt, toast, tag, contextMenu } from './util.js';
+import { h, mount, fmt, toast } from './util.js';
 import { figure1D, figureTT, xTitle, fftAvailability } from './plot1d.js';
 import { figureMaps, linecuts, peakCell, displayMap, mapPanels, nearest, fitColorbars, placePanels, forgetConstraints, swapStyle, mapRelayoutView, rememberMapRanges, mapValueLabel } from './plot2d.js';
 // Readout suffix for map values: contrast of the selected observable is dimensionless; raw sources keep their unit.
@@ -136,10 +136,10 @@ function plotSection(f) {
     const cuts = besideCuts(f) ? null : linecuts(f);
     // Maps keep their shape, so several side by side leave the height free: their cuts go below them, not beside them.
     const below = cuts && mapPanels(f).length > 1;
-    const wrap = h('div', { class: below ? '' : 'row', style: `flex:1;min-height:${below ? 520 : 380}px;gap:10px;align-items:stretch${below ? ';display:flex;flex-direction:column' : ''}` }, card);
+    const wrap = h('div', { class: `pc-maps ${below ? 'is-below' : ''}` }, card);
     if (cuts) {
       cutEl = cutEl || h('div', { class: 'plot' });
-      wrap.append(h('section', { class: 'plotcard', style: below ? 'flex:0 0 38%;min-height:200px' : 'flex:0 0 32%;min-width:260px' }, cutEl));
+      wrap.append(h('section', { class: 'plotcard' }, cutEl));
     }
     return wrap;
   }
@@ -446,7 +446,7 @@ function openMeasured(f, ev) {
   if (!place) return;
   const open = (path) => openFile(path).then(() => emit()).catch((e) => toast(e.message));
   if (place.scans.length === 1) { open(place.scans[0].path); return; }
-  setTimeout(() => contextMenu(ev.event.clientX, ev.event.clientY, place.scans.map((s) => ({ label: `${tagName(s.tag)} · ${s.name}`, kbd: sinceMap(s.dt), run: () => open(s.path) }))));
+  setTimeout(() => menuAt(ev.event, 'scans-here', place.scans.map((s) => ({ label: `${tagName(s.tag)} · ${s.name}`, note: sinceMap(s.dt), run: () => open(s.path) }))));
 }
 // Which axis runs across: the look, the view, the cut and the overlay turn with it.
 export function swapAxes(f) {

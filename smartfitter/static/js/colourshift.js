@@ -2,10 +2,11 @@
 // have different contrasts; only contrasts of different course (not a straight line in each other) need two processes.
 import { call } from './api.js';
 import { emit, detLabel } from './state.js';
-import { fmt, stem } from './util.js';
+import { fmt } from './util.js';
+import { runName } from './names.js';
 import { displayValue, xDisplay } from './unitdisplay.js';
 import { friendlyAxis } from './plotstyle.js';
-import { chartModal, chartLayout, chartAxis } from './chartmodal.js';
+import { plotWindow, chartLayout, chartAxis } from './plotwindow.js';
 
 export const hasColour = (f) => f.info.dim === 'time' && f.info.type !== 'TimeTrace' && f.info.type !== 'LineScan' && f.info.detectors.length > 1 && !f.info.reference_only;
 const pm = (v, e) => displayValue(v, e, '').withUnit;
@@ -45,9 +46,9 @@ export function openColour(f) {
   if (!d) return;
   const x = xDisplay(f), xs = x.transform(d.x), log = !!f.style?.x?.log && xs.every((v) => v > 0);
   const title = friendlyAxis(f.info.x_label, x.unit, f.info.type), [one, two] = ['detector1', 'detector2'].map((k) => detLabel(f, k));
-  chartModal({ title: `Colour shift · ${stem(f.info.name)}`, height: 4.6, table: [[title, 'colour_shift', 'shot_noise_1sigma'], ...xs.map((v, i) => [v, d.shift[i] ?? '', d.sem?.[i] ?? ''])],
-    fig: { data: [{ type: 'scatter', mode: 'markers+lines', x: xs, y: d.shift, line: { color: '#7A4FD6', width: 1.5 }, marker: { size: 7 }, ...(d.sem ? { error_y: { type: 'data', array: d.sem, color: '#7A4FD6', thickness: 1.2, width: 3 } } : {}), hovertemplate: '%{x:.5g}, %{y:.4g}<extra></extra>' }],
+  const rows = [[title, 'colour_shift', 'shot_noise_1sigma'], ...xs.map((v, i) => [v, d.shift[i] ?? '', d.sem?.[i] ?? ''])], fig = { data: [{ type: 'scatter', mode: 'markers+lines', x: xs, y: d.shift, line: { color: '#7A4FD6', width: 1.5 }, marker: { size: 7 }, ...(d.sem ? { error_y: { type: 'data', array: d.sem, color: '#7A4FD6', thickness: 1.2, width: 3 } } : {}), hovertemplate: '%{x:.5g}, %{y:.4g}<extra></extra>' }],
       layout: { ...chartLayout, showlegend: false, xaxis: { ...chartAxis, type: log ? 'log' : 'linear', title: { text: title } }, yaxis: { ...chartAxis, title: { text: 'Colour shift<br>(D2/D1 signal) / (D2/D1 reference)' } },
-        shapes: [{ type: 'line', xref: 'paper', x0: 0, x1: 1, y0: 1, y1: 1, line: { color: '#5B6472', dash: 'dash', width: 1 }, layer: 'below' }] } },
-    note: `${colourText(d)} 1 (dashed) means the same contrast on ${one} and ${two}; below 1, the signal gate has fewer photons on ${two} than the reference gate. It equals (1 − C2)/(1 − C1) for the contrasts of the detectors. Error bars: ±1σ shot noise. Background is not subtracted.` });
+        shapes: [{ type: 'line', xref: 'paper', x0: 0, x1: 1, y0: 1, y1: 1, line: { color: '#5B6472', dash: 'dash', width: 1 }, layer: 'below' }] } };
+  plotWindow({ title: 'Colour shift', sub: runName(f.path, f.info), name: 'colour', of: f, width: 820, height: 540, build: () => ({ figs: [fig], table: rows, words: [colourText(d),
+    `At 1 (dashed) the contrast is the same on ${one} and ${two}; below 1 the signal gate has fewer photons on ${two} than the reference gate. It equals (1 − C2)/(1 − C1) for the two contrasts. Error bars: ±1σ shot noise. The background is not subtracted.`] }) });
 }

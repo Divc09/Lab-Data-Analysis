@@ -1,8 +1,9 @@
 // What happened while a scan ran: fluorescence, pauses and stage moves against the time each point was measured.
 import { call } from './api.js';
 import { emit, detLabel } from './state.js';
-import { fmt, stem } from './util.js';
-import { chartModal, chartAxis, chartLayout } from './chartmodal.js';
+import { fmt } from './util.js';
+import { plotWindow, chartAxis, chartLayout } from './plotwindow.js';
+import { runName } from './names.js';
 
 const DET = { detector1: '#1F5FBF', detector2: '#C2571A' }, AXIS = { X: '#2E9E4F', Y: '#B0489E', Z: '#7A4FD6' };
 export const hasHistory = (f) => f.info.dim === 'time' && f.info.type !== 'TimeTrace' && !f.path.startsWith('combined:');
@@ -86,8 +87,8 @@ export function historyFigure(d, name = (k) => k) {
   return { data, layout: { ...chartLayout,
     legend: { orientation: 'h', x: 0, y: 1.02, yanchor: 'bottom' },
     xaxis: { ...axis, mirror: axes.length ? 'all' : true, anchor: axes.length ? 'y2' : 'y', title: { text: `Time since the first point [${minutes ? 'min' : 's'}]` } },
-    yaxis: { ...axis, domain: [axes.length ? 0.4 : 0, 1], title: { text: d.iterations > 1 ? 'Reference counts<br>[% of the point’s mean]' : 'Reference counts<br>[% of the mean]' } },
-    ...(axes.length ? { yaxis2: { ...axis, domain: [0, 0.32], title: { text: 'Stage move [µm]' } } } : {}),
+    yaxis: { ...axis, domain: [axes.length ? 0.4 : 0, 1], title: { text: d.iterations > 1 ? 'Counts [% of the point’s mean]' : 'Counts [% of the mean]' } },
+    ...(axes.length ? { yaxis2: { ...axis, domain: [0, 0.32], title: { text: 'Stage [µm]' } } } : {}),
     shapes: [...(d.exposures || []).filter((e) => e.on > 0 && Number.isFinite(e.off)).map((e) => ({ type: 'rect', xref: 'x', yref: 'paper', x0: e.on * k, x1: e.off * k, y0: 0, y1: 1, line: { width: 0 }, fillcolor: '#2F7DE1', opacity: 0.25, layer: 'below' })),
       ...d.pauses.map(([a, b]) => ({ type: 'rect', xref: 'x', yref: 'paper', x0: a * k, x1: b * k, y0: 0, y1: 1, line: { width: 0 }, fillcolor: '#F0A93C', opacity: 0.22, layer: 'below' }))] } };
 }
@@ -96,9 +97,8 @@ const table = (d) => [['time_s', 'iteration', 'point', ...Object.keys(d.level).m
   ...d.t.map((t, i) => [t, d.iteration[i] + 1, d.point[i] + 1, ...Object.values(d.level).map((v) => v[i]), ...Object.values(d.moved).map((v) => v[i])])];
 
 export function openRunHistory(f) {
-  const d = historyOf(f);
-  if (!d) return;
+  const d = historyOf(f); if (!d) return;
   const name = (k) => detLabel(f, k);
-  chartModal({ title: `During the run · ${stem(f.info.name)}`, fig: historyFigure(d, name), table: table(d),
-    note: `${[...historyFacts(d, name), slipText(f.info.metadata)].filter(Boolean).join(' ')}${d.pauses.length ? ` Shaded: ${d.recentring ? 're-centring (breaks between points while optimization was on)' : 'breaks between points'}.` : ''}` });
+  plotWindow({ title: 'During the run', sub: runName(f.path, f.info), name: 'history', of: f, width: 940, height: 640, build: () => ({ figs: [historyFigure(d, name)], table: table(d),
+    words: [...historyFacts(d, name), slipText(f.info.metadata), d.pauses.length ? `Shaded: ${d.recentring ? 're-centring (breaks between points while optimization was on)' : 'breaks between points'}.` : ''] }) });
 }

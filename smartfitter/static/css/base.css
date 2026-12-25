@@ -1,0 +1,49 @@
+/* SmartFitter 3, the ground everything stands on: fonts, the frame with its cards, the pictures below the plot, popups.
+   Colours and controls are in ui.css; sizes come from layout.js (--radius, --gap, --own on each panel). */
+@font-face { font-family: 'IBM Plex Sans'; src: url('../fonts/IBMPlexSans-Regular.woff2') format('woff2'); font-weight: 400; }
+@font-face { font-family: 'IBM Plex Sans'; src: url('../fonts/IBMPlexSans-Medium.woff2') format('woff2'); font-weight: 500; }
+@font-face { font-family: 'IBM Plex Sans'; src: url('../fonts/IBMPlexSans-SemiBold.woff2') format('woff2'); font-weight: 600 700; }
+@font-face { font-family: 'IBM Plex Mono'; src: url('../fonts/IBMPlexMono-Regular.woff2') format('woff2'); font-weight: 400; }
+@font-face { font-family: 'IBM Plex Mono'; src: url('../fonts/IBMPlexMono-Medium.woff2') format('woff2'); font-weight: 500 700; }
+:root { color-scheme: dark; --sans: 'IBM Plex Sans', 'Segoe UI', system-ui, sans-serif; --mono: 'IBM Plex Mono', ui-monospace, Consolas, monospace;
+  --radius: 14px; --gap: 8px; --move: .42s; --glide: cubic-bezier(.22,1,.3,1); --bounce: linear(0,.009,.035 2.1%,.141 4.4%,.723 12.9%,.938 16.7%,1.017 19.4%,1.067 22.9%,1.079 26%,1.066 31%,1.008 43%,.994 51%,1); }
+:root[data-theme=light] { color-scheme: light; } :root[data-motion=calm] { --move: .22s; --bounce: var(--glide); }
+:root[data-motion=off] :is(*, *::before, *::after) { animation-duration: .01ms !important; transition-duration: .01ms !important; } @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; } }
+* { box-sizing: border-box; } html, body { margin: 0; height: 100%; overflow: hidden; background: var(--frame); color: var(--ink); font: 13px/1.4 var(--sans); -webkit-font-smoothing: antialiased; }
+button, input, select, textarea { font: inherit; color: inherit; } a { color: var(--key); } ::selection { background: color-mix(in srgb, var(--key) 35%, transparent); } .mono { font-family: var(--mono); }
+::-webkit-scrollbar { width: 10px; height: 10px; } ::-webkit-scrollbar-thumb { background: var(--rule2); border-radius: 6px; border: 2px solid transparent; background-clip: padding-box; } ::-webkit-scrollbar-thumb:hover { background: var(--faint); background-clip: padding-box; border: 2px solid transparent; } ::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
+
+/* the plot */
+.sheet { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--sheet); border-radius: var(--radius); box-shadow: var(--lift); overflow: hidden; container: sheet / inline-size; }
+.plotcard { position: relative; flex: 1; min-height: 180px; overflow: hidden; } .plotcard .plot { position: absolute; inset: 2px; } .plot image { image-rendering: pixelated; image-rendering: crisp-edges; }
+.plot :is(.xtitle, .ytitle, .y2title, .gtitle) { pointer-events: all; cursor: text; } .plot-inline-edit { height: 32px; padding: 0 11px; border: 0; border-radius: 9px; background: var(--field); box-shadow: 0 0 0 2px var(--key), var(--float); outline: 0; }
+.edges { pointer-events: none; z-index: 1; } .plot[data-grab=ew] * { cursor: ew-resize !important; } .plot[data-grab=ns] * { cursor: ns-resize !important; } .plot[data-grab=move] * { cursor: move !important; }
+.glide { position: absolute; pointer-events: none; z-index: 1; } .plot :is(.scatterlayer, .errorbars) { transition: opacity .12s; } .plot.gliding :is(.scatterlayer, .errorbars) { opacity: 0; transition: none; } .plot :is(.xaxislayer-above, .yaxislayer-above, .infolayer) { transition: opacity .3s; } .plot.gliding :is(.xaxislayer-above, .yaxislayer-above) { opacity: .35; transition: none; }
+.digit { display: inline-block; white-space: pre; animation: digit .42s var(--bounce) backwards; } @keyframes digit { from { transform: translateY(.62em); opacity: 0; } }
+.view-in { animation: viewin .3s var(--glide); } @keyframes viewin { from { opacity: 0; transform: translateY(7px); } }
+
+/* the pictures */
+.dock { --own: var(--dock); position: relative; flex: 0 0 var(--own); height: var(--own); min-height: 0; display: flex; overflow: hidden; background: var(--card); border-radius: var(--radius); box-shadow: var(--lift); transition: flex-basis var(--move) var(--glide), height var(--move) var(--glide), margin var(--move) var(--glide), opacity var(--move) var(--glide), transform var(--move) var(--glide); }
+.center.no-dock > .of-dock { display: none; } .center.no-dock > .dock { margin-bottom: calc(-1 * var(--own) - var(--gap)); opacity: 0; transform: translateY(20px); pointer-events: none; }
+#app[data-dock=top] .center > .dock { order: -2; } #app[data-dock=top] .center > .of-dock { order: -1; } #app[data-dock=top] .center.no-dock > .dock { margin: calc(-1 * var(--own) - var(--gap)) 0 0; transform: translateY(-20px); }
+.dock-row { flex: 1; min-width: 0; display: flex; padding: 5px 4px 6px; } .dock-row > .u-note { padding: 14px; } .u-icon.dock-add { position: absolute; right: 6px; top: 5px; z-index: 2; width: 24px; height: 24px; }
+.dock-edge { position: relative; flex: none; width: 9px; cursor: col-resize; touch-action: none; } .dock-edge::after { content: ''; position: absolute; left: 4px; top: 12px; bottom: 10px; width: 1px; background: var(--rule); transition: background-color .15s; } .dock-edge:hover::after { background: var(--mute); }
+.tile { min-width: 0; display: flex; flex-direction: column; overflow: hidden; transition: flex-grow .33s var(--glide), opacity .25s; } .tile.going { opacity: 0; pointer-events: none; } body.dragging .tile { transition: none; }
+.tile > header { flex: none; display: flex; align-items: center; gap: 4px; height: 26px; padding: 0 4px 0 11px; cursor: grab; touch-action: none; user-select: none; } .tile > header b, .popup > header b { flex: 1; min-width: 0; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .tile > header .u-icon { width: 22px; height: 22px; border-radius: 7px; opacity: 0; } .tile:hover > header .u-icon, .tile > header .u-icon:focus-visible { opacity: 1; } .dock-row > .tile:last-child > header { margin-right: 28px; }
+.tile-body { position: relative; flex: 1; min-height: 0; } .pic { position: absolute; inset: 0; touch-action: none; } .pic canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.fits { position: absolute; inset: 0; overflow: auto; scrollbar-width: thin; display: flex; flex-direction: column; gap: 1px; padding: 0 5px 4px; } .fits > p { padding: 6px; } .fits button { display: flex; align-items: center; gap: 10px; padding: 4px 8px; border: 0; border-radius: 8px; background: none; text-align: left; cursor: pointer; } .fits button:hover { background: color-mix(in srgb, var(--ink) 6%, transparent); } .fits button.on { background: var(--tint); } .fits span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink2); } .fits b { font-weight: 500; font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+/* parts lifted out of their panel */
+.pops { position: fixed; inset: 0; z-index: 30; pointer-events: none; } .popup { position: absolute; pointer-events: auto; display: flex; flex-direction: column; overflow: hidden; max-height: calc(100vh - 60px); background: var(--card); border-radius: calc(var(--radius) + 1px); box-shadow: 0 0 0 1px var(--rule), var(--float); transition: scale .25s var(--glide); }
+.popup.held { scale: 1.012; } .popup.ghost { position: fixed; z-index: 31; transform-origin: 0 0; pointer-events: none; } .popup > header { flex: none; display: flex; align-items: center; gap: 2px; height: 38px; padding: 3px 7px 0 16px; cursor: grab; touch-action: none; user-select: none; } .popup > header b { font-size: 14px; font-weight: 600; } .popup > header .u-icon { width: 26px; height: 26px; }
+.pop-body { overflow: auto; scrollbar-width: thin; padding: 2px 14px 14px; } .shelf { display: flex; gap: 4px; flex: none; } .shelf .u-btn { height: 26px; padding: 0 9px; }
+body.dragging { user-select: none; cursor: grabbing; } .take-back { outline: 2px solid var(--key); outline-offset: -2px; }
+
+/* working, and files held over the window */
+.spinner { flex: none; width: 13px; height: 13px; border-radius: 50%; border: 2px solid color-mix(in srgb, currentColor 30%, transparent); border-top-color: currentColor; animation: spin .8s linear infinite; } @keyframes spin { to { transform: rotate(360deg); } } .empty { margin: auto; color: var(--mute); }
+[data-drop] { position: relative; } .drop-overlay { position: fixed; inset: 10px; z-index: 70; display: grid; place-items: center; border-radius: calc(var(--radius) + 6px); border: 2.5px dashed var(--key); background: color-mix(in srgb, var(--frame) 82%, transparent); font-size: 21px; font-weight: 600; pointer-events: none; } .drop-overlay.hidden { display: none; }
+.drop-hot { outline: 2.5px dashed var(--key); outline-offset: -5px; } .drop-hot::after { content: attr(data-drop-label); position: absolute; left: 50%; top: 14px; z-index: 5; translate: -50% 0; padding: 6px 14px; border-radius: 14px; background: var(--key); color: var(--onKey); font-weight: 500; white-space: nowrap; pointer-events: none; }
+
+/* spacing */
+#app[data-density=compact] { font-size: 12.5px; } #app[data-density=compact] .u-line { min-height: 26px; } #app[data-density=compact] .u-part { gap: 5px; } #app[data-density=compact] .run { padding-block: 3px; }
+#app[data-density=roomy] .u-line { min-height: 35px; } #app[data-density=roomy] .u-part { gap: 12px; } #app[data-density=roomy] .run { padding-block: 9px; }

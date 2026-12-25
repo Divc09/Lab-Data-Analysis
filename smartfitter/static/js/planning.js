@@ -1,9 +1,12 @@
 // Measurement planning beside a fit: convergence with iterations, next scan points, ODMR magnetic sensitivity.
 import { call } from './api.js';
 import { S, emit, detLabel } from './state.js';
-import { h, mount, select, modal, dialogHead, toast, fmt, clone } from './util.js';
+import { toast, fmt, clone } from './util.js';
+import { list } from './ui.js';
+import { plotWindow } from './plotwindow.js';
+import { runName } from './names.js';
 import { displayUnit, parameterUnit, prettyUnit } from './unitdisplay.js';
-import { baseStyle, baseLayout, axisLayout, plotConfig } from './plotstyle.js';
+import { baseStyle, baseLayout, axisLayout } from './plotstyle.js';
 import { prepareFitSpec } from './fitting.js';
 
 export const planOf = (f) => (f.plan ||= { conv: {}, points: {}, view: { target: 5, count: 10, auto: false } });
@@ -108,18 +111,8 @@ export function valueFigure(f, r, parameter) {
 }
 
 export function openConvergencePlot(f) {
-  const p = planOf(f), r = p.conv[f.detector];
-  if (!r) return;
-  const names = r.summary.map((x) => x.name);
-  let parameter = names.includes(p.view.plotParam) ? p.view.plotParam : names.find((n) => /^(T1|T2|T2_star|tau|f|x0)$/.test(n)) || names[0];
-  const a = h('div', { class: 'iteration-chart' }), b = h('div', { class: 'iteration-chart' }), body = h('div', { class: 'iteration-results' });
-  const draw = () => {
-    mount(body, dialogHead('Convergence', () => m.close(), { sub: `${f.info.name} · ${detLabel(f, r.detector)}`, actions: select(names, parameter, (x) => { parameter = p.view.plotParam = x; draw(); }, { 'aria-label': 'Parameter', style: 'width:auto' }) }),
-    h('div', { class: 'note' }, r.note), a, b);
-    const fa = convergenceFigure(f, r, parameter, p.view), fb = valueFigure(f, r, parameter);
-    Plotly.react(a, fa.data, fa.layout, plotConfig({ edits: {} }));
-    Plotly.react(b, fb.data, fb.layout, plotConfig({ edits: {} }));
-  };
-  const m = modal(body, { className: 'iteration-results-modal', onClose: () => { Plotly.purge(a); Plotly.purge(b); } });
-  draw();
+  const p = planOf(f), r = p.conv[f.detector]; if (!r) return;
+  const names = r.summary.map((x) => x.name); let shown = names.includes(p.view.plotParam) ? p.view.plotParam : names.find((n) => /^(T1|T2|T2_star|tau|f|x0)$/.test(n)) || names[0];
+  const w = plotWindow({ title: 'More iterations', sub: `${runName(f.path, f.info)} · ${detLabel(f, r.detector)}`, name: 'convergence', of: f, width: 980, height: 520,
+    build: () => ({ side: true, figs: [convergenceFigure(f, r, shown, p.view), valueFigure(f, r, shown)], bar: names.length > 1 ? list(names, shown, (v) => { shown = p.view.plotParam = v; w.redraw(); }, { label: 'Value drawn' }) : null, words: [r.note] }) });
 }

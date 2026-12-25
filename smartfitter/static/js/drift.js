@@ -1,7 +1,7 @@
 // How far a particle moved between the re-hones (Rehone_* folders) that found it again: the drift of sample against stage.
 import { fmtDate, fmtTime, fmtStamp } from './util.js';
 import { REACH_UM } from './places.js';
-import { chartLayout, chartAxis } from './chartmodal.js';
+import { chartLayout, chartAxis } from './plotwindow.js';
 
 const GAPS = [[0, 900, 'under 15 min'], [900, 1800, '15–30 min'], [1800, 3600, '30–60 min'], [3600, 10800, '1–3 h'], [10800, Infinity, 'over 3 h']];
 export const COLOR = { x: '#2E9E4F', y: '#B0489E', z: '#1F5FBF' };

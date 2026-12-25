@@ -2,7 +2,7 @@
 // topbar.js, analyze.js, dock.js and one file per page.
 import { call, onBusy, busyState } from './api.js';
 import { S, emit, subscribe, active, openFile, undo, redo, addOverlay, addCompareItem, isDirty, commit, commitFigure } from './state.js';
-import { h, mount, toast, contextMenu, basename, debounce, statusLine, reportError } from './util.js';
+import { h, mount, toast, basename, debounce, statusLine, reportError } from './util.js';
 import { renderAnalyze, copyFigure, resetView } from './analyze.js';
 import { runFitScoped, kindOf } from './fitting.js';
 import { renderSide, openTool } from './side.js';
@@ -20,10 +20,12 @@ import { startTooltips } from './tooltip.js';
 import { readUi, setUi, applyUi } from './layout.js';
 import { renderDock, renderPops, popLayer, refreshViews, follow } from './dock.js';
 import { openCustomize } from './customize.js';
+import { THEMES, applyTheme, connect as connectThemes, mode, setMode, setTheme } from './themes.js';
 import { SF_PATHS, openFolder, openPath, openBeside, openFilesDialog, chooseFolder, saveSessionAs, openSessionDialog, closeAllFiles, setWatching } from './library.js';
 import { renderRuns, stepRun, runsNarrow } from './runs.js';
 import { buildTop, updateTop, runsShown } from './topbar.js';
 import { provide, openFinder } from './finder.js';
+import { pop, actions } from './ui.js';
 import { renderHome } from './home.js';
 import { openShortcuts } from './help.js';
 import { watchTick } from './watch.js';
@@ -35,10 +37,9 @@ const els = {};
 async function boot() {
   const info = await call('app_info');
   Object.assign(S, { version: info.version, desktop: info.desktop, settings: info.settings, home: info.home });
-  document.documentElement.dataset.theme = S.settings.theme === 'light' ? 'light' : 'dark';
   startTooltips();
   if (S.desktop && S.settings.zoom && S.settings.zoom !== 1) call('zoom', { factor: S.settings.zoom }, { quiet: true }).catch(() => {});
-  S.ui = readUi(S.settings.ui);
+  S.ui = readUi(S.settings.ui); applyTheme(); connectThemes(drawAll);
   Object.assign(S.library, { sort: 'date', type: 'all', ...S.settings.library_nav });
   S.library.folder = S.settings.recent_folders?.[0] || null;
   provide(commands);
@@ -51,7 +52,7 @@ async function boot() {
 }
 function buildShell() {
   const edge = (cls, title, down, reset) => h('div', { class: `edge ${cls}`, 'aria-label': `${title}. Double-click for the usual size`, onpointerdown: down, ondblclick: reset });
-  els.top = buildTop({ save: () => performWorkspaceAction('save'), saveInfo: () => currentWorkspaceActions().save, pane: togglePane, theme: toggleTheme, zoom: zoomBy });
+  els.top = buildTop({ save: () => performWorkspaceAction('save'), saveInfo: () => currentWorkspaceActions().save, pane: togglePane, zoom: zoomBy });
   els.lib = h('aside', { class: 'runs' });
   els.main = h('main', { class: 'main' });
   els.insp = h('aside', { class: 'inspector' });
@@ -77,25 +78,26 @@ function redrawRuns() { if (runsQueued || queued) return; runsQueued = true; req
 function render() {
   if (queued) return;
   queued = true;
-  requestAnimationFrame(() => {
-    queued = false;
-    // performance.measure entries (sf:library, sf:view, sf:chrome) make slow redraws visible in DevTools.
-    performance.mark('sf:render');
-    rememberMarks(); applyUi(app, els.body); renderRuns(els.lib);
-    performance.measure('sf:library', 'sf:render'); performance.mark('sf:view');
-    const v = S.view, framed = FRAMED[v], work = (v === 'analyze' && !!active()) || !!framed;
-    app.dataset.page = framed ? v : work ? 'analyze' : 'home';
-    els.center.classList.toggle('no-dock', !S.ui.showDock || !work);
-    for (const e of [els.insp, els.inspHandle]) e.classList.toggle('hidden', !work);
-    if (framed) framed({ main: els.main, side: els.insp, dock: els.dock });
-    else if (!work) { renderHome(els.main); mount(els.insp); }
-    else renderAnalyze(els.main, els.insp);
-    performance.measure('sf:view', 'sf:view'); performance.mark('sf:chrome');
-    if (framed) { const bare = (e) => !e.childElementCount; els.center.classList.toggle('no-dock', !S.ui.showDock || bare(els.dock)); for (const e of [els.insp, els.inspHandle]) e.classList.toggle('hidden', bare(els.insp)); } else renderDock(els.dock);
-    renderPops(); refreshViews(); updateTop(); applyWidths(); renderStatus(); slideMarks();
-    if (shownView !== v) { if (shownView !== null) comeIn(els.center); shownView = v; app.dataset.framed = String(!!framed); }
-    performance.measure('sf:chrome', 'sf:chrome');
-  });
+  requestAnimationFrame(drawAll);
+}
+function drawAll() {
+  queued = false;
+  // performance.measure entries (sf:library, sf:view, sf:chrome) make slow redraws visible in DevTools.
+  performance.mark('sf:render');
+  rememberMarks(); applyUi(app, els.body); renderRuns(els.lib);
+  performance.measure('sf:library', 'sf:render'); performance.mark('sf:view');
+  const v = S.view, framed = FRAMED[v], work = (v === 'analyze' && !!active()) || !!framed;
+  app.dataset.page = framed ? v : work ? 'analyze' : 'home';
+  els.center.classList.toggle('no-dock', !S.ui.showDock || !work);
+  for (const e of [els.insp, els.inspHandle]) e.classList.toggle('hidden', !work);
+  if (framed) framed({ main: els.main, side: els.insp, dock: els.dock });
+  else if (!work) { renderHome(els.main); mount(els.insp); }
+  else renderAnalyze(els.main, els.insp);
+  performance.measure('sf:view', 'sf:view'); performance.mark('sf:chrome');
+  if (framed) { const bare = (e) => !e.childElementCount; els.center.classList.toggle('no-dock', !S.ui.showDock || bare(els.dock)); for (const e of [els.insp, els.inspHandle]) e.classList.toggle('hidden', bare(els.insp)); } else renderDock(els.dock);
+  renderPops(); refreshViews(); updateTop(); applyWidths(); renderStatus(); slideMarks();
+  if (shownView !== v) { if (shownView !== null) comeIn(els.center); shownView = v; app.dataset.framed = String(!!framed); }
+  performance.measure('sf:chrome', 'sf:chrome');
 }
 function renderInspectorOnly() {
   const f = active();
@@ -119,10 +121,8 @@ function currentWorkspaceActions() {
   }, {
     analysis_save: () => saveResults(active()), analysis_copy: () => copyFigure(active()),
     figure_save: () => {
-      const rect = els.top.querySelector('.top-save')?.getBoundingClientRect();
-      contextMenu(rect?.left || 20, rect?.bottom || 50, ['svg', 'png', 'pdf'].map((kind) => ({
-        label: `Export figure as ${kind.toUpperCase()}…`, run: () => exportFigure(kind).catch((e) => toast(e.message, 'err')),
-      })));
+      const at = els.top.querySelector('.top-save') || els.top;
+      pop(at, 'figure-save', () => actions(['svg', 'png', 'pdf'].map((kind) => ({ label: `Save the page as ${kind.toUpperCase()}…`, run: () => exportFigure(kind).catch((e) => toast(e.message, 'err')) }))), { cls: 'menu', end: true });
     },
     figure_copy: () => exportFigure('copy'), trend_save: saveCompareTrend, overlay_copy: copyCompareOverlay,
     day_save: saveDaySummary, day_copy: copyDaySummary, stack_save: saveStackResults, stack_copy: copyStackResults,
@@ -132,7 +132,7 @@ function currentWorkspaceActions() {
 
 async function performWorkspaceAction(kind) {
   const action = currentWorkspaceActions()[kind];
-  if (!action?.enabled) { toast(action ? `No results available to ${action.label.toLowerCase()}.` : 'Copy is unavailable in this workspace.'); return; }
+  if (!action?.enabled) { toast(action ? `Nothing here to ${action.label.toLowerCase().replace(/…$/, '')} yet.` : 'There is nothing to copy on this page.'); return; }
   try { await action.run(); } catch (e) { toast(e.message, 'err'); }
 }
 
@@ -147,7 +147,7 @@ function commands() {
       f && ['Reset plot view', 'Ctrl Home', () => resetView(f)], f && ['Edit plot', '', () => { S.view = 'analyze'; S.editor.open = true; emit(); }], f && ['Add current plot to Figure', '', () => import('./figure.js').then((m) => m.addCurrentPlot())],
       ['Go to Analyze', '', goTo('analyze')], ['Go to Compare', '', goTo('compare')], ['Go to Figure', '', goTo('figure')], ['Go to Day', '', goTo('day')], ['Go to Stacks', '', goTo('stack')], ['Go to AutoFind', '', goTo('autofind')], ['Go to Batch', '', goTo('batch')], ['Go to the start page', '', goTo('home')],
       ['Close all open files', '', closeAllFiles], f && ['Show file in folder', '', () => call('reveal', { path: f.path })], ['Next run', 'Alt Down', () => stepRun(1)], ['Previous run', 'Alt Up', () => stepRun(-1)],
-      ['Dark or light theme', '', toggleTheme, 'switch colours night'], ['Larger interface', 'Ctrl +', () => zoomBy(1)], ['Smaller interface', 'Ctrl −', () => zoomBy(-1)], ['Normal interface size', 'Ctrl 0', () => zoomBy(0)],
+      ...THEMES.map((q) => [`Colours: ${q.name}`, '', () => setTheme(q.id), `theme ${q.says}`]), ['Dark or light', '', () => setMode(mode() === 'light' ? 'dark' : 'light'), 'switch colours night'], ['Larger interface', 'Ctrl +', () => zoomBy(1)], ['Smaller interface', 'Ctrl −', () => zoomBy(-1)], ['Normal interface size', 'Ctrl 0', () => zoomBy(0)],
       ['Show or hide the runs', 'Ctrl B', () => togglePane('showLib')], ['Show or hide the pictures', 'Ctrl J', () => togglePane('showDock')], ['Show or hide the tools', 'Ctrl I', () => togglePane('showTools')], ['Only the plot', 'Ctrl .', toggleAll, 'focus hide everything'], ['Customize the window…', '', openCustomize, 'layout arrange theme colours'],
       ['Undo', 'Ctrl Z', undo], ['Redo', 'Ctrl Y', redo], ['Shortcuts', '?', openShortcuts, 'keyboard mouse help keys']].filter(Boolean).map(([label, kbd, run, words = '']) => ({ label, kbd, run, words })),
   ];
@@ -165,11 +165,6 @@ export function toggleAll() {
   const keys = ['showLib', 'showDock', 'showTools'];
   if (keys.some((k) => S.ui[k])) { before = Object.fromEntries(keys.map((k) => [k, S.ui[k]])); setUi(Object.fromEntries(keys.map((k) => [k, false]))); }
   else setUi(before || Object.fromEntries(keys.map((k) => [k, true])));
-}
-export function toggleTheme() {
-  const theme = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light';
-  document.documentElement.dataset.theme = S.settings.theme = theme; call('settings_set', { patch: { theme } }, { quiet: true });
-  emit();
 }
 // Size of the interface. The app window has no zoom of its own, so it is set there; a browser keeps its own Ctrl + and −.
 const ZOOMS = [0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2];
@@ -257,7 +252,6 @@ document.addEventListener('keydown', (e) => {
     return;
   }
   if (e.key === 'Escape') {
-    document.querySelectorAll('.popover,.ctx').forEach((p) => p.remove());
     if (f?.tool === 'select') { f.tool = 'zoom'; emit(); }
     else if (f?.pins?.length) { f.pins = []; emit(); }
     else if (f?.measure?.length) { f.measure = []; emit(); }

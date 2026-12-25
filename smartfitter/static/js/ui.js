@@ -20,15 +20,18 @@ export const cards = (options, value, run, { label = '', cls = '' } = {}) => h('
 export const toggle = (value, run, { label, title, disabled } = {}) => h('button', { type: 'button', class: `u-switch ${value ? 'on' : ''}`, role: 'switch', 'aria-checked': String(!!value), 'aria-label': label, title, disabled, onclick: (e) => { e.stopPropagation(); run(!value); } }, h('i'));
 
 // ---- rows
+// A field without a name of its own is read out by the name in front of it.
+const named = (label, control) => { for (const el of control?.querySelectorAll?.('input,select') || []) if (!el.getAttribute('aria-label')) el.setAttribute('aria-label', label); return control; };
 // What it is on the left, its control on the right.
 export const line = (label, control, { title, hint, cls = '' } = {}) => {
   const flips = control?.classList?.contains('u-switch');
   if (flips && !control.getAttribute('aria-label')) control.setAttribute('aria-label', label);
+  named(label, control);
   return h('div', { class: `u-line ${flips ? 'flips' : ''} ${cls}`, title, onclick: flips ? (e) => { if (e.target.closest('button,input,select')) return; control.click(); } : null }, h('span', { class: 'u-label' }, label, hint ? h('small', {}, hint) : null), control);
 };
 export const switchLine = (label, value, run, o = {}) => line(label, toggle(value, run, { label, disabled: o.disabled }), o);
 // Label above a control that needs the full width.
-export const over = (label, control, { title } = {}) => h('div', { class: 'u-over', title, role: 'group', 'aria-label': label }, h('span', { class: 'u-label' }, label), control);
+export const over = (label, control, { title } = {}) => h('div', { class: 'u-over', title, role: 'group', 'aria-label': label }, h('span', { class: 'u-label' }, label), named(label, control));
 // A number or a word to type; commits on Enter or when left. unit is shown behind it.
 export const typed = (value, run, { unit, width, ...props } = {}) => h('span', { class: 'u-typed', style: width ? `width:${width}px` : null }, input(value, run, { class: 'u-input', ...(props.numeric && MEASURED.test(unit || '') ? { unit } : {}), ...props }), unit ? h('i', {}, unit) : null);
 const MEASURED = /^(?:[pnuµμm]?s|[kMG]?Hz|[nuµμmkc]?m|[mµμu]?T|G|min|h)$/; // units a field also accepts typed: "1.5 us" in a field of ns
@@ -61,7 +64,7 @@ export function closePop() { const p = up; up = null; if (!p) return; removeEven
 export const popOpen = (key) => up?.key === key;
 export function pop(anchor, key, build, { cls = '', side = 'below', end = false, done = null, focus = true } = {}) {
   if (popOpen(key)) { closePop(); return null; }
-  closePop(); document.querySelectorAll('.popover, .ctx').forEach((p) => p.remove());
+  closePop();
   const el = h('div', { class: `u-pop ${cls}`, role: 'dialog', tabindex: '-1' }), box = (anchor.getBoundingClientRect ? anchor.getBoundingClientRect() : anchor);
   const draw = () => {
     const at = el.scrollTop, all = () => [...el.querySelectorAll('button,input,select')], i = all().indexOf(document.activeElement);
@@ -76,13 +79,13 @@ export function pop(anchor, key, build, { cls = '', side = 'below', end = false,
   el.style.transformOrigin = `${end ? 'right' : 'left'} ${above ? 'bottom' : 'top'}`;
   if (!motionOff()) el.animate([{ opacity: 0, transform: `translateY(${above ? 6 : -6}px) scale(.97)` }, { opacity: 1, transform: 'none' }], { duration: 190, easing: 'cubic-bezier(.2,.9,.25,1)' });
   const mark = anchor.dataset ? (anchor.dataset.pop = key) : null;
-  up = { key, el, done, away: (e) => { if (!el.contains(e.target) && !e.target.closest?.(`.tip, .ctx, .modal-back${mark ? `, [data-pop="${CSS.escape(key)}"]` : ''}`)) closePop(); } };
+  up = { key, el, done, away: (e) => { if (!el.contains(e.target) && !e.target.closest?.(`.tip, .w-veil${mark ? `, [data-pop="${CSS.escape(key)}"]` : ''}`)) closePop(); } };
   addEventListener('pointerdown', up.away, true); addEventListener('resize', closePop);
   el.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') { e.stopPropagation(); closePop(); anchor.focus?.(); return; }
-    if (e.target.matches('input,select') || !/^Arrow(Up|Down)$/.test(e.key)) return;
+    if (e.target.matches('input,select') || !/^(Arrow(Up|Down)|Home|End)$/.test(e.key)) return;
     const all = [...el.querySelectorAll('button:not(:disabled)')], i = all.indexOf(document.activeElement);
-    all[(i + (e.key === 'ArrowDown' ? 1 : -1) + all.length) % all.length]?.focus(); e.preventDefault(); e.stopPropagation();
+    all[e.key === 'Home' ? 0 : e.key === 'End' ? all.length - 1 : e.key === 'ArrowUp' && i < 0 ? all.length - 1 : (i + (e.key === 'ArrowDown' ? 1 : -1) + all.length) % all.length]?.focus(); e.preventDefault(); e.stopPropagation();
   });
   if (focus) el.focus({ preventScroll: true });
   return el;
@@ -91,8 +94,8 @@ export function pop(anchor, key, build, { cls = '', side = 'below', end = false,
 export const actions = (items, close = closePop) => h('div', { class: 'u-acts' }, items.map((it) => (it === null ? h('hr') : it ? h('button', { type: 'button', class: it.risk ? 'risk' : '', disabled: !!it.disabled, title: it.title, 'aria-pressed': it.on === undefined ? null : String(!!it.on), onclick: () => { if (!it.stay) close(); it.run(); } },
   it.ic ? icon(it.ic, 15) : null, h('span', {}, it.label), it.note ? h('small', {}, it.note) : null, it.on !== undefined ? h('i', { class: `u-tick ${it.on ? 'on' : ''}` }) : null, it.key ? h('kbd', {}, it.key) : null) : null)));
 
-// The same as a menu where the pointer is.
-export function menuAt(e, key, items) { closePop(); const x = e.clientX, y = e.clientY; return pop({ left: x, right: x, top: y, bottom: y }, key, () => actions(items.filter((it) => it !== undefined)), { cls: 'menu' }); }
+// The same as a menu where the pointer is. undefined entries are left out; name says what the menu is about.
+export function menuAt(e, key, items, name = '') { closePop(); const x = e.clientX, y = e.clientY; return pop({ left: x, right: x, top: y, bottom: y }, key, () => [name ? h('h4', {}, name) : null, actions(items.filter((it) => it !== undefined))], { cls: 'menu' }); }
 
 // ---- inside a tool
 // One subject of a tool under its own small title.

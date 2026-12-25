@@ -3,8 +3,8 @@
 import { call } from './api.js';
 import { byAcquisition, S, emit, active, comparable } from './state.js';
 import { filePresentation, makePrimary } from './seriescontrol.js';
-import { h, mount, icon, contextMenu, toast, fmtTime, fmtDate, basename, dirname, typeName, mapSize, modal, dialogHead } from './util.js';
-import { btn, iconBtn, pick, list, switchLine, line, over, facts, note, row, gap, pop, closePop } from './ui.js';
+import { h, mount, icon, toast, fmtTime, fmtDate, basename, dirname, typeName, mapSize } from './util.js';
+import { btn, iconBtn, pick, list, switchLine, line, over, facts, row, gap, pop, closePop, menuAt } from './ui.js';
 import { settingsText } from './libsearch.js';
 import { runName, folderName } from './names.js';
 import { headline, headlineShort } from './headline.js';
@@ -14,6 +14,7 @@ import { tagName } from './mapmarks.js';
 import * as lib from './library.js';
 import { SF_PATHS, infoOf, picked } from './library.js';
 import { optionsFor } from './finder.js';
+import { plotWindow } from './plotwindow.js';
 import { currentFigure } from './analyze.js';
 
 let root = null, box = null, focusOn = null, anchorAt = null;
@@ -105,18 +106,20 @@ export function stepRun(by) {
 }
 export function runMenu(e, p) {
   const main = active(), i = infoOf(p), f = S.files[p], over = S.overlays.includes(p) && !!f, fits = main && main.path !== p && comparable(i, main.info), same = lib.onSameParticle(p);
-  contextMenu(e.clientX, e.clientY, [
-    { label: over && fits ? 'Open on its own' : 'Open', run: () => lib.openPath(p) },
-    over && fits ? { label: 'Make it the main run (keep the comparison)', run: () => makePrimary(main, f) } : null,
-    fits ? { label: over ? 'Take off the plot' : 'Compare on this plot', run: () => lib.setCompared(p, !over) } : null,
-    same.length ? { label: `Compare all ${same.length} ${tagName(i.tag)} runs of this particle`, run: () => lib.compareRuns(same) } : null,
-    { label: 'Add to a set on the Compare page', run: () => lib.toCompareSet(p) },
-    main && main.path !== p ? { label: 'Subtract from the open run (baseline)', run: () => lib.asBaseline(p) } : null,
-    { label: 'Show in its folder', run: () => call('reveal', { path: p }) },
-    { label: 'Copy path', run: () => navigator.clipboard.writeText(p).then(() => toast('Path copied', 'ok')) },
-    f ? { label: 'Close', run: () => lib.closeFile(p) } : null,
-    Object.keys(S.files).length > 1 ? { label: 'Close all open files', run: lib.closeAllFiles } : null,
-  ]);
+  menuAt(e, 'run-menu', [
+    { label: over && fits ? 'Open on its own' : 'Open', ic: 'open', run: () => lib.openPath(p) },
+    over && fits ? { label: 'Make it the main run', title: 'The comparison stays', ic: 'swap', run: () => makePrimary(main, f) } : undefined,
+    fits ? { label: over ? 'Take off the plot' : 'Compare on this plot', ic: over ? 'minus' : 'plus', run: () => lib.setCompared(p, !over) } : undefined,
+    same.length ? { label: `Compare all ${same.length} ${tagName(i.tag)} runs of this particle`, ic: 'compare', run: () => lib.compareRuns(same) } : undefined,
+    { label: 'Add to the Compare page', ic: 'layers', run: () => lib.toCompareSet(p) },
+    main && main.path !== p ? { label: 'Subtract from the open run', title: 'As its baseline, point by point', ic: 'process', run: () => lib.asBaseline(p) } : undefined,
+    null,
+    { label: 'Show in its folder', ic: 'folder', run: () => call('reveal', { path: p }) },
+    { label: 'Copy path', ic: 'copy', run: () => navigator.clipboard.writeText(p).then(() => toast('Path copied', 'ok')) },
+    f ? null : undefined,
+    f ? { label: 'Close', ic: 'close', run: () => lib.closeFile(p) } : undefined,
+    f && Object.keys(S.files).length > 1 ? { label: 'Close all open files…', risk: true, ic: 'trash', run: lib.closeAllFiles } : undefined,
+  ], runName(p, i));
 }
 
 // ---- the card beside a run
@@ -127,7 +130,7 @@ const leavePeek = () => { clearTimeout(waiting); waiting = setTimeout(hidePeek, 
 export const peeks = (p) => ({ onpointerenter: (e) => { if (e.pointerType === 'mouse') askPeek(e.currentTarget, p); }, onpointerleave: leavePeek });
 function askPeek(el, p) { clearTimeout(waiting); waiting = setTimeout(() => peekNow(el, p), card || performance.now() - warm < 200 ? 40 : 480); }
 function peekNow(el, p) {
-  if (!el.isConnected || document.querySelector('.u-pop, .ctx, .modal-back') || document.body.classList.contains('dragging')) return;
+  if (!el.isConnected || document.querySelector('.u-pop, .w-veil') || document.body.classList.contains('dragging')) return;
   const i = infoOf(p), f = S.files[p], file = lib.listedFile(p), dot = mark(p, i), [done, target] = share(i), first = !card, at = i.stage;
   const stamp = (s) => `${fmtDate(s)}, ${new Date(s * 1000).toLocaleTimeString('en-GB')}`;
   card?.remove();
@@ -193,7 +196,7 @@ function groupRow({ group: g, kids }) {
   return h('div', { class: `run group ${open ? 'open' : ''}`, tabindex: '0', title: `${g.path}\n${g.files.length} scans${xyz(r?.final) ? `, final position ${r.final.map((x) => x.toFixed(3)).join(', ')} µm` : ''}${kids.length < g.files.length ? `\n${kids.length} of them match the filter` : ''}`,
     onkeydown: (e) => { if ((e.key === 'ArrowRight' && !open) || (e.key === 'ArrowLeft' && open)) { e.preventDefault(); flip(); } else keys(e); },
     onclick: (e) => { if (!e.target.closest('button')) openRehone(g); },
-    oncontextmenu: (e) => { e.preventDefault(); contextMenu(e.clientX, e.clientY, [{ label: 'Show the final map and Z scan', run: () => openRehone(g) }, { label: open ? 'Hide the steps' : 'List every step', run: flip }, { label: 'Open this folder', run: () => lib.openFolder(g.path) }, { label: 'Show in its folder', run: () => call('reveal', { path: g.path }) }]); } },
+    oncontextmenu: (e) => { e.preventDefault(); menuAt(e, 'group-menu', [{ label: 'Final map and Z scan', ic: 'zoom', run: () => openRehone(g) }, { label: open ? 'Hide the steps' : 'List every step', ic: 'iters', run: flip }, { label: 'Open this folder', ic: 'folder', run: () => lib.openFolder(g.path) }, { label: 'Show in its folder', ic: 'export', run: () => call('reveal', { path: g.path }) }]); } },
   h('span', { class: 'run-pic stack' }, picture(final.path, 'run'), bad ? h('i', { class: 'run-dot warn' }) : null, h('time', {}, fmtTime(g.end))),
   h('span', { class: 'run-text' }, h('b', {}, `Rehone${label(g) ? ` · ${label(g)}` : ''}`), h('small', {}, h('time', {}, fmtTime(g.end)), h('span', {}, bad ? r.why : xyz(r?.moved) ? `moved ${um(r.moved)}` : `${g.files.length} scans`))),
   h('button', { type: 'button', class: 'run-more', 'aria-expanded': String(open), 'aria-label': open ? 'Hide the steps' : 'List every step', onclick: (e) => { e.stopPropagation(); flip(); } }, h('i', { class: 'u-chev' })));
@@ -205,12 +208,10 @@ async function openRehone(g) {
   for (const m of want) try { got.push(await openFile(m.path, { primary: false })); } catch { /* said by the call */ }
   if (!got.length) return;
   lib.requestPeeks(got.map((f) => f.path));
-  const r = g.result, plots = got.map(() => h('div', { class: 'rh-plot' }));
-  const m = modal(h('div', { class: 'dlg' }, dialogHead(`Rehone${label(g) ? ` · ${label(g)}` : ''}`, () => m.close(), { sub: `${fmtDate(g.end)}, ${fmtTime(Math.min(...g.files.map(lib.rowTime)))}–${fmtTime(g.end)}` }),
-    r ? facts([['Ended', r.why], ['Moved', xyz(r.moved) && um(r.moved)], ['Final position', xyz(r.final) && `${r.final.map((x) => x.toFixed(3)).join(', ')} µm`]]) : note('This folder has no readable RH_*_log.mat.'),
-    h('div', { class: 'rh-plots' }, got.map((f, i) => h('section', {}, row(h('b', {}, runName(f.path, f.info)), gap(), btn('Open', () => { m.close(); lib.openPath(f.path); }, { kind: 'line' })), plots[i]))),
-    row(gap(), btn(`List all ${g.files.length} steps`, () => { m.close(); S.library.rehoneOpen = { ...S.library.rehoneOpen, [g.path]: true }; renderRuns(); }))), { className: 'rh-modal' });
-  got.forEach((f, i) => { const fig = currentFigure(f); if (fig) Plotly.newPlot(plots[i], fig.data, { ...fig.layout, width: undefined, height: undefined, autosize: true }, { displaylogo: false, responsive: true }); });
+  const r = g.result, times = `${fmtDate(g.end)}, ${fmtTime(Math.min(...g.files.map(lib.rowTime)))} to ${fmtTime(g.end)}`;
+  const w = plotWindow({ title: `Rehone${label(g) ? ` · ${label(g)}` : ''}`, sub: times, name: 'rehone', width: 1040, height: 620, build: () => ({ side: true, figs: got.map((f) => currentFigure(f)).filter(Boolean),
+    words: [r ? null : 'This folder has no readable RH_*_log.mat.'], below: r ? facts([['Ended', r.why], ['Moved', xyz(r.moved) && um(r.moved)], ['Final position', xyz(r.final) && `${r.final.map((x) => x.toFixed(3)).join(', ')} µm`]]) : null }),
+  foot: () => [...got.map((f) => btn(`Open ${runName(f.path, f.info)}`, () => lib.openPath(f.path), { kind: 'line' })), gap(), btn(`List all ${g.files.length} steps`, () => { S.library.rehoneOpen = { ...S.library.rehoneOpen, [g.path]: true }; w.close(); renderRuns(); })] });
 }
 
 // ---- the column
@@ -223,7 +224,7 @@ function emptyWords(seen) {
   return h('div', { class: 'runs-none' }, h('p', {}, `Nothing here matches ${by}.${here.files.some((f) => !l.peeks[f.path]) ? ' Some files are still being read.' : ''}`), btn('Show everything', () => { lib.clearFilter(); const s = document.getElementById('lib-filter'); if (s) s.value = ''; }, { kind: 'line' }));
 }
 const subfolders = (here) => { // the ones Rehone rows stand for are not repeated
-  const all = (here?.folders || []).filter((d) => S.library.mergeRehone === false || !here.groups?.some((g) => g.path === d.path)), open = S.library.allFolders || !here.files.length, few = open ? all : all.slice(0, 4);
+  const all = (here?.folders || []).filter((d) => S.library.mergeRehone === false || !here.groups?.some((g) => g.path === d.path)), open = S.library.allFolders || !here?.files.length, few = open ? all : all.slice(0, 4);
   return all.length ? h('div', { class: 'runs-folders' }, few.map((d) => h('button', { type: 'button', title: d.path, onclick: () => lib.openFolder(d.path) }, icon('folder', 14), h('span', {}, folderName(d.name)))), all.length > few.length ? h('button', { type: 'button', class: 'dim', onclick: () => { S.library.allFolders = true; renderRuns(); } }, `${all.length - few.length} more folders`) : null) : null;
 };
 export const runsNarrow = () => S.libCollapsed ?? (innerWidth < 1120 && S.view === 'analyze' && !!active());

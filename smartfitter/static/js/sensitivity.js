@@ -1,11 +1,13 @@
 // Leave-one-out diagnostics and explicit, recorded iteration exclusions.
-import { modelName } from './modelinfo.js';
 import { call } from './api.js';
 import { S, commit, emit, loadData, detLabel } from './state.js';
-import { h, mount, field, select, modal, dialogHead, toast, fmt, clone, check } from './util.js';
+import { h, toast, fmt, clone } from './util.js';
+import { btn, list, over, typed, toggle, note, care, waits, gap, table, pop } from './ui.js';
+import { plotWindow } from './plotwindow.js';
+import { runName } from './names.js';
 import { displayValue, displayUnit, parameterUnit, prettyUnit } from './unitdisplay.js';
 import { formatIterationRange, parseIterationRange } from './iterations.js';
-import { baseStyle, baseLayout, axisLayout, plotConfig } from './plotstyle.js';
+import { baseStyle, baseLayout, axisLayout } from './plotstyle.js';
 
 const specKey = (spec) => { const s = { ...spec }; delete s.custom_spec; return JSON.stringify(s); };
 export function sensitivityStale(f, result = f.iterationSensitivity?.[f.detector]) {
@@ -41,20 +43,19 @@ export function sensitivityCSV(f, result = f.iterationSensitivity?.[f.detector])
   const cell = (v) => `"${String(v ?? '').replaceAll('"', '""')}"`;
   return [keys.join(','), ...rows.map((r) => r.map(cell).join(','))].join('\r\n');
 }
-export function sensitivityFigure(f, result, parameter, { errorBars = true, revision = 0 } = {}) {
-  const rows = sensitivityRows(result, parameter), base = result.baseline.params.find((p) => p.name === parameter);
-  const unit = parameterUnit(base || {}, f.info), shown = displayUnit(base?.value, unit);
-  const st = baseStyle({ title: `${parameter} after omission`, x: {}, y: {} });
-  return { data: [{ type: 'scatter', mode: 'markers',
-    x: rows.map((r, i) => `${i < result.rows.length ? 'Omit' : 'Group'} ${formatIterationRange(r.omitted)}`),
-    y: rows.map((r) => r.comparable && Number.isFinite(r.parameter_fit?.value) ? r.parameter_fit.value * shown.scale : null),
-    marker: { size: 9, color: '#2a78d6' }, error_y: { type: 'data',
-      array: rows.map((r) => Number.isFinite(r.parameter_fit?.error) ? r.parameter_fit.error * shown.scale : null), visible: errorBars }, showlegend: false }],
-    layout: baseLayout(st, { xaxis: { ...axisLayout(st, 'x', 'Omitted iteration(s)'), type: 'category' },
-      yaxis: axisLayout(st, 'y', `${parameter} [${prettyUnit(shown.unit) || 'unitless'}]`),
-      shapes: Number.isFinite(base?.value) ? [{ type: 'line', xref: 'paper', x0: 0, x1: 1, y0: base.value * shown.scale,
-        y1: base.value * shown.scale, line: { dash: 'dash', color: '#d56722' } }] : [],
-      uirevision: `${parameter}:${errorBars}:${revision}`, margin: { l: 65, r: 20, b: 45, t: 35 }, showlegend: false }) };
+// One point per refit, named by what was left out; the line is the fit with all of them, the band the limit around it.
+export function sensitivityFigure(f, result, parameter, { errorBars = true, revision = 0, omitted = [], threshold = null } = {}) {
+  const rows = sensitivityRows(result, parameter), base = result.baseline.params.find((p) => p.name === parameter), unit = parameterUnit(base || {}, f.info), shown = displayUnit(base?.value, unit);
+  const st = baseStyle({ title: '', x: {}, y: {} }), level = Number.isFinite(base?.value) ? base.value * shown.scale : null, out = (r) => r.omitted.length === 1 && omitted.includes(r.omitted[0]), far = (r) => Number.isFinite(r.percent) && Math.abs(r.percent) >= threshold;
+  const colour = rows.map((r) => (threshold !== null && far(r) ? '#d56722' : '#2a78d6')), wide = level === null || threshold === null ? 0 : Math.abs(level) * threshold / 100;
+  return { data: [{ type: 'scatter', mode: 'markers', x: rows.map((r, i) => (i < result.rows.length ? formatIterationRange(r.omitted) : `${formatIterationRange(r.omitted)} together`)),
+    y: rows.map((r) => (r.comparable && Number.isFinite(r.parameter_fit?.value) ? r.parameter_fit.value * shown.scale : null)),
+    marker: { size: 9, color: colour, symbol: rows.map((r) => (out(r) ? 'circle-open' : 'circle')), line: { width: 2, color: colour } }, customdata: rows.map((r) => (Number.isFinite(r.percent) ? `${r.percent >= 0 ? '+' : '−'}${fmt(Math.abs(r.percent), 3)} %` : '')),
+    hovertemplate: `without %{x}<br>${parameter} = %{y:.5g} ${prettyUnit(shown.unit)}<br>%{customdata}<extra></extra>`,
+    error_y: { type: 'data', array: rows.map((r) => (Number.isFinite(r.parameter_fit?.error) ? r.parameter_fit.error * shown.scale : null)), visible: errorBars }, showlegend: false }],
+  layout: baseLayout(st, { xaxis: { ...axisLayout(st, 'x', 'Iteration left out'), type: 'category' }, yaxis: axisLayout(st, 'y', `${parameter}${shown.unit ? ` [${prettyUnit(shown.unit)}]` : ''}`),
+    shapes: level === null ? [] : [wide ? { type: 'rect', xref: 'paper', x0: 0, x1: 1, y0: level - wide, y1: level + wide, line: { width: 0 }, fillcolor: '#2a78d6', opacity: .1, layer: 'below' } : null, { type: 'line', xref: 'paper', x0: 0, x1: 1, y0: level, y1: level, line: { dash: 'dash', color: '#2a78d6', width: 1.2 } }].filter(Boolean),
+    uirevision: `${parameter}:${errorBars}:${revision}`, margin: { l: 65, r: 20, b: 45, t: 20 }, showlegend: false }) };
 }
 function downloadCSV(f, result) {
   const a = h('a', { download: `${f.info.name.replace(/\.mat$/i, '')}_iteration_sensitivity.csv`,
@@ -87,19 +88,6 @@ export async function runSensitivity(f) {
     if (f.detector === args.detector) openSensitivity(f);
   } finally { f.sensitivityFitting = false; emit(); }
 }
-export function sensitivityActions(f) {
-  const it = f.data[f.detector]?.iterations, result = f.iterationSensitivity?.[f.detector];
-  if (!it) return null;
-  return h('div', { class: 'sensitivity-actions' },
-    h('div', { class: 'row wrap' },
-      h('button', { class: 'btn', disabled: f.fitting || f.iterationFitting || f.sensitivityFitting || it.selected.length < 2,
-        onclick: () => runSensitivity(f) }, f.sensitivityFitting ? 'Checking omissions…' : 'Check iteration sensitivity…'),
-      result ? h('button', { class: 'btn', onclick: () => openSensitivity(f) }, 'Sensitivity results…') : null),
-    field('Auto-exclude if parameter changes ≥ (%)', h('input', { class: 'field', type: 'number', min: 0, value: f.iterationView?.sensitivity?.threshold ?? 10,
-      'aria-label': 'Auto exclusion threshold percent', oninput: (e) => { const v = Number(e.target.value); ((f.iterationView ||= {}).sensitivity ||= {}).threshold = Number.isFinite(v) && v >= 0 ? v : 10; } })),
-    h('div', { class: 'note' }, `Fits the full selection and each omission, then automatically deselects flagged iterations and refits the main plot. Default parameter: T1 / T2 / timescale. Restore iterations in Process → Iterations used for mean + fit.${result && sensitivityStale(f) ? ' Saved sensitivity is STALE; rerun for current data/settings.' : ''}`));
-}
-
 export async function applySensitivitySelection(f, result, view) {
   if (f.fitting || f.iterationFitting || f.sensitivityFitting || sensitivityStale(f, result)) throw new Error('Rerun sensitivity for the current detector, observable and settings first.');
   const omitted = [...new Set(view.omitted || [])].sort((a, b) => a - b);
@@ -124,82 +112,41 @@ export async function applySensitivitySelection(f, result, view) {
 
 export function openSensitivity(f) {
   const result = f.iterationSensitivity?.[f.detector]; if (!result) return;
-  const names = result.baseline.params.map((p) => p.name);
-  const view = ((f.iterationView ||= {}).sensitivity ||= { threshold: 10, omitted: [], reason: '' });
+  const names = result.baseline.params.map((p) => p.name), view = ((f.iterationView ||= {}).sensitivity ||= { threshold: 10, omitted: [], reason: '' });
   if (!names.includes(view.parameter)) view.parameter = sensitivityParameter(result);
   view.omitted = result.selected.filter((i) => !(f.data[f.detector]?.iterations?.selected || result.selected).includes(i));
-  let busy = false, closed = false;
-  const chart = h('div', { class: 'iteration-chart', 'aria-label': 'Omission sensitivity plot' });
-  const body = h('div', { class: 'iteration-results' });
-  const updateSelection = async (omitted) => {
+  let busy = '';
+  const leaveOut = async (omitted) => {
     if (busy) return;
-    const old = [...view.omitted]; busy = true; draw();
-    try {
-      await applySensitivitySelection(f, result, { ...view, omitted });
-      view.omitted = [...omitted];
-    } catch (e) { view.omitted = old; toast(e.message, 'err'); }
-    finally { busy = false; if (!closed) draw(); emit(); }
+    const old = [...view.omitted]; busy = 'Fitting…'; w.redraw();
+    try { await applySensitivitySelection(f, result, { ...view, omitted }); view.omitted = [...omitted]; } catch (e) { view.omitted = old; toast(e.message, 'err'); } finally { busy = ''; w.redraw(); emit(); }
   };
-  const testGroup = async () => {
+  const flip = (i) => leaveOut(view.omitted.includes(i) ? view.omitted.filter((n) => n !== i) : [...view.omitted, i]);
+  const together = async () => {
     if (busy || !view.omitted.length) return;
-    busy = true; f.sensitivityFitting = true; draw();
+    busy = 'Fitting…'; f.sensitivityFitting = true; w.redraw();
     try {
-      const out = await call('iteration_sensitivity', { path: f.path, detector: result.detector, mode: result.mode,
-        proc: clone(result.processing), spec: clone(result.fit_spec), omit_groups: [view.omitted] }, { label: 'Testing combined omission' });
+      const out = await call('iteration_sensitivity', { path: f.path, detector: result.detector, mode: result.mode, proc: clone(result.processing), spec: clone(result.fit_spec), omit_groups: [view.omitted] }, { label: 'Fitting without all of them' });
       commit('test combined iteration omission'); result.group = out.rows[0];
-    } finally { busy = false; f.sensitivityFitting = false; if (!closed) draw(); emit('insp'); }
+    } finally { busy = ''; f.sensitivityFitting = false; w.redraw(); emit('insp'); }
   };
-  const draw = () => {
-    if (closed) return;
-    const stale = sensitivityStale(f, result), rows = sensitivityRows(result, view.parameter);
-    const base = result.baseline.params.find((p) => p.name === view.parameter);
-    const unit = parameterUnit(base || {}, f.info);
-    const show = (p) => displayValue(p?.value, p?.error, unit, { precision: 3 }).withUnit;
-    const percent = (v) => Number.isFinite(v) ? `${v >= 0 ? '+' : ''}${fmt(v, 3)}%` : 'n/a';
-    const range = h('input', { class: 'field', value: formatIterationRange(view.omitted), placeholder: '2,5-7', 'aria-label': 'Iterations to exclude' });
-    const parse = () => {
-      try {
-        const omitted = parseIterationRange(range.value, f.data[f.detector]?.iterations?.count || Math.max(...result.selected) + 1);
-        if (omitted.some((i) => !result.selected.includes(i))) throw new Error('Choose only iterations in the baseline selection.');
-        updateSelection(omitted);
-      } catch (e) { toast(e.message, 'err'); }
-    };
-    range.addEventListener('keydown', (e) => { if (e.key === 'Enter') parse(); });
-    const threshold = h('input', { class: 'field', type: 'number', min: 0, step: 1, value: view.threshold, 'aria-label': 'Sensitivity threshold percent',
-      disabled: busy || stale, oninput: () => { const v = Number(threshold.value); view.threshold = Number.isFinite(v) && v >= 0 ? v : 10; } });
-    mount(body,
-      dialogHead('Iteration sensitivity', () => m.close(), { sub: `${f.info.name} · ${detLabel(f, result.detector)}` }),
-      h('div', { class: 'note' }, `Baseline: ${formatIterationRange(result.selected)} · ${modelName(result.baseline.model)} · ${result.mode}. Main plot now uses ${formatIterationRange(f.data[f.detector]?.iterations?.selected || []) || 'none'}.${stale ? ' STALE settings: rerun before changing selection here.' : ''}`),
-      h('div', { class: 'row wrap' }, field('Parameter', select(names, view.parameter, (p) => { view.parameter = p; draw(); })),
-        field('Auto-exclude |change| ≥ (%)', threshold), h('button', { class: 'btn', disabled: busy || stale,
-          onclick: () => updateSelection(flaggedIterations(result, view.parameter, view.threshold)) }, 'Apply threshold & refit'),
-        check('Error bars', view.errorBars !== false, (v) => { view.errorBars = v; view.revision = (view.revision || 0) + 1; draw(); }),
-        h('button', { class: 'btn', onclick: () => { view.revision = (view.revision || 0) + 1; draw(); } }, 'Rescale plot')),
-      h('div', { class: 'note' }, `Full-selection ${view.parameter}: ${show(base)}. Dashed line = baseline. Checked rows are excluded from the MAIN plot and fit. Recheck iterations in Process to add them back.`),
-      chart,
-      h('div', { class: 'iteration-table-wrap' }, h('table', { class: 'tbl', 'aria-label': 'Iteration omission results' },
-        h('thead', {}, h('tr', {}, ['Excluded', 'Iteration / source', view.parameter, 'Change', 'Change %', 'R²', 'Quality'].map((v) => h('th', {}, v)))),
-        h('tbody', {}, rows.map((r, i) => h('tr', { title: r.reason },
-          h('td', {}, i < result.rows.length && r.omitted.length === 1 ? h('input', { type: 'checkbox', checked: view.omitted.includes(r.omitted[0]),
-            disabled: busy || stale, 'aria-label': `Exclude iteration ${r.omitted[0] + 1}`, onchange: (e) => updateSelection(e.target.checked
-              ? [...view.omitted, r.omitted[0]] : view.omitted.filter((n) => n !== r.omitted[0])) }) : 'Group'),
-          h('td', { class: 'sensitivity-source', title: r.sources.map((s) => `${s.path} #${s.iteration}`).join('\n') },
-            i < result.rows.length ? `${formatIterationRange(r.omitted)}${r.sources[0]?.iteration === r.omitted[0] + 1 ? '' : ` · acquisition #${r.sources[0]?.iteration}`}` : `Group ${formatIterationRange(r.omitted)} (${r.sources.length} traces)`),
-          h('td', {}, show(r.parameter_fit)), h('td', {}, Number.isFinite(r.delta) ? displayValue(r.delta, null, unit, { precision: 3 }).withUnit : 'n/a'),
-          h('td', {}, percent(r.percent)), h('td', {}, fmt(r.fit?.r2, 4)), h('td', {}, `${r.status || ''}${!r.comparable ? ' · incomparable' : Number.isFinite(r.percent) && Math.abs(r.percent) >= view.threshold ? ' · flagged' : ''}`)))))),
-      h('div', { class: 'row wrap' }, field('Excluded iterations', range), h('button', { class: 'btn', disabled: busy || stale, onclick: parse }, 'Exclude listed & refit'),
-        h('button', { class: 'btn', disabled: busy || stale || !view.omitted.length, onclick: testGroup }, busy ? 'Updating…' : 'Test combined omission'),
-        h('button', { class: 'btn', disabled: busy || stale, onclick: () => updateSelection([]) }, 'Restore baseline iterations'),
-        h('button', { class: 'btn', onclick: () => downloadCSV(f, result) }, 'Export sensitivity CSV')),
-      h('details', {}, h('summary', {}, 'Method, sources and exclusion record'),
-        h('div', { class: 'note' }, result.note),
-        h('div', { class: 'note' }, 'Exclusions update the main selection and refit immediately. Test combined omission adds a comparison row for the already excluded group. Full source names are available on hover and in the CSV. Flags use the selected parameter’s percentage change; they are a sensitivity rule, not a statistical outlier test. % is undefined for a zero baseline.'),
-        h('input', { class: 'field', value: view.reason || result.review?.reason || '', 'aria-label': 'Iteration exclusion reason', placeholder: 'Optional exclusion note',
-          oninput: (e) => { view.reason = e.target.value; } })));
-    const fig = sensitivityFigure(f, result, view.parameter, { errorBars: view.errorBars !== false, revision: view.revision || 0 });
-    Plotly.react(chart, fig.data, fig.layout, plotConfig({ edits: {} }));
-  };
-  const m = modal(body, { className: 'iteration-results-modal sensitivity-modal', onClose: () => { closed = true; Plotly.purge(chart); emit('insp'); } });
-  m.box.parentElement.classList.add('sensitivity-back');
-  draw();
+  const typedRange = (text) => { try { const out = parseIterationRange(text, f.data[f.detector]?.iterations?.count || Math.max(...result.selected) + 1); if (out.some((i) => !result.selected.includes(i))) throw new Error('Only iterations that were part of this check can be left out here.'); leaveOut(out); } catch (e) { toast(e.message, 'err'); } };
+  const signed = (v, text) => (Number.isFinite(v) ? `${v < 0 ? '−' : '+'}${text}` : '–');
+  const w = plotWindow({ title: 'Leave one out', sub: `${runName(f.path, f.info)} · ${detLabel(f, result.detector)}`, name: 'sensitivity', of: f, width: 900, height: 700, onClose: () => emit('insp'),
+    click: (p) => { const r = result.rows[p.pointIndex]; if (r?.omitted.length === 1 && !busy && !sensitivityStale(f, result)) flip(r.omitted[0]); },
+    build: () => {
+      const old = sensitivityStale(f, result), rows = sensitivityRows(result, view.parameter), base = result.baseline.params.find((p) => p.name === view.parameter), unit = parameterUnit(base || {}, f.info), off = !!busy || old;
+      const shown = displayUnit(base?.value, unit), show = (p) => displayValue(p?.value, p?.error, unit, { precision: 3 }).withUnit, over_ = flaggedIterations(result, view.parameter, view.threshold);
+      return { figs: [sensitivityFigure(f, result, view.parameter, { omitted: view.omitted, threshold: view.threshold })],
+        bar: [list(names, view.parameter, (v) => { view.parameter = v; w.redraw(); }, { label: 'Value compared' }), h('span', { class: 'w-label' }, 'Limit'), typed(view.threshold, (v) => { const x = Number(v); view.threshold = v !== '' && x >= 0 ? x : 10; w.redraw(); }, { numeric: true, unit: '%', width: 74, 'aria-label': 'Limit in percent' }),
+          btn(over_.length ? `Leave out the ${over_.length} beyond it` : 'None beyond it', () => leaveOut(over_), { kind: 'line', disabled: off || !over_.length || over_.length >= result.selected.length }), busy ? waits(busy) : null],
+        words: [old ? care('The settings have changed since. Check again before changing the choice here.') : null, note(`With all of them ${view.parameter} is ${show(base)}. The shaded band is the limit. Click a point to leave that iteration out or to bring it back; the main plot is fitted again at once.`)],
+        below: table([['Without'], ['Used'], [view.parameter], ['Change'], [' '], ['R²'], [' ']], rows.map((r, i) => { const one = i < result.rows.length && r.omitted.length === 1, n = r.omitted[0], own = r.sources[0]?.iteration;
+          return { title: r.sources.map((s) => `${s.path} #${s.iteration}`).join('\n'), cells: [one ? [`${n + 1}`, own === n + 1 ? null : h('small', {}, `${runName(r.sources[0]?.path || '')} #${own}`)] : `${formatIterationRange(r.omitted)} together`,
+            one ? toggle(!view.omitted.includes(n), () => flip(n), { label: `Use iteration ${n + 1}`, disabled: off }) : '', show(r.parameter_fit), Number.isFinite(r.delta) ? signed(r.delta, `${fmt(Math.abs(r.delta) * shown.scale, 3)} ${prettyUnit(shown.unit)}`) : '–', h('span', { class: Number.isFinite(r.percent) && Math.abs(r.percent) >= view.threshold ? 'care' : '' }, signed(r.percent, `${fmt(Math.abs(r.percent), 3)} %`)), fmt(r.fit?.r2, 4),
+            r.comparable && r.status === 'PASS' ? '' : h('span', { class: 'care', title: r.reason }, r.comparable ? 'check it' : 'cannot be compared')] }; }), { label: 'Fits without each iteration' }) };
+    },
+    foot: () => { const off = !!busy || sensitivityStale(f, result); return [h('span', { class: 'w-label' }, 'Left out'), typed(formatIterationRange(view.omitted), typedRange, { width: 96, placeholder: 'none', disabled: off, 'aria-label': 'Iterations left out' }), btn('Why?', (e) => pop(e.currentTarget, 'reason', () => [over('Why these are left out', typed(view.reason || result.review?.reason || '', (v) => { view.reason = v; }, { placeholder: 'Saved with the result' })), note('Kept in the session and in the CSV.')], { side: 'above' })),
+      btn('Without all of them', together, { disabled: off || view.omitted.length < 2, title: 'One more fit without all that are left out, as an extra line' }), btn('Bring all back', () => leaveOut([]), { disabled: off || !view.omitted.length }), gap(),
+      btn('What this tells', (e) => pop(e.currentTarget, 'loo-how', () => [note(result.note), note('The limit is a rule for how much one iteration may move the result, not a test for outliers.')], { side: 'above', end: true })), btn('Save as CSV', () => downloadCSV(f, result), { kind: 'line' })]; } });
 }

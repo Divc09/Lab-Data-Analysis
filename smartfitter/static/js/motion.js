@@ -29,3 +29,9 @@ export function slideMarks() {
 }
 // Lets the content of a workspace come in once when it is switched to.
 export function comeIn(el) { el.classList.remove('view-in'); void el.offsetWidth; el.classList.add('view-in'); }
+// Follows the pointer until it is let go.
+export function follow(e, move, done) {
+  e.preventDefault(); e.stopPropagation(); document.body.classList.add('dragging');
+  const up = (q) => { removeEventListener('pointermove', move); removeEventListener('pointerup', up); removeEventListener('pointercancel', up); document.body.classList.remove('dragging'); done?.(q); };
+  addEventListener('pointermove', move); addEventListener('pointerup', up); addEventListener('pointercancel', up);
+}
