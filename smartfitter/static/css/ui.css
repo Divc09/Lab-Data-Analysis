@@ -248,8 +248,8 @@ html, body { background: var(--frame); color: var(--ink); }
 .e-lines { display: grid; } .e-lines .faint { color: var(--faint); } .u-pop.e-pop { width: 310px; }
 
 /* ---- pages: the same frame as Analyze */
-.t-card > header.stands, .t-plain > header.stands { cursor: default; } .p-right { flex: none; max-width: 100%; display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 6px; } .p-bar { gap: 10px 14px; }
-.p-tile > header { gap: 6px; height: 36px; padding: 5px 8px 0 14px; cursor: default; } .dock-row > .p-tile:last-child > header { margin-right: 0; } .p-tile > header .u-icon { width: 26px; height: 26px; } .p-tile .plotcard { position: absolute; inset: 0; min-height: 0; background: none; box-shadow: none; border-radius: 0; } .p-tile .tile-body { position: relative; }
+.t-card > header.stands, .t-plain > header.stands { cursor: default; } .p-right { flex: none; max-width: 100%; display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 6px; } .p-bar { gap: 6px 14px; flex-wrap: wrap; } .p-bar .pc-layers { flex: 1 1 auto; }
+.p-tile > header b { flex: 0 1 auto; } .p-tile > header { gap: 6px; height: 36px; padding: 5px 8px 0 14px; cursor: default; } .dock-row > .p-tile:last-child > header { margin-right: 0; } .p-tile > header .u-icon { width: 26px; height: 26px; } .p-tile .plotcard { position: absolute; inset: 0; min-height: 0; background: none; box-shadow: none; border-radius: 0; } .p-tile .tile-body { position: relative; }
 .p-none { flex: 1; min-height: 0; overflow: auto; scrollbar-width: thin; width: min(860px, 100%); margin: 0 auto; padding: clamp(12px, 7vh, 70px) 18px 24px; display: grid; align-content: start; gap: 14px; } .p-none h1 { margin: 0; font-size: 24px; font-weight: 600; letter-spacing: -.02em; } .p-none > .u-note { font-size: 14px; max-width: 60ch; margin-top: -6px; } .p-none .t-runs { max-height: none; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; } .p-choose { display: grid; gap: 12px; }
 .u-row.nowrap { flex-wrap: nowrap; min-width: 0; } .u-row.nowrap > .u-pick { flex: 1; min-width: 0; }
 /* compare */

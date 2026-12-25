@@ -104,6 +104,8 @@ export function trendFigure(pts, reg, zero, names = null) {
     layout.yaxis.range = yr;
     pts.forEach((q, i) => { const up = q.v > yr[1]; if (up || q.v < yr[0]) layout.annotations.push({ x: xs[i], y: up ? 1 : 0, yref: 'paper', yanchor: up ? 'top' : 'bottom', text: `${up ? '▲' : '▼'} ${fmt(q.v, 3)}`, showarrow: false, font: { size: 11, color: '#C0392B' }, hovertext: `${itemLabel(q.p)}: left out, off this scale` }); });
   }
+  // One value, or several that are the same, without errors: Plotly would show one unit either side.
+  else if (!zero && !reg && pts.length && bars.every((b) => !b[0] && !b[1])) { const [lo, hi] = finiteExtent(pts.map((q) => q.v)); if (lo === hi && lo) layout.yaxis.range = [lo - .3 * Math.abs(lo), lo + .3 * Math.abs(lo)]; }
   // Runs that share one time would be stretched over a millisecond: show half an hour either side.
   if (isTime && pts.length) { const [lo, hi] = finiteExtent(pts.map((q) => q.x)); if (hi - lo < 1000) layout.xaxis.range = [new Date(lo - 18e5), new Date(hi + 18e5)]; }
   if (!pts.length) Object.assign(layout, { xaxis: { visible: false }, yaxis: { visible: false }, annotations: [{ text: c.set.some((p) => freshResult(p)) ? 'No number to plot against here. Choose something else after “against”.' : 'Fit the runs to see how a value changes between them.', x: 0.5, y: 0.5, xref: 'paper', yref: 'paper', showarrow: false, font: { size: 13, color: '#6B7380' } }] });
