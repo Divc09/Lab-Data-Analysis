@@ -36,6 +36,13 @@ export async function addCurrentPlot({ quiet = false, overlays } = {}) {
   emit();
 }
 
+// A picture that belongs to no single run, such as a comparison: it stays as it was when it was put here.
+export async function addPicture(fig, { path, det, overlays = [], name }) {
+  const panel = { id: nextId++, path, det, kind: 'kept', frozen: true, title: '', name, overlays, snapshot: clone({ data: fig.data, layout: fig.layout }) };
+  panel.thumb = await thumbnail(fig); commitFigure('add figure panel'); S.figure.panels.push(panel);
+  toast(`On the Figure page now: ${S.figure.panels.length} plot${S.figure.panels.length > 1 ? 's' : ''}.`, 'ok'); emit();
+}
+
 const thumbnail = (fig) => Plotly.toImage({ data: fig.data, layout: { ...fig.layout, width: 320, height: 210 } }, { format: 'png', width: 320, height: 210 });
 
 // The panel's file as it is analysed now, or null when that file is not open.
@@ -105,6 +112,8 @@ function panelFigure(p, fontPx, w, hgt) {
     if (L.title?.text) L.margin.t = Math.round(fontPx * 3.4);
     return placePanels(fig, w, hgt);
   }
+  // The names of the compared runs stand above the plot, in as many lines as they need.
+  if (p.kind === 'kept' && L.showlegend) { const names = fig.data.filter((t) => t.showlegend !== false && t.name); L.margin.t += Math.round(fontPx * 1.25 * Math.ceil(names.reduce((s, t) => s + textWidth(t.name, fontPx * .85) + 44, 0) / Math.max(1, w - L.margin.l - L.margin.r))); }
   return axisTitleFits(autoPlace(fig, w, hgt), fontPx, hgt);
 }
 // A flat plot has no room for a long title along its side: smaller letters first, then without "[dimensionless]".

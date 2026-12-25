@@ -3,7 +3,7 @@
 import { call } from './api.js';
 import { byAcquisition, S, emit, active, comparable, subtractable } from './state.js';
 import { filePresentation, makePrimary } from './seriescontrol.js';
-import { h, mount, icon, fmtTime, fmtDate, basename, dirname, typeName, mapSize } from './util.js';
+import { h, mount, icon, fmtTime, fmtDate, basename, dirname, typeName, typeWords, mapSize } from './util.js';
 import { btn, iconBtn, pick, list, switchLine, line, over, facts, row, gap, pop, closePop, menuAt } from './ui.js';
 import { settingsText } from './libsearch.js';
 import { runName, folderName } from './names.js';
@@ -291,7 +291,7 @@ export function renderRuns(el = root) {
     box = h('div', { class: 'runs-list', role: 'listbox', 'aria-label': 'Open runs' }, byAcquisition(Object.keys(S.files)).reverse().map((p) => runRow({ file: lib.listedFile(p) || { path: p } })));
     mount(el, iconBtn('folder', 'Back to all runs', () => { S.view = 'analyze'; S.libCollapsed = false; emit(); }), box); return;
   }
-  const seen = lib.listRows(), words = l.filter?.trim(), found = words ? optionsFor(words, 4) : [], anyFilter = lib.filtered(), folders = subfolders(here), first = here && !here.files.length;
+  const seen = lib.listRows(), words = l.filter?.trim(), found = words ? optionsFor(words, 4) : [], anyFilter = lib.filtered(), several = anyFilter && lib.foundRuns(seen), folders = subfolders(here), first = here && !here.files.length;
   box = h('div', { class: 'runs-list', role: 'listbox', 'aria-label': 'Runs', 'data-folder': keep() },
     found.length ? [h('h4', {}, 'Options'), found.map((o) => h('button', { type: 'button', class: 'run-option', onclick: () => { o.run(); }, onkeydown: keys }, h('span', {}, o.label), o.sub ? h('small', {}, o.sub) : null, o.kbd ? h('kbd', {}, o.kbd) : null)), seen.rows.length ? h('h4', {}, 'Runs') : null] : null,
     first ? folders : null, seen.rows.map((x) => (x.day ? h('h4', {}, x.day) : place(x))), emptyWords(seen),
@@ -301,6 +301,7 @@ export function renderRuns(el = root) {
     h('button', { type: 'button', class: 'runs-folder', title: here ? `${here.path}\nFolders, favourites, watching` : 'Choose a folder', 'data-pop': 'folder', 'aria-haspopup': 'dialog', onclick: (e) => folderPop(e.currentTarget) }, l.watching ? h('i', { class: 'live', title: 'Watching for new files' }) : null, h('b', {}, here ? folderName(here.name) : 'No folder'), h('i', { class: 'u-chev' })),
     iconBtn('filter', 'Filter and order', (e) => filterPop(e.currentTarget), { cls: anyFilter ? 'on' : '', size: 15, 'data-pop': 'runfilter' })),
   anyFilter && here ? h('p', { class: 'runs-count' }, `${seen.shown} of ${seen.total}`, h('button', { type: 'button', onclick: () => { lib.clearFilter(); const s = document.getElementById('lib-filter'); if (s) s.value = ''; } }, 'Clear')) : null,
+  anyFilter && here && !picked.size && several ? h('div', { class: 'runs-found' }, btn(`Compare ${several.paths.length} ${typeWords(several.type)} runs`, () => lib.compareFound(several), { kind: 'line', ic: 'compare', title: 'Lays the runs found over each other, oldest first' })) : null,
   box,
   picked.size ? h('div', { class: 'runs-picked' }, h('b', {}, `${picked.size} chosen`), btn('Compare', lib.comparePicked, { kind: 'main', title: 'Lay them over each other, oldest first' }), iconBtn('close', 'Choose none', () => { picked.clear(); renderRuns(); }, { size: 13 })) : null);
   backToPlace(); showOpenRun();

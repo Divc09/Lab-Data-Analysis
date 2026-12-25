@@ -112,6 +112,8 @@ export function stepName(s) {
 export const focusTag = (s) => /_Z(\d+)/.exec(s.label || '')?.[1] || s.label;
 const zMode = (s) => (s.type === 'z' && ST.mode === 'ratio' ? 'metric' : ST.mode);
 export const scanOf = (s) => (s ? scanCache.get(scanKey(ST.source, zMode(s), s.id)) : null);
+// How wide the map of a scan is, in µm; null until it is read.
+export const widthOf = (s) => { const d = scanOf(s) || scanCache.get(scanKey(ST.source, 'metric', s?.id)), span = (a) => (a?.length > 1 ? Math.abs(a.at(-1) - a[0]) : 0); return d?.x ? Math.max(span(d.x), span(d.y)) : null; };
 export async function openSpot(id) {
   const n = begin('spot'), same = ST.spot === id; ST.spot = id; if (!same) Object.assign(ST, { step: '', focus: '' });
   const spot = spotNow(), source = ST.source; emit();

@@ -12,7 +12,7 @@ export { addCurrentPlot, exportFigure } from './figureset.js';
 
 const fig = () => S.figure, hosts = new Map(); // plot on the page -> the element it is drawn in
 let page = null, room = null, seen = null, scale = 1, chosen = null, dragged = null;
-const nameOf = (p) => p.title || (S.ui.fileNames === 'file' ? basename(p.path).replace(/\.mat$/i, '') : runName(p.path, S.files[p.path]?.info || S.library.peeks[p.path] || {}));
+const nameOf = (p) => p.title || p.name || (S.ui.fileNames === 'file' ? basename(p.path).replace(/\.mat$/i, '') : runName(p.path, S.files[p.path]?.info || S.library.peeks[p.path] || {}));
 const set = (patch) => { commitFigure('figure layout'); Object.assign(fig(), patch); emit(); };
 const remove = (i) => { commitFigure('remove figure panel'); fig().panels.splice(i, 1); emit(); };
 const toAnalyze = async (p) => { await openFile(p.path); S.view = 'analyze'; emit(); };
@@ -73,7 +73,7 @@ function draw(g) {
   });
 }
 // Over each plot: click chooses it, dragging moves it, the bar on its right edge makes it wider.
-const over = (c, i, g) => h('div', { class: 'f-over', draggable: 'true',  onclick: () => choose(c.p.id), ondblclick: () => toAnalyze(c.p), oncontextmenu: (e) => { e.preventDefault(); menuAt(e, 'f-menu', things(c.p, i)); }, ...drag(i) },
+const over = (c, i, g) => h('div', { class: 'f-over', draggable: 'true',  onclick: () => choose(c.p.id), ondblclick: () => things(c.p, i)[0].run(), oncontextmenu: (e) => { e.preventDefault(); menuAt(e, 'f-menu', things(c.p, i)); }, ...drag(i) },
     g.cols > 1 ? h('i', { class: 'f-wide', title: 'Pull to make it wider or narrower', draggable: 'false', onclick: (e) => e.stopPropagation(), onpointerdown: (e) => pull(e, c, i, g) }) : null);
 function pull(e, c, i, g) {
   const el = hosts.get(c.p.id), x0 = e.clientX, one = (g.Wpx - 8) / g.cols, col = Math.round((c.x - 8) / one); let span = g.spans[i];
@@ -84,8 +84,9 @@ const drag = (i) => ({
   ondragstart: (e) => { dragged = i; e.currentTarget.classList.add('is-moved'); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('application/x-sf-series', String(i)); }, ondragend: (e) => { dragged = null; e.currentTarget.classList.remove('is-moved'); },
   ondragover: (e) => { if (dragged === null) return; e.preventDefault(); if (dragged !== i) e.currentTarget.dataset.into = dragged < i ? 'after' : 'before'; }, ondragleave: (e) => { delete e.currentTarget.dataset.into; },
   ondrop: (e) => { if (dragged === null) return; e.preventDefault(); e.stopPropagation(); delete e.currentTarget.dataset.into; move(dragged, i); } });
-const isOld = (p) => !!S.files[p.path] && p.frozen && p.sig && p.sig !== F.signature(p);
-const things = (p, i) => [{ label: 'Open it in Analyze', run: () => toAnalyze(p) }, { label: 'Keep it as it is now', on: !!p.frozen, disabled: !S.files[p.path], title: 'Later changes to the run no longer change this plot', run: () => F.setFrozen(p, !p.frozen) },
+const kept = (p) => p.kind === 'kept'; // a comparison: no single run to follow
+const isOld = (p) => !kept(p) && !!S.files[p.path] && p.frozen && p.sig && p.sig !== F.signature(p);
+const things = (p, i) => [kept(p) ? { label: 'Open Compare', run: () => { S.view = 'compare'; emit(); } } : { label: 'Open it in Analyze', run: () => toAnalyze(p) }, !kept(p) && { label: 'Keep it as it is now', on: !!p.frozen, disabled: !S.files[p.path], title: 'Later changes to the run no longer change this plot', run: () => F.setFrozen(p, !p.frozen) },
   { label: 'Copy of it', run: () => { commitFigure('copy figure panel'); fig().panels.splice(i + 1, 0, { ...p, id: Math.max(...fig().panels.map((q) => q.id)) + 1 }); emit(); } }, null,
   { label: 'Move forward', disabled: !i, run: () => move(i, i - 1) }, { label: 'Move back', disabled: i === fig().panels.length - 1, run: () => move(i, i + 1) }, null, { label: 'Take it off the page', risk: true, run: () => remove(i) }];
 
@@ -103,20 +104,21 @@ function plotsTool() {
     row(btn('Add plots', () => showTool('figure', 'add'), { kind: 'line', ic: 'plus' }), btn('Empty the page', () => { commitFigure('clear figure panels'); f.panels = []; emit(); }, { kind: 'risk' }))];
 }
 function plotLine(p, i, g) {
-  const open = p.id === chosen, live = !!S.files[p.path], old = isOld(p), state = !live ? 'the run is closed, kept as it was' : !p.frozen ? 'follows its run' : old ? 'kept; the run has changed since' : 'kept as it was';
+  const open = p.id === chosen, live = !!S.files[p.path], old = isOld(p), state = kept(p) ? 'from Compare, kept as it was' : !live ? 'the run is closed, kept as it was' : !p.frozen ? 'follows its run' : old ? 'kept; the run has changed since' : 'kept as it was';
   const edge = (on) => () => hosts.get(p.id)?.classList.toggle('lit', on);
   return h('div', { class: `f-line ${open ? 'open' : ''}`, onmouseenter: edge(true), onmouseleave: edge(false) },
     h('div', { class: 'c-run', draggable: 'true', ...drag(i) }, h('button', { type: 'button', class: 'c-text f-pick', 'aria-expanded': String(open), title: p.path, onclick: () => choose(p.id) }, h('img', { 'data-panel': p.id, src: p.thumb, alt: '' }), h('span', {}, h('b', {}, [F.label(i), nameOf(p)].filter(Boolean).join('  ')), h('small', { class: old ? 'warn' : '' }, state))),
       iconBtn('dots', `More for ${nameOf(p)}`, (e) => pop(e.currentTarget, `f:${p.id}`, () => actions(things(p, i)), { end: true }), { size: 15 })),
     open ? h('div', { class: 'e-set' }, line('Title', typed(p.title, (v) => { commitFigure('panel title'); p.title = v; emit(); }, { placeholder: 'none', width: 190, 'aria-label': 'Title above the plot' })),
       g.cols > 1 ? line('Width', pick(Array.from({ length: g.cols }, (_q, k) => [k + 1, k ? `${k + 1} columns` : '1 column']), g.spans[i], (v) => widen(i, v)), { title: p.span ? '' : 'Chosen by itself so that the page has no hole' }) : null,
-      live ? line('Changes', pick([[false, 'follow the run'], [true, 'keep as it is']], !!p.frozen, (v) => F.setFrozen(p, v))) : null,
+      live && !kept(p) ? line('Changes', pick([[false, 'follow the run'], [true, 'keep as it is']], !!p.frozen, (v) => F.setFrozen(p, v))) : null,
       old ? row(btn('Take the newest', () => F.setFrozen(p, false), { kind: 'line' })) : null) : null);
 }
 // Any run that is on the disk: open ones come with the look they have now.
 function addTool() {
   const f = active(), ref = { path: f?.path || `${S.library.folder || ''}\\`, info: { dim: 'line', type: '' } }, on = (p) => fig().panels.some((q) => q.path === p), rest = Object.keys(S.files).filter((p) => !on(p));
-  return [row(f ? btn('The plot open in Analyze', () => F.addCurrentPlot(), { kind: 'main', title: basename(f.path) }) : null, rest.length > 1 ? btn(`All ${rest.length} open runs`, () => F.addPlots(rest), { kind: 'line' }) : null),
+  const compared = S.overlays.length || S.compare.set.length > 1, from = (what) => () => import('./compare.js').then((m) => m.toFigure(what));
+  return [row(f ? btn('The plot open in Analyze', () => F.addCurrentPlot(), { kind: 'main', title: basename(f.path) }) : null, compared ? btn('The comparison', from('runs'), { kind: 'line', title: 'The runs of the Compare page in one plot' }) : null, compared ? btn('Its trend', from('trend'), { kind: 'line', title: 'The value plotted on the Compare page' }) : null, rest.length > 1 ? btn(`All ${rest.length} open runs`, () => F.addPlots(rest), { kind: 'line' }) : null),
     ...runPicker(ref, () => emit(), { has: on, maps: true, add: F.addPlots, remove: (p) => { const i = fig().panels.findIndex((q) => q.path === p); if (i >= 0) remove(i); } })];
 }
 function pageTool() {

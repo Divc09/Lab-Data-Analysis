@@ -24,25 +24,28 @@ export function overlayFigure(set) {
   for (const p of vis) { const f = compareFile(p); for (const v of f?.data[f.detector]?.proc?.x || []) if (Number.isFinite(v)) mag = Math.max(mag, Math.abs(v * toNative(f))); }
   const du = displayUnit(mag, nativeU), X = (f, arr, sh) => arr.map((v) => (v === null ? NaN : (v + sh) * toNative(f) * du.scale));
   const smoothed = following() && active()?.tt?.showRolling && isTrace(active()) ? active().tt.rolling : 0; // as on the Analyze plot
-  const unitOf = (f) => (f?.mode === 'contrast' ? 'dimensionless' : f?.info.unit || 'a.u.'), firstU = unitOf(first), other = [], unaligned = [], unmapped = [], yLabels = new Set();
+  const unitOf = (f) => (f?.mode === 'contrast' ? 'dimensionless' : f?.info.unit || 'a.u.'), firstU = unitOf(first), other = [], uncurved = [], unaligned = [], unmapped = [], yLabels = new Set();
   let xLabel = '', raise = 0;
   // Every run on its scale first: stacked runs stand apart by the largest of their heights.
   const scaled = new Map(vis.map((p) => {
     const f = compareFile(p), d = f.data[f.detector]?.proc; if (!d) return [p, null];
     const as = c.norm === 'none' ? unitScale(unitOf(f), firstU) ?? 1 : 1, sh = alignShift(p), yRaw = real(d.y).map((v) => v * as), start = c.norm === 'start' && levelsOf(p)?.start?.mean;
-    const by = start ? { off: 0, scale: start / 100 } : normParams(real(d.x).map((v) => v + (sh ?? 0)), yRaw, c.norm); // x in its own unit: an area must not depend on the unit shown
+    // The fitted curve sets the scale: one noisy point does not, and curves of different contrast show their shape.
+    const r = c.norm === 'curve' && freshResult(p), way = r && t1Normalization(r), curve = r && r.status !== 'FAIL' && (!isNormalizedT1(r) || way) && real(r.dense?.y || r.y_fit || []), [lo, hi] = curve?.length ? finiteExtent(way ? toOriginal(curve, way) : curve) : [];
+    if (c.norm === 'curve' && !(hi > lo)) uncurved.push(p);
+    const by = hi > lo ? { off: lo * as, scale: (hi - lo) * as } : start ? { off: 0, scale: start / 100 } : normParams(real(d.x).map((v) => v + (sh ?? 0)), yRaw, c.norm); // x in its own unit: an area must not depend on the unit shown
     if (c.layout === 'waterfall') { const [lo, hi] = finiteExtent(yRaw.map((v) => (v - by.off) / by.scale)); if (hi > lo) raise = Math.max(raise, 1.1 * (hi - lo)); }
     return [p, { as, sh, yRaw, by }];
   }));
   vis.forEach((p, k) => {
     const f = compareFile(p), d = f.data[f.detector]; if (!d?.proc) return;
     const yscale = unitScale(unitOf(f), firstU);
-    if (toNative(f) === null || (first && (f.mode !== first.mode || isTrace(f) !== isTrace(first) || yscale === null))) { other.push(itemLabel(p)); return; }
+    if (toNative(f) === null || (first && (f.mode !== first.mode || isTrace(f) !== isTrace(first) || yscale === null))) { other.push(p); return; }
     const yLabel = f.mode === 'contrast' ? 'Contrast [dimensionless]' : `${MODE_LABEL[f.mode] || f.mode || 'Signal'}${first?.info.unit ? ` [${first.info.unit}]` : ''}`; // values are converted to the first run's unit
     yLabels.add(yLabel);
     const xBase = friendlyAxis(f.info.x_label, du.unit, f.info.type);
     xLabel = c.align === 'peak' ? `Δ${xBase} from peak` : c.align === 'fit' ? `Δ${xBase} from fit center` : xBase;
-    const { as, yRaw, by } = scaled.get(p); let { sh } = scaled.get(p); if (sh === null) { unaligned.push(itemLabel(p)); sh = 0; }
+    const { as, yRaw, by } = scaled.get(p); let { sh } = scaled.get(p); if (sh === null) { unaligned.push(p); sh = 0; }
     const x = X(f, d.proc.x, sh);
     const Y = (list, scale = 1) => real(list).map((v) => (v * scale - by.off) / by.scale + k * raise);
     const color = colorOf(p, set.indexOf(p)), ax = grid && k ? String(k + 1) : '', on = { xaxis: `x${ax}`, yaxis: `y${ax}` }, add = (role, t) => data.push({ type: 'scatter', ...on, ...t, meta: { run: p, role } }), y = Y(yRaw);
@@ -51,7 +54,7 @@ export function overlayFigure(set) {
       if (smoothed) add('smooth', { mode: 'lines', x, y: rolling(real(d.proc.x), y, smoothed, lightEdges(f)), name: labels.get(p), line: { color, width: 2 } });
     }
     const r = freshResult(p), inverse = t1Normalization(r);
-    if (isNormalizedT1(r) && !inverse) unmapped.push(itemLabel(p));
+    if (isNormalizedT1(r) && !inverse) unmapped.push(p);
     if (show.fit !== false && r && (r.dense || r.y_fit) && (!isNormalizedT1(r) || inverse)) {
       const fy = real(r.dense?.y || r.y_fit);
       add('fit', { mode: 'lines', x: X(f, r.dense?.x || r.x, sh), y: Y(inverse ? toOriginal(fy, inverse) : fy, as), name: 'fit', showlegend: false, line: { color, width: 2, dash: 'dot' } });
@@ -69,9 +72,11 @@ export function overlayFigure(set) {
     layout.xaxis = { ...FRAME, title: { text: xLabel }, exponentformat: 'none' };
     layout.yaxis = { ...FRAME, title: { text: c.norm === 'none' ? [...yLabels].join(' / ') || 'Signal' : `${normTitle(c.norm)}${c.layout === 'waterfall' ? ', offset' : ''}` }, exponentformat: 'SI' };
   }
-  if (other.length) notes.push(`Another unit or quantity, not drawn: ${other.join(', ')}`);
-  if (unaligned.length) notes.push(`Not lined up, because there is no peak or fit: ${unaligned.join(', ')}`);
-  if (unmapped.length) notes.push(`Curve not drawn, because it was fitted to normalized data without saying how. Fit again: ${unmapped.join(', ')}`);
+  const say = (list) => list.map((p) => labels.get(p) || itemLabel(p)).join(', ');
+  if (other.length) notes.push(`Another unit or quantity, not drawn: ${say(other)}`);
+  if (uncurved.length) notes.push(`No good fit, so scaled by its own points: ${say(uncurved)}`);
+  if (unaligned.length) notes.push(`Not lined up, because there is no peak or fit: ${say(unaligned)}`);
+  if (unmapped.length) notes.push(`Curve not drawn, because it was fitted to normalized data without saying how. Fit again: ${say(unmapped)}`);
   return { data, layout, notes };
 }
 
@@ -90,12 +95,12 @@ export function trendFigure(pts, lines, names = null) {
   const { reg = null, zero = null, sat = null, peak = null } = lines || {};
   const c = C(), isTime = c.against === 'time', at = (v) => (isTime ? new Date(v) : v), xs = pts.map((q) => at(q.x)), sel = countedPoints(pts, c.sel, trendStatus).map((q) => q.p), bars = pts.map(trendBars);
   const data = [{ type: 'scatter', mode: 'markers', x: xs, y: pts.map((q) => q.v), error_y: { type: 'data', symmetric: false, array: bars.map((b) => b[1] || 0), arrayminus: bars.map((b) => b[0] || 0), visible: true, color: '#1D2330', thickness: 1.2, width: 4 }, meta: { role: 'points', own: pts.map((q) => colorOf(q.p, c.set.indexOf(q.p))) },
-    marker: { size: 10, color: pts.map((q) => (sel.includes(q.p) ? '#7A4FD6' : '#FFFFFF')), line: { color: pts.map((q) => ({ FAIL: '#C0392B', WARN: '#C98A12' }[trendStatus(q.p)] || '#1D2330')), width: pts.map((q) => (['FAIL', 'WARN'].includes(trendStatus(q.p)) ? 2 : 1)) } },
+    marker: { size: 10, color: pts.map((q) => (sel.includes(q.p) ? colorOf(q.p, c.set.indexOf(q.p)) : '#FFFFFF')), line: { color: pts.map((q) => ({ FAIL: '#C0392B', WARN: '#C98A12' }[trendStatus(q.p)] || '#1D2330')), width: pts.map((q) => (['FAIL', 'WARN'].includes(trendStatus(q.p)) ? 2 : 1)) } },
     text: pts.map((q) => `${names?.get(q.p) || itemLabel(q.p)}${{ FAIL: ', failed fit', WARN: ', look at this fit' }[statusOf(q.p)] || ''}`), hovertemplate: '%{text}<br>%{y:.6g}<extra></extra>', customdata: pts.map((q) => q.p), name: c.param }];
-  if (reg) { const [lo, hi] = finiteExtent(pts.filter((q) => sel.includes(q.p)).map((q) => q.x)); data.push({ type: 'scatter', mode: 'lines', x: [at(lo), at(hi)], y: [lo, hi].map((x) => reg.intercept + reg.slope * x), line: { color: '#7A4FD6', dash: 'dash', width: 1.4 }, name: 'linear trend', hoverinfo: 'skip', meta: { role: 'line' } }); }
+  if (reg) { const [lo, hi] = finiteExtent(pts.filter((q) => sel.includes(q.p)).map((q) => q.x)); data.push({ type: 'scatter', mode: 'lines', x: [at(lo), at(hi)], y: [lo, hi].map((x) => reg.intercept + reg.slope * x), line: { color: '#3B4252', dash: 'dash', width: 1.4 }, name: 'linear trend', hoverinfo: 'skip', meta: { role: 'line' } }); }
   if (zero) { const top = Math.max(...pts.map((q) => q.x)); data.push({ type: 'scatter', mode: 'lines', x: [0, top], y: [0, zero.slope * top], line: { color: '#6B7380', dash: 'dot', width: 1.6 }, name: 'proportional to √power', hoverinfo: 'skip', meta: { role: 'zero' } }); }
-  if (peak?.found) { const [lo, hi] = finiteExtent(pts.filter((q) => sel.includes(q.p)).map((q) => q.x)), x = Array.from({ length: 121 }, (_, i) => lo + (hi - lo) * i / 120); data.push({ type: 'scatter', mode: 'lines', x, y: x.map(peak.y), line: { color: '#7A4FD6', width: 1.8 }, name: 'parabola', hoverinfo: 'skip', meta: { role: 'line' } }); }
-  if (sat?.saturates) { const top = Math.max(...pts.map((q) => q.x)), x = Array.from({ length: 121 }, (_, i) => top * i / 120); data.push({ type: 'scatter', mode: 'lines', x, y: x.map(sat.y), line: { color: '#7A4FD6', width: 1.8 }, name: 'saturation', hoverinfo: 'skip', meta: { role: 'line' } }); }
+  if (peak?.found) { const [lo, hi] = finiteExtent(pts.filter((q) => sel.includes(q.p)).map((q) => q.x)), x = Array.from({ length: 121 }, (_, i) => lo + (hi - lo) * i / 120); data.push({ type: 'scatter', mode: 'lines', x, y: x.map(peak.y), line: { color: '#3B4252', width: 1.8 }, name: 'parabola', hoverinfo: 'skip', meta: { role: 'line' } }); }
+  if (sat?.saturates) { const top = Math.max(...pts.map((q) => q.x)), x = Array.from({ length: 121 }, (_, i) => top * i / 120); data.push({ type: 'scatter', mode: 'lines', x, y: x.map(sat.y), line: { color: '#3B4252', width: 1.8 }, name: 'saturation', hoverinfo: 'skip', meta: { role: 'line' } }); }
   const layout = { separators: '.', margin: { l: 70, r: 16, t: 10, b: 50 }, font: { family: 'Arial', size: 12 }, showlegend: false,
     xaxis: { ...FRAME, title: { text: xTitle(pts) }, type: isTime ? 'date' : 'linear', exponentformat: 'none' }, yaxis: { ...FRAME, title: { text: trendLabel() }, exponentformat: 'none' } };
   // A side the data leave open gets an arrow instead of a bar.

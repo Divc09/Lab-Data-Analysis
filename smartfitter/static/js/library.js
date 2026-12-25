@@ -95,6 +95,7 @@ export function listRows() {
       items.push({ file: f, of: final?.name || null, t: rowTime(f) });
     }
     if (lib.mergeRehone !== false) for (const g of listing.groups || []) { const kids = g.files.filter((f) => fileMatches(f.path)); if (kids.length) items.push({ group: g, kids, t: Math.max(...g.files.map(rowTime)) }); }
+    out.found = items.filter((x) => x.file && !x.of).map((x) => x.file.path);
     const typeOf = (x) => (x.group ? '~' : infoOf(x.file.path).type || '');
     items.sort((a, b) => (lib.sort === 'name' || lib.sort === 'type' ? (lib.sort === 'type' && typeOf(a).localeCompare(typeOf(b))) || (a.file && b.file ? byName(a.file, b.file) : a.file ? -1 : 1) : b.t - a.t || (a.file && b.file ? byName(a.file, b.file) : 0)));
     const heading = (x) => (lib.sort === 'name' ? '' : lib.sort === 'type' ? (x.group ? 'Rehone runs' : typeName(infoOf(x.file.path).type) || 'Being read') : fmtDate(x.t)), many = new Set(items.map(heading)).size > 1;
@@ -195,6 +196,14 @@ export async function compareTogether(paths) {
 }
 // The first run becomes the main file, the others are laid over it.
 export async function compareRuns(runs) { await openPath(runs[0]); S.overlays = []; await compareTogether(runs.slice(1)); }
+// What a search has left of one kind, when that is a number of runs that can stand together.
+export function foundRuns(seen) {
+  const kinds = new Map();
+  for (const p of seen.found || []) { const i = infoOf(p); if (i.type && !i.error && i.dim !== 'scan2d' && !isCheckpoint(basename(p))) kinds.set(i.type, [...(kinds.get(i.type) || []), p]); }
+  const [type, paths] = [...kinds].sort((a, b) => b[1].length - a[1].length)[0] || [];
+  return paths?.length > 1 && paths.length <= 24 ? { type, paths } : null;
+}
+export async function compareFound({ paths }) { await compareRuns(byAcquisition(paths)); S.view = 'compare'; emit(); }
 export const comparePicked = async () => { await compareTogether(byAcquisition([...picked])); picked.clear(); emit('runs'); };
 // The other runs of this kind on the same particle, from the stage positions of the folder's files.
 export function onSameParticle(p) {

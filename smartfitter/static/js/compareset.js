@@ -101,14 +101,14 @@ export const gfKey = () => visibleSet().join('|');
 
 export function colorFor(i) { return cycleColor(PALETTES.lab, i); }
 
-export const NORMS = [['none', 'as measured'], ['max', 'highest = 1'], ['minmax', 'from 0 to 1'], ['area', 'same area']];
-export const normTitle = (how) => (how === 'start' ? '% of the level at the start' : `Normalized (${how})`);
+export const NORMS = [['none', 'as measured'], ['max', 'highest = 1'], ['minmax', 'from 0 to 1'], ['curve', 'fitted curve 0 to 1'], ['area', 'same area']];
+export const normTitle = (how) => (how === 'start' ? '% of the level at the start' : how === 'curve' ? 'Normalized (each fitted curve from 0 to 1)' : `Normalized (${how})`);
 // Offset/scale so that (y - off) / scale is the normalized curve; the same transform is applied to fits.
 export function normParams(x, y, how) {
   const fin = y.filter(Number.isFinite);
   if (!fin.length || how === 'none' || how === 'start') return { off: 0, scale: 1 };
   if (how === 'max') return { off: 0, scale: maxAbs(fin) || 1 };
-  if (how === 'minmax') { const [lo, hi] = finiteExtent(fin); return { off: lo, scale: (hi - lo) || 1 }; }
+  if (how === 'minmax' || how === 'curve') { const [lo, hi] = finiteExtent(fin); return { off: lo, scale: (hi - lo) || 1 }; }
   let a = 0;
   for (let i = 1; i < x.length; i++) if (Number.isFinite(y[i]) && Number.isFinite(y[i - 1])) a += Math.abs(0.5 * (y[i] + y[i - 1]) * (x[i] - x[i - 1]));
   return { off: 0, scale: a || 1 };
@@ -439,7 +439,7 @@ export function trendNow(set) {
   // Fitted values first; for time traces the change comes first, because it needs no curve. Fitted parameters carry errors, so they go before what is derived from them.
   const settings = c.against === 'meta' ? trendSettings(set) : [];
   const keys = [...new Set(fitted.flatMap((p) => Object.keys(values.get(p))))].sort((a, b) => (traces ? fitFree(b) - fitFree(a) : fitFree(a) - fitFree(b)));
-  if (!c.param || !keys.includes(c.param) || (traces && !c.paramPicked)) c.param = keys.find((k) => k in TRACE_VALUES) || keys.find((k) => /^(T1|T2|T2_star|tau|x0|center_1|tau_s)$/.test(k)) || keys.find((k) => /center_1|pi_time_ns$|T2_ns|T1_ns|T2_star_ns|center_freq|tau_s/.test(k)) || keys[0] || '';
+  if (!c.paramPicked || !keys.includes(c.param)) c.param = keys.find((k) => k in TRACE_VALUES) || keys.find((k) => /^(T1|T2|T2_star|tau|x0|center_1|tau_s)$/.test(k)) || keys.find((k) => /center_1|pi_time_ns$|T2_ns|T1_ns|T2_star_ns|center_freq|tau_s/.test(k)) || keys[0] || '';
   if (c.against === 'meta' && (!c.metaPicked || !settings.includes(c.metaKey))) { c.metaKey = (fitName(c.param) && settings.find(isRfField)) || sweptSetting(set.map(settingsOf), settings) || ''; c.metaPicked = false; }
   // Over a sweep of the laser power the question is how bright it gets, not how much each trace changes.
   if (traces && !c.paramPicked && keys.includes('tt_level') && /^laser\w*[Pp]ower/.test(c.against === 'meta' ? c.metaKey : '')) c.param = 'tt_level';

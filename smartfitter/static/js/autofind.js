@@ -93,12 +93,14 @@ function play() {
 function summary(run, p) {
   const wanted = run.params?.nParticles;
   if (!p) return h('section', { class: 'rc', role: 'status' }, big('Spots looked at', '0', '', ''), note('Nothing stood out from the background enough for a closer look.'));
+  const wide = K.widthOf(p.best), blob = K.scanOf(p.best)?.blob?.extent;
   const q = p.particle, why = q ? K.whyNot(q) : K.plain(p.pursuit?.reason), kind = q ? [K.classOf(q), K.classWhy(q)] : [];
   const value = p.counts !== null ? [whole(p.counts), 'counts/s above background'] : Number.isFinite(p.ratio) ? [fmt(p.ratio, 3), '× background'] : ['–', 'no count rate saved'];
   return h('section', { class: 'rc', role: 'status', 'aria-label': 'Chosen spot' },
     big(p.id, value[0], '', value[1], { right: [h('span', { class: `a-state is-${p.state}` }, h('i'), K.WORDS[p.state])] }),
     facts([p.at ? ['Position', h('button', { type: 'button', class: 'a-pos', title: 'Click to copy x, y and z in µm', onclick: () => copyText(p.at.slice(0, 3).map(K.um4).join('\t'), 'Position copied') }, `${at(p.at.slice(0, 3))} µm`)] : null,
       p.counts !== null && Number.isFinite(p.ratio) ? ['Peak', `${fmt(p.ratio, 3)} × background`] : null, Number.isFinite(q?.zFWHM) ? ['Width in z', `${fmt(q.zFWHM, 3)} µm`, 'FWHM of the last search for the focus'] : null, kind[0] ? ['Kind', kind[0], kind[1]] : null]),
+    q && wide > 40 && Number.isFinite(blob?.[0]) && Math.max(...blob) > 5 ? care(`This need not be one particle: its last map had grown to ${fmt(wide, 3)} µm and the bright place in it is ${fmt(blob[0], 2)} × ${fmt(blob[1], 2)} µm.`) : null,
     why ? (q ? note(`Does not count towards the ${wanted ?? 'number'} wanted: ${why.charAt(0).toLowerCase()}${why.slice(1)}.`) : note(why)) : null,
     row(p.best ? btn('Open in Analyze', () => K.openScan(p.best), { kind: 'main', disabled: !K.canOpen(p.best), title: p.best.file_name }) : null, q ? btn('Copy move', () => copyText(K.moveCommand(p.at), 'Move command copied. Check z before you run it.'), { title: 'A MATLAB command that sends the stage here (needs ex in the workspace).\nIt does not check the limits in z: look at z before you run it.' }) : null));
 }

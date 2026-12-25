@@ -5,10 +5,10 @@ const KEPT = /^(?:ND|OD|NV|T|D|XY|DEER|CPMG|XY8|UDD)\d+$/; // short codes stay t
 
 const UNITS = 'mW|uW|µW|nm|um|µm|ms|us|µs|ns|MHz|GHz|kHz|min|mT|K|s';
 export function readable(text) {
-  return text.replace(/n(\d+)dbm/ig, '_−$1dbm').replace(/([A-Za-z]{2})(T[12])(?!\d)/g, '$1_$2').replace(/([A-Z]{3,})(488|532)/g, '$1_$2').replace(/ODMR(?=[A-Za-z])/, 'ODMR_').replace(/(^|[^A-Za-z])(No|In|After|Before|With)(?=[A-Z\d])/g, '$1$2_').replace(/_(\d)_(\d)(?=turn)/, '_$1.$2').replace(/(488|532)on(?![a-z])/ig, '$1_on')
+  return text.replace(/n(\d+)dbm/ig, '_−$1dbm').replace(/([A-Za-z]{2})(T[12])(?!\d)/g, '$1_$2').replace(/([A-Z]{3,})(488|532)/g, '$1_$2').replace(/ODMR(?=[A-Za-z])/, 'ODMR_').replace(/(^|[^A-Za-z])([Nn]o|In|After|Before|With)(?=[A-Z\d])/g, '$1$2_').replace(/_(\d)_(\d)(?=turn)/, '_$1.$2').replace(/(488|532)on(?![a-z])/ig, '$1_on')
     .replace(/(^|_)([XYZxyz])[nm-](?=\d)/g, '$1$2−').replace(/(^|_)([XYZxyz]−?\d{2,})_(\d)(?=_|$)/g, '$1$2.$3').replace(/(\d)p0+(?!\d)/g, '$1') // a position: Xn1224_8, ym1130, z10492p00
     .replace(/(\d)(OD\d)/g, '$1 $2').replace(/(\d)mw(?![a-z])/g, '$1mW').replace(/(^|[^A-Za-z])OD(\d)_(\d)(?!\d)/g, '$1OD$2.$3').replace(/_+/g, ' ').replace(/(\d)p(\d)/g, '$1.$2')
-    .replace(new RegExp(`(?<![A-Z]\\d{0,2})(\\d)(${UNITS})(?=[ \\d]|[A-Z][a-zA-Z]|$)`, 'g'), '$1 $2 ')
+    .replace(new RegExp(`(?<!(?:^|[^a-zµ])[A-Z]\\d{0,2})(\\d)(${UNITS})(?=[ \\d]|[A-Z][a-zA-Z]|$)`, 'g'), '$1 $2 ')
     .replace(/([a-z])([A-Z])(?=[a-z])/g, '$1 $2').replace(/([a-z]{2,})([A-Z]{2,})/g, '$1 $2').replace(/([A-Z])([A-Z][a-z]{2,})/g, '$1 $2')
     .replace(/(\d)([A-Z]?[a-z]{3,}|[A-Z][a-z]{2,})/g, '$1 $2').replace(/([A-Za-z]{3,})(\d)/g, (m, w, d) => (KEPT.test(w + d) || (/^[A-Z]{3,4}$/.test(w) && w !== 'ODMR') ? m : `${w} ${d}`))
     .replace(/(\d) ?d ?bm\b/ig, '$1 dBm').replace(/ um\b/g, ' µm').replace(/ us\b/g, ' µs').replace(/\s+/g, ' ').trim();
@@ -38,6 +38,8 @@ export function runName(file, info = {}) {
   own = readable(own);
   // What the kind says already is not said again: "1740_RoughRabi" is "Rabi · Rough", "1720_ZScanFineRef" is "Z scan · Fine ref".
   const again = SAYS[info.dim === 'scan2d' ? 'Map' : info.type]; if (kind && again) own = own.replace(again, ' ').replace(/\s+/g, ' ').trim();
+  // The filter and power of the laser stand in most names of a day: what tells the runs apart goes first.
+  own = own.replace(/^((?:FAST )?)((?:\d{3} )?OD[\d.]+(?: [\d.]+ mW)?) (?!\d+ m?s$)(.+)$/, '$3 $1$2').replace(/ +/g, ' ');
   own = calm(own); if (kind) own = own.charAt(0).toUpperCase() + own.slice(1);
   return kind ? (own ? `${kind} · ${own}` : kind) : own || stem;
 }

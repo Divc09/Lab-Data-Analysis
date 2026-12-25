@@ -14,6 +14,7 @@ import { settingName, settingTitle } from './trendsettings.js';
 import { copyText, renderImage, copyImage } from './export.js';
 import { fitAllSeries, updateFilePresentation, sortSeriesByTime, makePrimary, comparisonCSV, downloadComparison, moveFile, fewPoints } from './seriescontrol.js';
 import { overlayFigure, trendFigure } from './compareplots.js';
+import { addPicture } from './figureset.js';
 import * as K from './compareset.js';
 
 let runsPlot = null, trendPlot = null, points = [];
@@ -21,11 +22,29 @@ const C = () => S.compare;
 export const hasCompareTrend = () => !!trendPlot?.isConnected && points.length > 0;
 export const hasCompareOverlay = () => !!runsPlot?.isConnected && !!runsPlot.figure?.data.length;
 export const saveCompareTrend = () => K.saveCsv(points);
-const copyPlot = (el, w, height) => renderImage(structuredClone(el.figure), { width_in: w, height_in: height, dpi: 300 }).then(copyImage);
-export const copyCompareOverlay = () => copyPlot(runsPlot, 8.5, 5);
+// As it goes on paper: white, and each run under the name the window gives it.
+function printed(fig, names) {
+  const f = structuredClone(fig), fitted = new Set(f.data.filter((t) => t.meta?.role === 'fit').map((t) => t.meta.run)), pale = (c) => (/^#[0-9a-f]{6}$/i.test(c) ? `${c}4D` : c);
+  for (const t of f.data) {
+    const { run, role } = t.meta || {}; if (run && names.has(run) && t.showlegend !== false) t.name = names.get(run);
+    // As in the window: the fitted curve leads, the line between the points steps back.
+    if (role === 'data' && fitted.has(run)) Object.assign(t, { line: { ...t.line, color: pale(t.line.color), width: 1 }, showlegend: false });
+    if (role === 'fit') Object.assign(t, { line: { ...t.line, dash: 'solid', width: 2.2 }, showlegend: f.layout.showlegend !== false, name: names.get(run) || t.name });
+  }
+  return f;
+}
+const copyPlot = (el, w, height, names) => renderImage(printed(el.figure, names), { width_in: w, height_in: height, dpi: 300 }).then(copyImage);
+const namesNow = (set) => { const whole = K.namesOf(set), { shared, own } = tellApart(set.map((p) => whole.get(p))); return { shared, names: new Map(set.map((p, i) => [p, own[i]])) }; };
+export const copyCompareOverlay = () => copyPlot(runsPlot, 8.5, 5, namesNow(C().set.filter((p) => compareFile(p))).names);
+// The comparison or its trend, put on the Figure page as it is now.
+export async function toFigure(what) {
+  const { c, set } = K.prepare(), { shared, names } = namesNow(set), t = K.trendNow(set), first = compareFile(set[0]); if (!first) return;
+  const fig = what === 'trend' ? trendFigure(t.pts, t, names) : printed(overlayFigure(set), names), subject = shared.split(' · ').slice(1).join(' · ');
+  await addPicture(fig, { path: first.path, det: first.detector, overlays: [...new Set(set.slice(1).map(K.itemPath))].filter((p) => p !== first.path), name: [subject, what === 'trend' ? `${K.valueName(c.param)}, trend` : `${set.length} runs`].filter(Boolean).join(', ') });
+}
 
 export function renderCompare({ main, side, dock }) {
-  const { c, set, traces } = K.prepare(), f = active(), follow = K.following(), t = K.trendNow(set), whole = K.namesOf(set), { shared, own } = tellApart(set.map((p) => whole.get(p))), names = new Map(set.map((p, i) => [p, own[i]]));
+  const { c, set, traces } = K.prepare(), f = active(), follow = K.following(), t = K.trendNow(set), { shared, names } = namesNow(set);
   points = t.pts;
   if (!set.length) return welcome(main, side, dock, f, follow);
   if (!runsPlot) { runsPlot = plotHost(); trendPlot = plotHost(); }
@@ -34,12 +53,12 @@ export function renderCompare({ main, side, dock }) {
   const kind = [...new Set(set.map((p) => typeWords(compareFile(p).info.type)))], many = `${set.length} ${kind.length === 1 ? `${kind[0]} ` : ''}run${set.length === 1 ? '' : 's'}`;
   const subject = shared.split(' · ').slice(1).join(' · '); // what the runs have in common, without their kind
   const about = [h('span', {}, [subject ? many : '', span(set)].filter(Boolean).join(' · ')), ...[...fig.notes, ...(t.otherUnit.length ? [`Another unit, not in the trend: ${t.otherUnit.join(', ')}`] : []), ...(t.twice.length ? [`The same run twice, as checkpoint and finished: ${t.twice.join(', ')}`] : [])].flatMap((w) => [' · ', h('em', { title: w }, w)])];
-  const runsRight = [pick([['overlaid', 'Together', 'All in one plot'], ['waterfall', 'Stacked', 'Each above the one before'], ['grid', 'Side by side', 'One small plot each']], c.layout, (v) => { c.layout = v; emit(); }, { label: 'Arrangement' }), iconBtn('copy', 'Copy the picture (Ctrl+Shift+C)', copyCompareOverlay)];
-  const trendRight = [iconBtn('copy', 'Copy the picture', () => copyPlot(trendPlot, 6, 3.6))], flip = iconBtn('swap', swap ? 'Put the runs in the large card' : 'Put the trend in the large card', () => { c.view = swap ? 'split' : 'trend'; c.viewFor = null; emit(); });
+  const runsRight = [pick([['overlaid', 'Together', 'All in one plot'], ['waterfall', 'Stacked', 'Each above the one before'], ['grid', 'Side by side', 'One small plot each']], c.layout, (v) => { c.layout = v; emit(); }, { label: 'Arrangement' }), iconBtn('figure', 'Put it on the Figure page', () => toFigure('runs')), iconBtn('copy', 'Copy the picture (Ctrl+Shift+C)', copyCompareOverlay)];
+  const trendRight = [iconBtn('figure', 'Put the trend on the Figure page', () => toFigure('trend')), iconBtn('copy', 'Copy the picture', () => copyPlot(trendPlot, 6, 3.6, names))], flip = iconBtn('swap', swap ? 'Put the runs in the large card' : 'Put the trend in the large card', () => { c.view = swap ? 'split' : 'trend'; c.viewFor = null; emit(); });
   main.replaceChildren(swap
     ? sheet({ title: subject || (c.param ? `${K.valueName(c.param)} of ${set.length} runs` : 'Trend'), about, right: [axes(c, t, traces, set), trendRight], body: trendBox, drop: 'compareset' })
     : sheet({ title: subject || many, about, right: runsRight, body: [keys(c, set, names), runsBox], bar: below(c, f, follow, traces, set), drop: 'compareset' }));
-  pageDock(dock, 'compare', [swap ? ['runs', 'All runs', runsBox, { right: [runsRight[1], flip] }] : ['trend', axes(c, t, traces, set), trendBox, { right: [trendRight, flip] }]]);
+  pageDock(dock, 'compare', [swap ? ['runs', 'All runs', runsBox, { right: [runsRight[1], runsRight[2], flip] }] : ['trend', axes(c, t, traces, set), trendBox, { right: [trendRight, flip] }]]);
   pageSide(side, 'compare', [
     ['runs', 'Runs', 'compare', () => runsTool(c, set, names, f, follow), { hint: 'Which runs are compared, their colours and fits', badge: set.length, quiet: true }],
     ['values', 'Values', 'result', () => valuesTool(c, set, names, t, traces), { hint: 'One value of every run, its mean and trend' }],
