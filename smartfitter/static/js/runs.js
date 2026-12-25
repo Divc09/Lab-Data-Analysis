@@ -1,7 +1,7 @@
 // The runs of the open folder: a picture, a readable name and the one fact that matters. Everything else about a run is in
 // the card that comes up beside it; everything about the folder is behind its name, everything about the list behind Filter.
 import { call } from './api.js';
-import { S, emit, active, comparable } from './state.js';
+import { byAcquisition, S, emit, active, comparable } from './state.js';
 import { filePresentation, makePrimary } from './seriescontrol.js';
 import { h, mount, icon, contextMenu, toast, fmtTime, fmtDate, basename, dirname, typeName, mapSize, modal, dialogHead } from './util.js';
 import { btn, iconBtn, pick, list, switchLine, line, over, facts, note, row, gap, pop, closePop } from './ui.js';
@@ -233,7 +233,7 @@ export function renderRuns(el = root) {
   if (wasList?.clientHeight > 0 && wasList.dataset.folder) scrolls[wasList.dataset.folder] = wasList.scrollTop;
   el.className = `runs ${narrow ? 'narrow' : ''} as-${S.ui.libView}`;
   if (side) { // other pages: the open runs only, to click or to drag onto the page
-    box = h('div', { class: 'runs-list', role: 'listbox', 'aria-label': 'Open runs' }, Object.keys(S.files).map((p) => runRow({ file: lib.listedFile(p) || { path: p } })));
+    box = h('div', { class: 'runs-list', role: 'listbox', 'aria-label': 'Open runs' }, byAcquisition(Object.keys(S.files)).reverse().map((p) => runRow({ file: lib.listedFile(p) || { path: p } })));
     mount(el, iconBtn('folder', 'Back to all runs', () => { S.view = 'analyze'; S.libCollapsed = false; emit(); }), box); return;
   }
   const seen = lib.listRows(), words = l.filter?.trim(), found = words ? optionsFor(words, 4) : [], anyFilter = lib.filtered(), folders = subfolders(here), first = here && !here.files.length;

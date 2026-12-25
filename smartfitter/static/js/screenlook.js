@@ -123,3 +123,31 @@ function stems(t) {
   t.error_y = { type: 'data', symmetric: false, array: y.map((v) => Math.max(0, -v) || 0), arrayminus: y.map((v) => Math.max(0, v) || 0), width: 0, thickness: 1.2, color: faded(c, .4) };
   t.customdata = far.map((on) => (on ? '<br>more than 2.5 × the typical distance' : '')); t.hovertemplate = 'residual %{y:.4g}%{customdata}<extra></extra>';
 }
+
+// The pictures of the other pages: same colours and quiet axes, their titles where they always are. meta.role says what
+// a curve is: data, smooth, fit, together, points, line. Returns a dressed copy; the figure itself stays as it is saved.
+export function dressed(fig, { left = 46, right = 14, top = 12, bottom = 40 } = {}) {
+  const L = structuredClone(fig.layout), quiet = ink('--mute'), light = ink('--grid'), key = ink('--key'), several = fig.data.some((t) => t.meta?.role === 'together');
+  Object.assign(L, { paper_bgcolor: 'rgba(0,0,0,0)', plot_bgcolor: 'rgba(0,0,0,0)', font: { family: SANS, size: 12, color: ink('--ink2') }, showlegend: false, margin: { l: left, r: right, t: top, b: bottom },
+    hoverlabel: { bgcolor: dark() ? 'rgb(58,65,75)' : 'rgb(38,44,52)', bordercolor: 'rgba(0,0,0,0)', font: { family: SANS, size: 12, color: '#f2f4f6' }, align: 'left' } });
+  for (const name of Object.keys(L)) if (/^[xy]axis\d*$/.test(name)) { const a = L[name];
+    Object.assign(a, { showline: false, mirror: false, ticks: '', gridcolor: light, zerolinecolor: ink('--axis', .5), automargin: true, tickfont: { size: 11.5, color: quiet }, title: { ...a.title, text: plain(a.title?.text), font: { size: 12, color: quiet }, standoff: 8 } }); }
+  L.annotations = (L.annotations || []).map((a) => ({ ...a, ...(a.arrowcolor ? { arrowcolor: onCard(a.arrowcolor) } : {}), font: { ...a.font, color: onCard(a.font?.color) || quiet } }));
+  L.shapes = (L.shapes || []).map((s) => ({ ...s, ...(s.fillcolor ? { fillcolor: onCard(s.fillcolor) } : {}), ...(s.line?.color ? { line: { ...s.line, color: onCard(s.line.color) } } : {}) }));
+  const data = fig.data.map((src) => {
+    const t = { ...src }, role = t.meta?.role, own = t.line?.color || (typeof t.marker?.color === 'string' ? t.marker.color : null), c = own ? onCard(own) : null;
+    if (t.colorbar) t.colorbar = { ...t.colorbar, outlinewidth: 0, thickness: 9, ticks: '', tickfont: { size: 11.5, color: quiet }, title: { ...t.colorbar.title, font: { size: 11.5, color: quiet } } };
+    if (t.line) t.line = { ...t.line, color: c };
+    if (t.marker) t.marker = { ...t.marker, color: Array.isArray(t.marker.color) ? t.marker.color.map(onCard) : c };
+    if (t.fillcolor) t.fillcolor = onCard(t.fillcolor);
+    if (t.error_y) t.error_y = { ...t.error_y, color: ink('--mute', .8), width: 0, thickness: 1.4 };
+    if (role === 'data' && /lines\+markers/.test(t.mode)) { t.line = { ...t.line, color: faded(c, .32), width: 1.4 }; t.marker = { ...t.marker, size: 6 }; }
+    if (role === 'fit') t.line = { ...t.line, width: several ? 1.5 : 2.3, dash: several ? 'dot' : 'solid' };
+    if (role === 'together') t.line = { ...t.line, width: 2.4, dash: 'solid' };
+    if (role === 'points') { const each = src.marker.color.map((_, i) => (t.meta.own?.[i] ? onCard(t.meta.own[i]) : key)); t.marker = { ...t.marker, size: 11, color: src.marker.color.map((v, i) => (v === '#FFFFFF' ? ink('--sheet') : each[i])), line: { width: 2, color: src.marker.line.color.map((v, i) => ({ '#C0392B': ink('--risk'), '#C98A12': ink('--care') }[v] || each[i])) } }; }
+    if (role === 'line') t.line = { ...t.line, color: ink('--key', .55), width: 1.8 };
+    if (role === 'zero') t.line = { ...t.line, color: quiet };
+    return t;
+  });
+  return { data, layout: L };
+}

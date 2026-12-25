@@ -38,7 +38,7 @@ function tile(id, kind) {
     h('header', { 'data-lift': `v:${id}`, title: `${v.hint}\nDrag out to make it a popup` }, h('b', { class: 'ellip' }, v.name), h('button', { class: 'ibtn sm', title: 'Hide this picture', 'aria-label': `Hide ${v.name}`, onclick: () => setViews(kind, shownViews(kind, S.ui).filter((x) => x !== id)) }, icon('close', 11))),
     h('div', { class: 'tile-body' }, viewHost(id)));
 }
-function shareRoom(e) {
+export function shareRoom(e) {
   const side = (el, to) => { while (el && !el.matches('.tile:not(.going)')) el = el[to]; return el; }, a = side(e.currentTarget, 'previousElementSibling'), b = side(e.currentTarget, 'nextElementSibling'); if (!a || !b) return;
   const x0 = e.clientX, wa = a.offsetWidth, wb = b.offsetWidth, total = +a.style.flexGrow + +b.style.flexGrow;
   follow(e, (q) => { const w = Math.max(110, Math.min(wa + wb - 110, wa + q.clientX - x0)); a.style.flexGrow = w / (wa + wb) * total; b.style.flexGrow = (1 - w / (wa + wb)) * total; },

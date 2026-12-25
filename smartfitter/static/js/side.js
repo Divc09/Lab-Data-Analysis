@@ -56,11 +56,11 @@ export function liftOut(key, at = null) {
 
 // ---- drawing it again: where it was scrolled to, the field being typed in and the digits that changed are kept
 const scrolled = new WeakMap(), said = new WeakMap(), FIELDS = 'input, select, textarea, button';
-function held(box) {
+export function held(box) {
   const at = document.activeElement, all = box && at && box.contains(at) ? [...box.querySelectorAll(FIELDS)] : null, i = all ? all.indexOf(at) : -1;
   return i < 0 ? null : { i, n: all.length, tag: at.tagName, label: at.getAttribute('aria-label'), value: at.value, from: at.selectionStart, to: at.selectionEnd };
 }
-function giveBack(box, was) {
+export function giveBack(box, was) {
   if (!was) return;
   const all = [...box.querySelectorAll(FIELDS)], el = all.length === was.n ? all[was.i] : all.find((x) => x.tagName === was.tag && was.label && x.getAttribute('aria-label') === was.label);
   if (!el || el.tagName !== was.tag) return;

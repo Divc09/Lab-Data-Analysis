@@ -1,0 +1,67 @@
+// The frame every page shares with Analyze: a large card in the middle, a strip of pictures below it, and on the right
+// the column of icons with the one that is open. A page only says what stands in them.
+import { S, emit } from './state.js';
+import { h, icon, mount, fitToCard } from './util.js';
+import { pick, note } from './ui.js';
+import { setUi, motionOff } from './layout.js';
+import { held, giveBack } from './side.js';
+import { shareRoom } from './dock.js';
+import { dressed } from './screenlook.js';
+import { snapshot, glide, stopGlide } from './morph.js';
+
+export const EMPTY = Symbol('nothing below'); // a page without pictures below
+const chosen = {}, scrolled = {};
+let shown = '';
+export const toolShown = (page, tools) => (tools.some(([id]) => id === chosen[page]) ? chosen[page] : tools[0]?.[0]);
+export function showTool(page, id) { chosen[page] = id; S.editor.open = false; setUi({ showTools: true, panelOpen: true }); }
+
+// tools: [[id, name, icon, build(), { hint, badge, quiet, right }]]; above: a card over the open tool, like the result in Analyze
+export function pageSide(box, page, tools, { above = null } = {}) {
+  tools = tools.filter(Boolean);
+  const u = S.ui, id = toolShown(page, tools), key = `${page}:${u.panel === 'stack' ? 'all' : id}`, same = shown === key, was = held(box), old = box.querySelector('.t-scroll');
+  if (old && shown) scrolled[shown] = old.scrollTop;
+  box.className = `inspector side is-${u.panel}`;
+  const [, name, , build, o = {}] = tools.find(([t]) => t === id) || [], body = (make) => h('div', { class: 't-body' }, make?.());
+  const title = (words, extra) => h('header', { class: 'stands' }, h('h2', {}, words), h('span', { class: 'u-gap' }), extra);
+  if (u.panel === 'tools') {
+    const open = u.panelOpen, col = h('div', { class: 't-column', role: 'tablist', 'aria-orientation': 'vertical', 'aria-label': 'Tools' }, tools.map(([t, label, ic, , q = {}]) => h('button', { type: 'button', role: 'tab', class: t === id && open ? 'on' : '', 'aria-selected': String(t === id && open), 'aria-label': label, 'data-tool-of': t, title: u.names ? q.hint : `${label}\n${q.hint || ''}`,
+      onclick: () => { if (t === id && open) { setUi({ panelOpen: false }); return; } chosen[page] = t; setUi({ panelOpen: true }); } }, icon(ic, 19), h('span', {}, label), q.badge ? h('em', { class: q.quiet ? 'quiet' : '' }, q.badge) : null)));
+    mount(box, col, open ? h('div', { class: 't-side' }, above, h('section', { class: 't-card', 'aria-label': name }, title(name, o.right), h('div', { class: 't-scroll' }, body(build)))) : null);
+  } else if (u.panel === 'tabs') {
+    mount(box, h('section', { class: 't-card tall' }, above, h('div', { class: 't-groups' }, pick(tools.map(([t, label]) => [t, label]), id, (t) => { chosen[page] = t; emit(); }, { cls: 'wide', label: 'Tools' })), h('div', { class: 't-scroll' }, h('section', { class: 't-plain' }, title(name, o.right), body(build)))));
+  } else mount(box, h('section', { class: 't-card tall' }, above, h('div', { class: 't-scroll' }, tools.map(([, label, , make, q = {}]) => h('section', { class: 't-plain' }, title(label, q.right), body(make))))));
+  const now = box.querySelector('.t-scroll'); if (now) now.scrollTop = scrolled[key] || 0;
+  if (same) giveBack(box, was); else if (now && !motionOff() && shown) now.querySelector('.t-body')?.classList.add('comes');
+  shown = key;
+}
+
+// parts: [[id, title, element, { weight, right }]] - pictures side by side, their shares of the width changed by dragging between them
+export function pageDock(box, page, parts) {
+  parts = parts.filter(Boolean);
+  mount(box, h('div', { class: 'dock-row' }, parts.map(([id, title, el, o = {}], i) => { const key = `${page}:${id}`;
+    return [i ? h('i', { class: 'dock-edge', title: 'Drag to share the room differently', onpointerdown: shareRoom }) : null,
+      h('section', { class: 'tile p-tile', 'data-view': key, style: `flex:${S.ui.share[key] || o.weight || 1} 1 0` }, h('header', {}, typeof title === 'string' ? h('b', { class: 'ellip' }, title) : title, h('span', { class: 'u-gap' }), o.right), h('div', { class: 'tile-body' }, el))]; })));
+}
+
+// The card in the middle: name and a line about it, what is chosen on the right, the picture, and a row below.
+export const sheet = ({ title, about, right = null, body, bar = null, drop = null, cls = '' }) => h('section', { class: `sheet p-sheet ${cls}`, 'data-drop': drop },
+  h('header', { class: 'pc-head' }, h('div', { class: 'pc-name' }, h('h1', {}, title), about ? h('p', {}, about) : null), right ? h('div', { class: 'p-right' }, right) : null), body, bar ? h('div', { class: 'pc-bar p-bar' }, bar) : null);
+// Nothing here yet: what this page is for in a sentence, and the way in.
+export const nothing = (title, words, ...rest) => h('div', { class: 'p-none' }, h('h1', {}, title), words ? note(words) : null, rest);
+
+// ---- a plot that belongs to a page: made once, drawn again with every change, dressed for the window
+export const plotHost = () => fitToCard(h('div', { class: 'plot' }));
+// fig is what gets saved or copied (kept in el.figure); move: points run to their new places
+export function drawPlot(el, fig, { move = false, view = '', edits = null, zoom = true, rename = null, ...room } = {}) {
+  el.figure = fig;
+  const from = move && el.data ? snapshot(el) : null, d = dressed(fig, room); d.layout.uirevision = view;
+  if (rename) for (const a of d.layout.annotations) if (rename.has(a.name)) a.text = rename.get(a.name); // small plots carry the name of their run
+  Plotly.react(el, d.data, d.layout, { responsive: false, displayModeBar: false, scrollZoom: zoom, doubleClick: 'reset', ...(edits ? { edits } : {}) });
+  if (move) from ? glide(el, from) : stopGlide(el);
+}
+// Holds back every curve but those of one run; null brings all of them back.
+export function pointOut(el, run) {
+  for (const g of el.querySelectorAll('.scatterlayer .trace')) { const t = el._fullData?.[g.__data__?.[0]?.trace?.index]; g.style.transition = 'opacity .18s'; g.style.opacity = run == null || !t?.meta || t.meta.run === run ? '' : .13; }
+}
+// The run a mouse position over the plot belongs to is told by Plotly; `run` gets it, or null when the mouse leaves.
+export function whenPointed(el, run) { if (el._pointed) return; el._pointed = true; el.on('plotly_hover', (e) => run(e.points?.[0]?.data?.meta?.run ?? null, e)); el.on('plotly_unhover', () => run(null)); }

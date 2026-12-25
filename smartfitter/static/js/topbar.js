@@ -12,6 +12,7 @@ import { openShortcuts } from './help.js';
 import { errors } from './util.js';
 
 export const PAGES = [['analyze', 'Analyze'], ['compare', 'Compare'], ['figure', 'Figure'], ['day', 'Day'], ['stack', 'Stacks'], ['autofind', 'AutoFind'], ['batch', 'Batch']];
+const FRAMED_PAGES = ['compare']; // pages with pictures and tools of their own
 let el = null, use = {};
 export const runsShown = () => S.ui.showLib && ['analyze', 'home'].includes(S.view) && !runsNarrow();
 
@@ -64,7 +65,7 @@ export function updateTop() {
   for (const b of el.querySelectorAll('[data-pane]')) {
     const k = b.dataset.pane, side = k === 'showLib' ? u.libSide : u.toolSide, ic = k === 'showDock' ? 'paneB' : side === 'left' ? 'paneL' : 'paneR', words = { showLib: 'Runs (Ctrl+B)', showDock: 'Pictures (Ctrl+J)', showTools: 'Tools (Ctrl+I)' }[k];
     if (b.dataset.ic !== ic) { b.dataset.ic = ic; b.replaceChildren(icon(ic, 17)); }
-    b.setAttribute('aria-pressed', String(u[k])); say(b, words); b.disabled = S.view !== 'analyze' && k !== 'showLib';
+    b.setAttribute('aria-pressed', String(u[k])); say(b, words); b.disabled = !['analyze', ...FRAMED_PAGES].includes(S.view) && k !== 'showLib';
   }
   if (document.activeElement !== find && find.value !== (S.library.filter || '')) find.value = S.library.filter || '';
   q('.top-find').classList.toggle('typed', runsShown() && !!find.value); if (!runsShown() && document.activeElement !== find) find.value = '';

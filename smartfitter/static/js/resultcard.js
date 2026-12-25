@@ -34,7 +34,7 @@ function gauge(f, fit, l) {
   return h('button', { type: 'button', class: `rc-gauge ${done === 1 ? 'is-full' : ''}`, title: `The bar is full once the error is down to your target.${more > 0 ? ` That takes about ${more} more iteration${more > 1 ? 's' : ''} like these, if the error falls as 1/√N.` : ''}\nClick to plan the measurement.`, onclick: () => import('./side.js').then((m) => m.openTool('plan')) },
     h('i', {}, h('b', { style: `width:${(100 * done).toFixed(1)}%` })), h('span', {}, `${fmt(rel, 2)} % error`), h('span', {}, done === 1 ? `target ${fmt(target, 2)} % reached` : more > 0 ? `${more} more for ${fmt(target, 2)} %` : `target ${fmt(target, 2)} %`));
 }
-const big = (label, value, err, unit, { title = '', right = [] } = {}) => h('div', { class: 'rc-top' }, h('div', { class: 'rc-big', title }, label ? h('span', { class: 'rc-name' }, label) : null, h('b', { class: `rc-num ${String(value).length > 9 ? 'long' : ''}` }, value), h('span', { class: 'rc-err' }, [err, unit].filter(Boolean).join(' '))), h('div', { class: 'rc-do' }, right));
+export const big = (label, value, err, unit, { title = '', right = [] } = {}) => h('div', { class: 'rc-top' }, h('div', { class: 'rc-big', title }, label ? h('span', { class: 'rc-name' }, label) : null, h('b', { class: `rc-num ${String(value).length > 9 ? 'long' : ''}` }, value), h('span', { class: 'rc-err' }, [err, unit].filter(Boolean).join(' '))), h('div', { class: 'rc-do' }, right));
 const NAMES = { f_Rabi: 'Rabi frequency', delay: 'Dead time' };
 const STATE = { WARN: 'Look again', FAIL: 'Do not use', STALE: 'Out of date' };
 

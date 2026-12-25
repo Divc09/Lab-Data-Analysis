@@ -8,17 +8,19 @@ import { picture } from './previews.js';
 
 const same = (a, b) => a.replaceAll('/', '\\').toLowerCase() === b.replaceAll('/', '\\').toLowerCase();
 const infoOf = (p) => S.files[p]?.info || S.library.peeks[p] || {};
-const views = new WeakMap(); // per file: what is searched and how many are shown
-const viewOf = (f) => views.get(f) || views.set(f, { q: '', all: false, n: 12, busy: false }).get(f);
+const views = new Map(); // per run: what is searched and how many are shown
+const viewOf = (f) => views.get(f.path) || views.set(f.path, { q: '', all: false, n: 12, busy: false }).get(f.path);
+// Where chosen runs go: over the open run, or wherever `use` puts them (has, add, remove).
+const onPlot = (f) => ({ has: (p) => S.overlays.includes(p), add: (paths) => layOver(f, paths), remove: (p) => { commit('compare runs'); removeOverlay(p); } });
 async function learn(paths) {
   const missing = paths.filter((p) => !S.library.peeks[p] && !S.files[p]);
   if (!missing.length) return;
   (await call('peek', { paths: missing }, { quiet: true })).forEach((i) => { S.library.peeks[i.path] = i; });
 }
-export async function browseOverlays(f) {
+export async function browseOverlays(f, use = onPlot(f)) {
   const paths = await call('dialog', { kind: 'open_files', title: 'Runs to compare', directory: S.library.folder || dirname(f.path) });
   if (!paths?.length) return;
-  await learn(paths); await layOver(f, paths);
+  await learn(paths); await use.add(paths);
 }
 async function layOver(f, paths) {
   const v = viewOf(f); if (v.busy) return;
@@ -27,25 +29,25 @@ async function layOver(f, paths) {
   v.busy = false; emit();
 }
 // Every run that can be laid over f, in the order it should be offered.
-export function comparableRuns(f, { q = '', all = false } = {}) {
+export function comparableRuns(f, { q = '', all = false } = {}, use = null) {
   const mine = acquisitionTime(f.info, f.path), words = q.toLowerCase().split(/\s+/).filter(Boolean);
-  const every = [...new Set([...Object.keys(S.files), ...S.library.extra, ...S.overlays, ...(S.library.listing?.files || []).map((r) => r.path)])].filter((p) => !same(p, f.path)), finals = new Set([f.path, ...every].filter((p) => !isCheckpoint(p)).map(runFamily));
-  return every.filter((p) => !isCheckpoint(p) || !finals.has(runFamily(p)) || S.overlays.includes(p)).map((p) => ({ p, i: infoOf(p) }))
-    .filter(({ p, i }) => !i.error && comparable(i, f.info) && (all || i.type === f.info.type) && words.every((w) => `${p} ${runName(p, i)} ${typeName(i.type)}`.toLowerCase().includes(w)))
-    .map((r) => ({ ...r, away: Math.abs(acquisitionTime(r.i, r.p) - mine), on: S.overlays.includes(r.p) })).sort((a, b) => (a.away || 0) - (b.away || 0));
+  const every = [...new Set([...Object.keys(S.files), ...S.library.extra, ...S.overlays, ...(S.library.listing?.files || []).map((r) => r.path)])].filter((p) => use || !same(p, f.path)), finals = new Set([f.path, ...every].filter((p) => !isCheckpoint(p)).map(runFamily));
+  return every.filter((p) => !isCheckpoint(p) || !finals.has(runFamily(p)) || (use ? use.has(p) : S.overlays.includes(p))).map((p) => ({ p, i: infoOf(p) }))
+    .filter(({ p, i }) => !i.error && (f.info.type ? comparable(i, f.info) : i.dim && i.dim !== 'scan2d') && (all || !f.info.type || i.type === f.info.type) && words.every((w) => `${p} ${runName(p, i)} ${typeName(i.type)}`.toLowerCase().includes(w)))
+    .map((r) => ({ ...r, away: Math.abs(acquisitionTime(r.i, r.p) - mine), on: use ? use.has(r.p) : S.overlays.includes(r.p) })).sort((a, b) => (a.away || 0) - (b.away || 0));
 }
 // The choice itself, for the Compare tool and the small window over the plot. draw() shows it again.
-export function runPicker(f, draw) {
-  const v = viewOf(f), runs = comparableRuns(f, v), shown = runs.slice(0, v.n), folder = dirname(f.path);
+export function runPicker(f, draw, own = null) {
+  const use = own || onPlot(f), v = viewOf(f), runs = comparableRuns(f, v, own), shown = runs.slice(0, v.n), folder = dirname(f.path);
   learn((S.library.listing?.files || []).map((r) => r.path).slice(0, 400)).then(() => { if (!v.learned) { v.learned = true; draw(); } }).catch(() => {});
   const when = (r) => { const t = acquisitionTime(r.i, r.p); return Number.isFinite(t) ? `${fmtDate(t / 1000)} ${new Date(t).toTimeString().slice(0, 5)}` : ''; };
-  const flip = async (r) => { if (v.busy) return; if (r.on) { commit('compare runs'); removeOverlay(r.p); } else await layOver(f, [r.p]); draw(); };
+  const flip = async (r) => { if (v.busy) return; if (r.on) use.remove(r.p); else await use.add([r.p]); draw(); };
   const find = h('label', { class: 'u-find-in' }, icon('search', 14), h('input', { type: 'search', placeholder: 'Find a run', value: v.q, 'aria-label': 'Find a run to compare', oninput: (e) => { v.q = e.target.value; v.n = 12; draw(); } }));
-  return [row(find, btn('From disk…', async () => { await browseOverlays(f); draw(); })),
+  return [row(find, btn('From disk…', async () => { await browseOverlays(f, use); draw(); })),
     shown.length ? h('div', { class: 't-runs', role: 'listbox', 'aria-multiselectable': 'true', 'aria-label': 'Runs to compare' }, shown.map((r) => h('button', { type: 'button', role: 'option', 'aria-selected': String(r.on), class: r.on ? 'on' : '', title: `${r.p}\n${when(r)}`, onclick: () => flip(r) },
       picture(r.p, 'pick'), h('b', {}, runName(r.p, r.i)), h('small', {}, [r.i.type !== f.info.type ? typeName(r.i.type) : '', dirname(r.p) !== folder ? folderName(basename(dirname(r.p))) : '', when(r)].filter(Boolean).join(', ')))))
       : note(v.q ? 'No run fits these words.' : 'No other run of this kind in this folder.'),
-    row(runs.length > shown.length ? btn(`Show more (${runs.length - shown.length})`, () => { v.n += 24; draw(); }) : null, shown.filter((r) => !r.on).length > 1 && v.q ? btn(`Add these ${shown.filter((r) => !r.on).length}`, async () => { await layOver(f, shown.filter((r) => !r.on).map((r) => r.p)); draw(); }) : null),
+    row(runs.length > shown.length ? btn(`Show more (${runs.length - shown.length})`, () => { v.n += 24; draw(); }) : null, shown.filter((r) => !r.on).length > 1 && v.q ? btn(`Add these ${shown.filter((r) => !r.on).length}`, async () => { await use.add(shown.filter((r) => !r.on).map((r) => r.p)); draw(); }) : null),
     switchLine('Other kinds of measurement too', v.all, (all) => { v.all = all; v.n = 12; draw(); })];
 }
 export function openOverlayPicker(f, anchor) {
