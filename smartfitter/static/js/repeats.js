@@ -34,7 +34,7 @@ export function repeatsOf(rows, places, names) {
   const kinds = new Map();
   for (const s of rows) {
     const place = places.get(s.path);
-    if (!place || !s.kind || ['no data', 'unreadable'].includes(s.status)) continue;
+    if (!place || !s.kind || s.out || ['no data', 'unreadable'].includes(s.status)) continue;
     const byPlace = kinds.get(s.kind) || new Map(); kinds.set(s.kind, byPlace);
     byPlace.set(place, [...(byPlace.get(place) || []), s]);
   }

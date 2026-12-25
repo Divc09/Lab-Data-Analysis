@@ -109,7 +109,7 @@ export const doing = (label, busy, run, o = {}) => btn(busy ? (busy === true ? '
 // heads: words or [words, title]; rows: arrays of cells, or { cells, title, on, run }. The first column reads left, the rest are numbers.
 export const table = (heads, rows, { label = '', cls = '' } = {}) => h('div', { class: `u-table ${cls}` }, h('table', { 'aria-label': label || null },
   heads ? h('thead', {}, h('tr', {}, heads.map((c) => (Array.isArray(c) ? h('th', { title: c[1], class: c[2] ? 'sorts' : '', onclick: c[2] }, c[0]) : h('th', {}, c))))) : null,
-  h('tbody', {}, rows.filter(Boolean).map((r) => { const { cells, title, on, run, ...rest } = Array.isArray(r) ? { cells: r } : r;
-    return h('tr', { title, class: `${on ? 'on' : ''} ${run ? 'runs-it' : ''}`, onclick: run, tabindex: run ? '0' : null, onkeydown: run ? (e) => { if (e.key === 'Enter' && e.target === e.currentTarget) run(e); } : null, ...rest }, cells.map((c) => (c?.tagName === 'TD' ? c : h('td', {}, c)))); }))));
+  h('tbody', {}, rows.filter(Boolean).map((r) => { const { cells, title, on, run, class: own = '', ...rest } = Array.isArray(r) ? { cells: r } : r;
+    return h('tr', { title, class: `${on ? 'on' : ''} ${run ? 'runs-it' : ''} ${own || ''}`, onclick: run, tabindex: run ? '0' : null, onkeydown: run ? (e) => { if (e.key === 'Enter' && e.target === e.currentTarget) run(e); } : null, ...rest }, cells.map((c) => (c?.tagName === 'TD' ? c : h('td', {}, c)))); }))));
 // A finding: how it looks (good, care, idle), what it is about, what it says, and what to do about it.
 export const finding = (state, name, says, ...right) => h('div', { class: `u-find is-${state}` }, h('i'), h('div', {}, h('b', {}, name), says ? h('span', {}, says) : null), right.filter(Boolean).length ? h('div', { class: 'u-row' }, right) : null);

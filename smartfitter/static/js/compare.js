@@ -2,6 +2,7 @@
 import { S, emit, commit, compareFile, addCompareItem, active, removeOverlay, addOverlay, openFile } from './state.js';
 import { call } from './api.js';
 import { h, fmt, num, clone, basename, toast, typeName, typeWords, fmtStamp, tellApart, shortNames } from './util.js';
+import { markItems, isOut } from './marks.js';
 import { btn, iconBtn, pick, list, line, switchLine, typed, note, care, row, gap, more, part, table, doing, pop, actions, facts, finding } from './ui.js';
 import { pageSide, pageDock, sheet, nothing, plotHost, drawPlot, pointOut, whenPointed } from './pageframe.js';
 import { big } from './resultcard.js';
@@ -141,6 +142,7 @@ function summary(c, set, names, f, follow, t) {
     note(t.zero ? 'On resonance the Rabi frequency grows with √power (dotted line). Below it at high power, the amplifier saturates; above it at low power, the drive is off resonance.'
       : sigma === null ? '' : sigma < 2 ? `No clear trend: the change is ${fmt(sigma, 2)} times its error${s.mean_chi2r > 2 ? ', but the runs differ by more than their error bars' : ''}.` : `The change is ${fmt(sigma, 2)} times its error.`),
     t.left ? care(`${t.left} failed fit${t.left > 1 ? 's are' : ' is'} not counted (hollow). Click ${t.left > 1 ? 'one' : 'it'} to count it.`) : null,
+    t.out ? note(`${t.out} run${t.out > 1 ? 's' : ''} you left out ${t.out > 1 ? 'do' : 'does'} not count (hollow).`) : null,
     t.twice ? note(`${t.twice > 1 ? `${t.twice} checkpoints do` : 'A checkpoint does'} not count: the finished run is here too.`) : null);
 }
 
@@ -182,11 +184,12 @@ function runLine(c, p, i, names, f, follow) {
     ...(follow ? [{ label: 'Move up', disabled: !i, run: () => moveFile(f, S.files[o.path], -1) }, { label: 'Move down', disabled: i === c.set.length - 1, run: () => moveFile(f, S.files[o.path], 1) }] : [
       other ? { label: `Add its ${other.replace('detector', 'detector ')}`, run: () => { addCompareItem(S.files[o.path], { detector: other }); emit(); } } : false,
       { label: 'Keep its processing as it is now', on: kept, disabled: kept, title: 'Later changes in Analyze no longer touch this one, so the same run can stand here twice, processed in two ways', run: () => keep(c, p, o) }]),
+    null, ...markItems([o.path], e.currentTarget), null,
     { label: 'Show the file in its folder', run: () => call('reveal', { path: o.path }) }, null, { label: 'Take it out', risk: true, disabled: mine, title: mine ? 'This is the run open in Analyze' : '', run: take }]), { end: true });
-  return h('div', { class: `c-run ${on ? '' : 'is-off'}`, style: `--series:${color}`, ...pointed(p) },
+  return h('div', { class: `c-run ${on ? '' : 'is-off'} ${isOut(o.path) ? 'left-out' : ''}`, style: `--series:${color}`, ...pointed(p) },
     h('label', { class: 'c-pic', title: 'Colour' }, picture(o.path, 'cmp'), h('input', { type: 'color', value: color, 'aria-label': `Colour of ${name}`, onchange: paint })),
     h('button', { type: 'button', class: 'c-text', title: `${o.path}\n${on ? 'Click to hide it here' : 'Click to show it'}`, 'aria-pressed': String(on), onclick: () => hide(c, p) }, h('b', {}, name),
-      h('small', { class: r?.status === 'FAIL' ? 'bad' : r?.status === 'WARN' || (!r && c.results?.[p]) ? 'warn' : '' }, value, mine ? h('i', {}, 'open in Analyze') : null, kept ? h('i', {}, 'processing kept') : null, sh ? h('i', {}, `moved by ${sh < 0 ? '−' : '+'}${fmt(Math.abs(sh), 4)}`) : null)),
+      h('small', { class: isOut(o.path) ? '' : r?.status === 'FAIL' ? 'bad' : r?.status === 'WARN' || (!r && c.results?.[p]) ? 'warn' : '' }, value, isOut(o.path) ? h('i', {}, 'left out') : null, mine ? h('i', {}, 'open in Analyze') : null, kept ? h('i', {}, 'processing kept') : null, sh ? h('i', {}, `moved by ${sh < 0 ? '−' : '+'}${fmt(Math.abs(sh), 4)}`) : null)),
     iconBtn('dots', `More for ${name}`, menu, { size: 15 }));
 }
 async function keep(c, id, f) {
@@ -221,7 +224,7 @@ function togetherTool(c, names) {
     h('div', { class: 't-eq' }, modelEquation(K.gfModel(g.model)).replace(/^background \+ Σ\((.*)\)$/, 'background + $1').replaceAll('_i', '')),
     h('div', { class: 'u-over' }, h('span', { class: 'u-label' }, 'The same in all runs'), h('div', { class: 't-tags', role: 'group', 'aria-label': 'Shared values' }, params.map((n) => { const on = g.shared.includes(n); return h('button', { type: 'button', class: on ? 'on' : '', 'aria-pressed': String(on), onclick: () => { g.shared = on ? g.shared.filter((q) => q !== n) : [...g.shared, n]; emit('insp'); } }, n); }))),
     row(doing(vis.length > 1 ? `Fit ${vis.length} runs together` : 'Fit runs together', c.gfBusy && 'Fitting…', K.runGlobal, { kind: 'main', disabled: vis.length < 2, title: vis.length < 2 ? 'Needs two runs or more' : 'Hidden runs are left out' })),
-    K.visibleSet().length > vis.length ? note('A checkpoint is left out: the finished run is here too.') : null,
+    K.visibleSet().length > vis.length ? note(K.visibleSet().some((p) => isOut(K.itemPath(p))) ? 'Runs you left out, and checkpoints of finished runs, are not fitted.' : 'A checkpoint is left out: the finished run is here too.') : null,
     !res ? note('Points are weighted by their error over 5 or more iterations, else by the photon counts. Without either, a run with more noise counts less.') : null,
     res ? part('Shared', res.shared_names.length ? facts(res.shared_names.map((n) => [n, K.gfText(res, n, res.shared[n].value, res.shared[n].error)])) : note('Nothing shared: every run has its own values.'),
       h('div', { class: 't-finds' }, finding(against || separate ? 'care' : 'good', against ? 'One shared value is misleading' : separate ? 'Better fitted one by one' : 'Sharing fits', [res.verdict, against ? 'The runs differ by more than their noise explains.' : ''].filter(Boolean).join(' ')),

@@ -24,6 +24,7 @@ import { copyText } from './export.js';
 import { outdatedTools } from './science.js';
 import { shelf } from './dock.js';
 import * as A from './analyze.js';
+import { markOf, markable, toggleMark, remarkPop } from './marks.js';
 
 const kindOf = (f) => (f.info.dim === 'scan2d' ? '2d' : f.info.type === 'TimeTrace' ? 'tt' : '1d');
 const minus = (v) => String(v).replace('-', '−');
@@ -75,11 +76,20 @@ function valueHere(f) {
   return said ? h('button', { type: 'button', class: 'pc-value', title: 'Show the whole result', onclick: () => { S.editor.open = false; setUi({ showTools: true, panelOpen: true }); } }, said) : null;
 }
 
+// The star and the remark: they come up with the pointer, and stay once there is one.
+function ownWords(f) {
+  if (!markable(f.path)) return null;
+  const m = markOf(f.path), star = m.mark === 'star', out = m.mark === 'out';
+  return h('span', { class: `pc-own ${m.mark || m.remark ? 'has' : ''}` },
+    out ? h('button', { type: 'button', class: 'pc-out', title: 'Does not count in averages and trends. Click to count it again.', onclick: () => toggleMark([f.path], 'out') }, 'Left out') : iconBtn(star ? 'starred' : 'star', star ? 'Take the star off' : 'Star this run', () => toggleMark([f.path], 'star'), { size: 15, cls: `star ${star ? 'on' : ''}` }),
+    m.remark ? h('button', { type: 'button', class: 'pc-word', title: `${m.remark}\nClick to change it`, onclick: (e) => remarkPop(e.currentTarget, [f.path]) }, m.remark) : iconBtn('remark', 'Write a remark', (e) => remarkPop(e.currentTarget, [f.path]), { size: 15 }));
+}
+
 export function plotHead(f) {
   const i = f.info, bits = about(f), modes = MODES.filter((m) => i.observables.includes(m)), dets = i.detectors;
   const setDet = (d) => { commit('detector'); f.detector = d; emit(); };
   return h('header', { class: 'pc-head' },
-    h('div', { class: 'pc-name' }, h('div', { class: 'pc-line' }, h('h1', { title: f.path }, titleOf(f)), valueHere(f)),
+    h('div', { class: 'pc-name' }, h('div', { class: 'pc-line' }, h('h1', { title: f.path }, titleOf(f)), valueHere(f), ownWords(f)),
       h('p', { title: bits.map((b) => (b.title ? `${b.text}: ${b.title}` : b.text)).join('\n') }, bits.map((b, n) => [n ? ' · ' : null, b.care ? h('em', {}, b.text) : b.text]))),
     h('div', { class: 'pc-shown' },
       dets.length > 1 ? pick(dets.map((d) => { const l = detLabel(f, d), short = /^Detector (\d)$/.exec(l)?.[1]; return [d, short || l, `Detector: ${l}`]; }), f.detector, setDet, { label: 'Detector' }) : null,

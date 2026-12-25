@@ -17,6 +17,7 @@ import { driftOf, driftFigure, driftName, driftTable, COLOR } from './drift.js';
 import { AGAINST, RUN_COLORS, comparableKinds, repeatsOf, repeatChoices, againstFirst, repeatsFigure, seriesFigure, repeatsTable, filterNote } from './repeats.js';
 import * as A from './dayset.js';
 import { panelOpen } from './layout.js';
+import { markSign } from './marks.js';
 
 const { D } = A;
 export const hasDaySummary = () => !!A.daySummaryRows().length;
@@ -58,7 +59,7 @@ export function renderDay({ main, side, dock }) {
   if (room?.isConnected && shownKey) scrolled = shownKey === key ? room.scrollTop : 0;
   shownKey = key;
   // Hundreds of cards are only built again when something on them changed.
-  const now = JSON.stringify([key, D.onlyFitted, S.primary, S.ui.fileNames, sorted, rows.map((s) => [s.path, s.status, s.value, s.lines.length, !!s.info.type, S.files[s.path]?.fitStale, S.library.newSince[s.path]])]);
+  const now = JSON.stringify([key, D.onlyFitted, S.primary, S.ui.fileNames, sorted, rows.map((s) => [s.path, s.status, s.value, s.lines.length, !!s.info.type, S.files[s.path]?.fitStale, S.library.newSince[s.path], s.out, s.star, s.remark])]);
   if (now !== roomSays) room = h('div', { class: 'd-room' }, D.look === 'table' ? dayTable(rows, places, called) : groups.map((g) => section(g, day === 'all')), rows.length ? null : note(D.onlyFitted ? 'No run of this day has a fit yet.' : 'No runs on this day.'));
   roomSays = now;
   main.replaceChildren(sheet({
@@ -114,7 +115,7 @@ function lanes(groups, scale, width) {
     h('div', { class: 'd-time' },
       scale.folds.map((f) => h('i', { class: 'd-fold', style: `left:${f.x}%;width:${f.w}%`, title: `${span(Math.round(f.seconds))} without a run` })), marks.map((t) => h('i', { class: 'd-rule', style: `left:${t.x}%` })),
       groups.map((g) => h('div', { class: 'd-lane' }, g.rows.map((s) => { const x = scale.at(s.time), w = scale.at(A.endOf(s)) - x;
-        return h('button', { type: 'button', class: `d-run ${stateOf(s)}`, style: `left:${x.toFixed(3)}%;width:max(6px, ${w.toFixed(3)}%)`, 'aria-label': `${nameOf(s.path, s.info)}, ${fmtTime(s.time)}`, ...pointed(s.path), onclick: () => open(s.path), oncontextmenu: (e) => { e.preventDefault(); hidePeek(); runMenu(e, s.path); } }); }))),
+        return h('button', { type: 'button', class: `d-run ${stateOf(s)} ${s.out ? 'left-out' : ''}`, style: `left:${x.toFixed(3)}%;width:max(6px, ${w.toFixed(3)}%)`, 'aria-label': `${nameOf(s.path, s.info)}, ${fmtTime(s.time)}`, ...pointed(s.path), onclick: () => open(s.path), oncontextmenu: (e) => { e.preventDefault(); hidePeek(); runMenu(e, s.path); } }); }))),
       h('div', { class: 'd-ticks' }, marks.map((t) => h('span', { class: t.x < 4 ? 'at-start' : '', style: `left:${t.x}%` }, t.day ? h('b', {}, `${t.day} `) : null, t.text)))));
 }
 
@@ -129,9 +130,9 @@ function section(g, long) {
 const words = (s) => (s.lines.length ? s.lines.map(A.lineText) : [(s.info.grid ? s.nothing.split(' · ').pop() : s.nothing) || A.levelText(s) || (['not fitted', 'plot-only'].includes(s.status) ? '' : s.status)]).filter(Boolean).map(pm);
 function card(s, long) {
   const [says, ...more] = words(s), dot = s.info.type ? mark(s.path, s.info) : null, name = nameOf(s.path, s.info), kind = `${s.type} · `;
-  return h('button', { type: 'button', class: `d-card ${S.primary === s.path ? 'on' : ''}`, ...pointed(s.path), onclick: () => open(s.path), oncontextmenu: (e) => { e.preventDefault(); hidePeek(); runMenu(e, s.path); } },
-    h('span', { class: 'd-pic' }, picture(s.path, 'day'), dot ? h('i', { class: `run-dot ${dot[0]}` }) : null), h('b', {}, D.by === 'type' && name.startsWith(kind) ? name.slice(kind.length) : name),
-    says ? h('span', { class: `d-says ${stateOf(s)}` }, says) : null, more.length ? h('small', {}, more.slice(0, 2).join(' · ')) : null,
+  return h('button', { type: 'button', class: `d-card ${S.primary === s.path ? 'on' : ''} ${s.out ? 'left-out' : ''}`, ...pointed(s.path), onclick: () => open(s.path), oncontextmenu: (e) => { e.preventDefault(); hidePeek(); runMenu(e, s.path); } },
+    h('span', { class: 'd-pic' }, picture(s.path, 'day'), dot ? h('i', { class: `run-dot ${dot[0]}` }) : null, markSign(s.path)), h('b', {}, D.by === 'type' && name.startsWith(kind) ? name.slice(kind.length) : name),
+    says ? h('span', { class: `d-says ${stateOf(s)}` }, says) : null, more.length ? h('small', {}, more.slice(0, 2).join(' · ')) : null, s.remark ? h('small', { class: 'run-remark' }, s.remark) : null,
     h('small', { class: 'd-when', title: A.timeTitle(s) }, `${s.from ? '' : '≈ '}${long ? `${fmtDate(s.time)}, ` : ''}${fmtTime(s.time)}`, A.endOf(s) > s.time ? h('span', {}, span(Math.round(A.endOf(s) - s.time))) : null, s.light && s.info.type !== 'TimeTrace' ? h('span', { title: s.light }, '488 before') : null));
 }
 const ORDER = { time: (s) => s.time, name: (s) => nameOf(s.path, s.info).toLowerCase(), kind: (s) => s.type, long: (s) => A.endOf(s) - s.time, value: (s) => `${s.qty}`.padEnd(12) + String(1e15 + (s.value ?? -1e14) * 1e3).padStart(24), r2: (s) => s.r2 ?? -9 };
@@ -141,7 +142,7 @@ function dayTable(rows, places, called) {
   const where = (s) => { const p = places.get(s.path); return p ? called.get(p) || String(p.n) : ''; }, some = rows.some(where);
   return table([' ', head('time', 'Start', 'Recorded in the file, or from its name; ≈ is the time it was saved'), head('name', 'Run'), head('kind', 'Kind'), some ? ['Particle', 'By the recorded stage position'] : null, head('long', 'Took', 'From the start to the last save'), head('value', 'Result'), head('r2', 'R²'), ['Also', 'Contrast or change without a fit, light before the run, and why it stopped']].filter(Boolean),
     list_.map((s) => { const [first, ...more] = s.lines.map(A.lineText).map(pm);
-      return { cells: [h('span', { class: 'd-small' }, picture(s.path, 'dayrow')), `${s.from ? '' : '≈ '}${fmtTime(s.time)}`, nameOf(s.path, s.info), s.type, ...(some ? [where(s)] : []), A.endOf(s) > s.time ? span(Math.round(A.endOf(s) - s.time)) : '', h('span', { class: `d-says ${stateOf(s)}` }, first || s.nothing || ''), s.r2 === null ? '' : fmt(s.r2, 3), pm([...more, A.levelText(s), s.light, s.stopped && `stopped early: ${s.stopped}`].filter(Boolean).join(' · '))], title: s.path, run: () => open(s.path), ...pointed(s.path) }; }), { label: 'Runs of the day', cls: 'words d-table' });
+      return { cells: [h('span', { class: 'd-small' }, picture(s.path, 'dayrow'), markSign(s.path)), `${s.from ? '' : '≈ '}${fmtTime(s.time)}`, nameOf(s.path, s.info), s.type, ...(some ? [where(s)] : []), A.endOf(s) > s.time ? span(Math.round(A.endOf(s) - s.time)) : '', h('span', { class: `d-says ${stateOf(s)}` }, first || s.nothing || ''), s.r2 === null ? '' : fmt(s.r2, 3), pm([...more, A.levelText(s), s.light, s.stopped && `stopped early: ${s.stopped}`, s.out && 'left out', s.remark].filter(Boolean).join(' · '))], class: s.out ? 'left-out' : null, title: s.path, run: () => open(s.path), ...pointed(s.path) }; }), { label: 'Runs of the day', cls: 'words d-table' });
 }
 
 // ---------------------------------------------------------------- the card on top
@@ -160,7 +161,8 @@ function valuesTool(o, scale) {
   const now = quantity(o);
   if (!now) return note('Nothing to show yet. Fit the runs, or open a folder with time traces, whose change is known without a fit.');
   const choose = (q) => { D.quantity = idOf(q); D.chart = 'values'; emit(); };
-  return h('div', { class: 'd-values' }, o.quantities.map((q) => { const one = q.points.length === 1, [what, kind] = kindFirst(q.label);
+  const out = A.daySummaryRows().filter((s) => s.out).length;
+  return h('div', { class: 'd-values' }, out ? note(`${out} run${out > 1 ? 's' : ''} left out by hand ${out > 1 ? 'do' : 'does'} not count here.`) : null, o.quantities.map((q) => { const one = q.points.length === 1, [what, kind] = kindFirst(q.label);
     return h('button', { type: 'button', class: q === now ? 'on' : '', 'aria-pressed': String(q === now), title: one ? q.points[0].name : 'Shown below the runs', onclick: () => choose(q) }, h('span', {}, h('b', {}, what), h('small', {}, [kind, one ? '' : `${q.points.length} runs`].filter(Boolean).join(', '))),
       one ? h('em', {}, show(q.points[0].value, q.points[0].error, q.unit)) : [h('em', {}, valueRange(q)), h('i', { html: dots(q, scale.at, 'var(--key)') })]); }));
 }

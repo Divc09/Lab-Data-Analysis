@@ -9,6 +9,7 @@ import { runFit, kindOf } from './fitting.js';
 import { addCurrentPlot } from './figureset.js';
 import { span } from './runhistory.js';
 import { finishedOnly } from './places.js';
+import { markOf } from './marks.js';
 
 // day: a dayKey, 'all', or null for the newest; by: how the runs are sorted into rows; look: cards or a table
 export const D = { fitting: '', stop: false, adding: false, onlyFitted: false, steps: false, by: 'type', day: null, folder: null, look: 'cards', lanes: true, chart: 'values', quantity: '' };
@@ -61,6 +62,7 @@ export function summaryOf(row) {
   const f = S.files[row.path];
   const info = row.info || {};
   const out = { info, time: row.start.t, saved: info.ended ?? row.mtime, level: info.level, change: info.change, stopped: info.stopped || (info.run_status === 'aborted' ? 'reason not recorded' : ''), from: row.start.from, path: row.path, name: basename(row.path), type: typeName(info.type) || 'Not read yet', kind: info.type || '', tag: info.tag, qty: '', value: null, err: null, unit: '', r2: null, status: '', lines: [] };
+  const own = markOf(row.path); out.out = own.mark === 'out'; out.star = own.mark === 'star'; out.remark = own.remark;
   if (info.light) out.light = `488 light ${span(Math.round(info.light.seconds))}${info.light.mW == null ? '' : ` at ${fmt(info.light.mW, 3)} mW`}${info.light.note ? `, ${info.light.note}` : ''}`;
   if (info.error) { out.status = info.stopped ? 'no data' : 'unreadable'; return out; }
   if (info.dim === 'scan2d') { out.status = '2D map (not fitted here)'; out.nothing = mapSize(info); return out; }
@@ -92,8 +94,8 @@ export function tableText(rows, sep = '\t') {
     const s = v === null || v === undefined ? '' : String(v);
     return sep === ',' && /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
   };
-  const head = ['time', 'time_source', 'file', 'type', 'quantity', 'value', 'error', 'low_68', 'high_68', 'unit', 'R2', 'status', 'mean_contrast', 'mean_contrast_error', 'stopped_early', 'trace_change_D1_percent', 'trace_change_D1_error', 'trace_change_D2_percent', 'trace_change_D2_error', 'trace_seconds'];
-  return [head.join(sep), ...rows.map((s) => [fmtStamp(s.time), s.from ? `${s.from} (start)` : 'save time', s.name, s.kind, s.qty, s.value, s.err, s.main?.ranges?.[0]?.low, s.main?.ranges?.[0]?.high, s.unit, s.r2, s.nothing ? `${s.status}: ${s.nothing}` : s.status, s.level?.mean, s.level?.sem, s.stopped, ...['detector1', 'detector2'].flatMap((d) => { const c = s.change?.find((r) => r.detector === d); return [c?.value, c?.error]; }), s.change?.[0]?.seconds].map(q).join(sep))].join('\n');
+  const head = ['time', 'time_source', 'file', 'type', 'quantity', 'value', 'error', 'low_68', 'high_68', 'unit', 'R2', 'status', 'mean_contrast', 'mean_contrast_error', 'stopped_early', 'trace_change_D1_percent', 'trace_change_D1_error', 'trace_change_D2_percent', 'trace_change_D2_error', 'trace_seconds', 'mark', 'remark'];
+  return [head.join(sep), ...rows.map((s) => [fmtStamp(s.time), s.from ? `${s.from} (start)` : 'save time', s.name, s.kind, s.qty, s.value, s.err, s.main?.ranges?.[0]?.low, s.main?.ranges?.[0]?.high, s.unit, s.r2, s.nothing ? `${s.status}: ${s.nothing}` : s.status, s.level?.mean, s.level?.sem, s.stopped, ...['detector1', 'detector2'].flatMap((d) => { const c = s.change?.find((r) => r.detector === d); return [c?.value, c?.error]; }), s.change?.[0]?.seconds, s.star ? 'starred' : s.out ? 'left out' : '', (s.remark || '').replace(/\s+/g, ' ')].map(q).join(sep))].join('\n');
 }
 
 export async function saveCsv(rows) {

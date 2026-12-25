@@ -7,6 +7,7 @@ import { matches } from './libsearch.js';
 import { sameParticle } from './places.js';
 import { runName } from './names.js';
 import { seriesIn } from './series.js';
+import { isStarred, markWords } from './marks.js';
 
 export const SF_PATHS = 'application/x-sf-paths'; // what a dragged run carries
 const quietly = (patch) => call('settings_set', { patch }, { quiet: true }).catch(() => {});
@@ -59,8 +60,8 @@ export function requestPeeks(paths) {
 }
 
 // ---- what is listed
-export const KINDS = [['all', 'All'], ['1d', 'Curves'], ['2d', 'Maps'], ['tt', 'Traces'], ['fitted', 'Fitted']];
-const ofKind = { '1d': (i) => i.type !== 'TimeTrace' && (i.dim === 'time' || i.dim === 'scan1d'), '2d': (i) => i.dim === 'scan2d', tt: (i) => i.type === 'TimeTrace', fitted: (i, p) => Object.keys(S.files[p]?.fit || {}).length > 0 };
+export const KINDS = [['all', 'All'], ['1d', 'Curves'], ['2d', 'Maps'], ['tt', 'Traces'], ['fitted', 'Fitted'], ['star', 'Starred']];
+const ofKind = { '1d': (i) => i.type !== 'TimeTrace' && (i.dim === 'time' || i.dim === 'scan1d'), '2d': (i) => i.dim === 'scan2d', tt: (i) => i.type === 'TimeTrace', fitted: (i, p) => Object.keys(S.files[p]?.fit || {}).length > 0, star: (i, p) => isStarred(p) };
 export const filtered = () => { const { filter, chip, type } = S.library; return !!filter?.trim() || (chip && chip !== 'all') || (type && type !== 'all'); };
 export function clearFilter() { Object.assign(S.library, { filter: '', chip: 'all', type: 'all' }); keepNav(); emit('runs'); }
 export function fileMatches(p, info = infoOf(p)) {
@@ -68,7 +69,7 @@ export function fileMatches(p, info = infoOf(p)) {
   if (ofKind[chip] && !ofKind[chip](info, p)) return false;
   if (type && type !== 'all' && info.type !== type) return false;
   if (!filter) return true;
-  const hay = [basename(p), dirname(p), runName(p, info), info.type, info.type && typeName(info.type), info.tag, info.dim, info.notes, info.sequence, when && when.toLocaleDateString('sv-SE'), when && fmtDate(rowTime(meta)), [info.detectors].flat().length > 1 || info.detectors > 1 ? 'dual detector2' : ''];
+  const hay = [basename(p), dirname(p), runName(p, info), info.type, info.type && typeName(info.type), info.tag, info.dim, info.notes, markWords(p), info.sequence, when && when.toLocaleDateString('sv-SE'), when && fmtDate(rowTime(meta)), [info.detectors].flat().length > 1 || info.detectors > 1 ? 'dual detector2' : ''];
   return matches(filter, info, hay.filter(Boolean).join(' ').toLowerCase());
 }
 export const keepNav = debounce(() => {

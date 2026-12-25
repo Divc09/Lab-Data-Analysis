@@ -29,6 +29,7 @@ import { pop, actions } from './ui.js';
 import { renderHome } from './home.js';
 import { openShortcuts } from './help.js';
 import { watchTick } from './watch.js';
+import { loadMarks, toggleMark, remarkPop, isStarred, isOut, markable } from './marks.js';
 
 const app = document.getElementById('app');
 const els = {};
@@ -42,7 +43,7 @@ async function boot() {
   S.ui = readUi(S.settings.ui); applyTheme(); connectThemes(drawAll);
   Object.assign(S.library, { sort: 'date', type: 'all', ...S.settings.library_nav });
   S.library.folder = S.settings.recent_folders?.[0] || null;
-  provide(commands);
+  provide(commands); await loadMarks();
   buildShell();
   if (S.library.folder) await openFolder(S.library.folder, { remember: false }).catch(() => { S.library.folder = null; });
   for (const p of info.pending_open || []) await openPath(p);
@@ -146,7 +147,7 @@ function commands() {
       [page.save.label, 'Ctrl S', () => performWorkspaceAction('save')], page.copy && [page.copy.label, 'Ctrl Shift C', () => performWorkspaceAction('copy')], ['Save session…', 'Ctrl Shift S', saveSessionAs], ['Open session…', 'Ctrl Alt O', openSessionDialog],
       f && ['Reset plot view', 'Ctrl Home', () => resetView(f)], f && ['Edit plot', '', () => { S.view = 'analyze'; S.editor.open = true; emit(); }], f && ['Add current plot to Figure', '', () => import('./figure.js').then((m) => m.addCurrentPlot())],
       ['Go to Analyze', '', goTo('analyze')], ['Go to Compare', '', goTo('compare')], ['Go to Figure', '', goTo('figure')], ['Go to Day', '', goTo('day')], ['Go to Stacks', '', goTo('stack')], ['Go to AutoFind', '', goTo('autofind')], ['Go to Batch', '', goTo('batch')], ['Go to the start page', '', goTo('home')],
-      ['Close all open files', '', closeAllFiles], f && ['Show file in folder', '', () => call('reveal', { path: f.path })], ['Next run', 'Alt Down', () => stepRun(1)], ['Previous run', 'Alt Up', () => stepRun(-1)],
+      ['Close all open files', '', closeAllFiles], ...(f && markable(f.path) ? [[isStarred(f.path) ? 'Take the star off this run' : 'Star this run', 'S', () => toggleMark([f.path], 'star'), 'favourite good mark'], [isOut(f.path) ? 'Count this run again' : 'Leave this run out', 'X', () => toggleMark([f.path], 'out'), 'bad exclude ignore average trend mark'], ['Write a remark on this run', 'R', () => { S.view = 'analyze'; emit(); setTimeout(() => remarkPop(document.querySelector('.pc-name') || document.body, [f.path]), 60); }, 'note comment mark']] : []), f && ['Show file in folder', '', () => call('reveal', { path: f.path })], ['Next run', 'Alt Down', () => stepRun(1)], ['Previous run', 'Alt Up', () => stepRun(-1)],
       ...THEMES.map((q) => [`Colours: ${q.name}`, '', () => setTheme(q.id), `theme ${q.says}`]), ['Dark or light', '', () => setMode(mode() === 'light' ? 'dark' : 'light'), 'switch colours night'], ['Larger interface', 'Ctrl +', () => zoomBy(1)], ['Smaller interface', 'Ctrl −', () => zoomBy(-1)], ['Normal interface size', 'Ctrl 0', () => zoomBy(0)],
       ['Show or hide the runs', 'Ctrl B', () => togglePane('showLib')], ['Show or hide the pictures', 'Ctrl J', () => togglePane('showDock')], ['Show or hide the tools', 'Ctrl I', () => togglePane('showTools')], ['Only the plot', 'Ctrl .', toggleAll, 'focus hide everything'], ['Customize the window…', '', openCustomize, 'layout arrange theme colours'],
       ['Undo', 'Ctrl Z', undo], ['Redo', 'Ctrl Y', redo], ['Shortcuts', '?', openShortcuts, 'keyboard mouse help keys']].filter(Boolean).map(([label, kbd, run, words = '']) => ({ label, kbd, run, words })),

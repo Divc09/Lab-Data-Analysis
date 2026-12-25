@@ -4,7 +4,7 @@ import { dialog } from './dialogs.js';
 import { pick } from './ui.js';
 
 export const SHORTCUTS = [
-  ['Runs', [['Find a run or an option', 'Ctrl K'], ['Find anything, from any page', 'Ctrl Shift P'], ['Next, previous run', 'Alt Down · Alt Up'], ['Quick look at a run', 'Space'], ['Open files, add files', 'Ctrl O · Ctrl Shift O'], ['Folder above', 'Backspace']]],
+  ['Runs', [['Find a run or an option', 'Ctrl K'], ['Find anything, from any page', 'Ctrl Shift P'], ['Next, previous run', 'Alt Down · Alt Up'], ['Quick look at a run', 'Space'], ['Star, leave out, write a remark', 'S · X · R'], ['Open files, add files', 'Ctrl O · Ctrl Shift O'], ['Folder above', 'Backspace']]],
   ['Analysis', [['Run fit, robust fit', 'Ctrl F · Ctrl Shift F'], ['Undo, redo', 'Ctrl Z · Ctrl Y'], ['Whole plot', 'Ctrl Home'], ['The tools on the right, in order', 'Alt 1–8'], ['Clear pins and selection', 'Esc']]],
   ['Saving', [['Save or export this page', 'Ctrl S'], ['Copy figure or table', 'Ctrl Shift C'], ['Save session, open session', 'Ctrl Shift S · Ctrl Alt O']]],
   ['Window', [['Runs, pictures, tools on or off', 'Ctrl B · Ctrl J · Ctrl I'], ['Only the plot', 'Ctrl .'], ['Larger, smaller, normal', 'Ctrl + · Ctrl − · Ctrl 0'], ['This list', '?']]],

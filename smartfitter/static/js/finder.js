@@ -7,6 +7,7 @@ import { rank } from './toolset.js';
 import { runName, folderName } from './names.js';
 import { picture } from './previews.js';
 import { infoOf, openPath, setCompared } from './library.js';
+import { markWords } from './marks.js';
 
 let source = () => []; // app.js: () => [{ label, sub?, kbd?, words?, run }]
 export const provide = (fn) => { source = fn; };
@@ -16,7 +17,7 @@ export const optionsFor = (q, most = 4) => (q.length < 2 ? [] : best(q, source()
 
 function runsToFind() {
   const l = S.library, paths = new Set([...Object.keys(S.files), ...l.extra, ...(l.listing?.files || []).map((f) => f.path), ...(S.settings.recent_files || []).filter((p) => /\.mat$/i.test(p))]);
-  return [...paths].map((p) => { const i = infoOf(p); return { path: p, label: runName(p, i), sub: folderName(basename(dirname(p))), words: `${basename(p)} ${dirname(p)} ${i.type || ''} ${i.tag || ''} ${i.notes || ''}`, run: () => openPath(p) }; });
+  return [...paths].map((p) => { const i = infoOf(p); return { path: p, label: runName(p, i), sub: folderName(basename(dirname(p))), words: `${basename(p)} ${dirname(p)} ${i.type || ''} ${i.tag || ''} ${i.notes || ''} ${markWords(p)}`, run: () => openPath(p) }; });
 }
 // Typed words narrow it down; arrows and Enter choose. A run can also be put on the plot of the open one, by its + or with Ctrl+Enter.
 export function openFinder(start = '') {

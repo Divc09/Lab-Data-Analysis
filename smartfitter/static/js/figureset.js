@@ -119,6 +119,7 @@ function panelFigure(p, fontPx, w, hgt) {
 // A flat plot has no room for a long title along its side: smaller letters first, then without "[dimensionless]".
 function axisTitleFits(fig, fontPx, hgt) {
   const L = fig.layout, room = hgt - (L.margin.t ?? 0) - (L.margin.b ?? 0) * 0.55, y = L.yaxis, text = y?.title?.text;
+  if (text && room < 30) { y.title = { ...y.title, text: '' }; return fig; } // squeezed flat: no room for any title
   if (!text || Object.keys(L).some((k) => /^yaxis\d/.test(k) && L[k]?.domain)) return fig;
   const fits = (t) => Math.floor(Math.min(1, room / Math.max(1, textWidth(t, fontPx))) * fontPx);
   const shown = fits(text) < fontPx * 0.75 ? text.replace(/ \[dimensionless\]$/, '') : text;

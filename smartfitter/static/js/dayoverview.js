@@ -19,6 +19,8 @@ export function overview(sums) {
     t.n += 1;
     if (s.from && s.saved > s.time && s.saved - s.time < RUN_MAX) t.seconds += s.saved - s.time;
     types.set(s.type, t);
+    // A run left out by hand still took its time, but gives no value.
+    if (s.out) continue;
     if (Number.isFinite(s.value)) add(`${s.type} · ${s.qty}`, s.unit || '', s, s.value, s.err);
     else if (Number.isFinite(s.level?.mean)) add(`${s.type} · mean contrast`, '', s, s.level.mean, s.level.sem);
     for (const c of s.change || []) if (!c.dark) add(`${s.type} · change${s.change.length > 1 ? `, ${c.detector.replace('detector', 'detector ')}` : ''}`, '%', s, c.value, c.error);

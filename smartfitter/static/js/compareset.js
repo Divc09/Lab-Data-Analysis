@@ -13,6 +13,7 @@ import { alignBy } from './ttlight.js';
 import { displayUnit, unitScale, displayValue, parameterUnit, prettyUnit } from './unitdisplay.js';
 import { runName } from './names.js';
 import { fitSaturation, fitPeak } from './trendcurves.js';
+import { isOut } from './marks.js';
 
 export const C = () => S.compare;
 export const itemPath = (id) => compareFile(id)?.path || id;
@@ -102,7 +103,8 @@ export function repeated(ids) {
   const run = (p) => runKey(itemPath(p), S.files[itemPath(p)]?.info), done = new Set(ids.filter((p) => !isCheckpoint(itemPath(p))).map(run));
   return ids.filter((p) => isCheckpoint(itemPath(p)) && done.has(run(p)));
 }
-export const fitSet = () => { const all = visibleSet(), again = repeated(all); return all.filter((p) => !again.includes(p)); };
+// Without what counts already, and without the runs left out by hand (unless that leaves nothing to fit).
+export const fitSet = () => { const all = visibleSet(), again = repeated(all), once = all.filter((p) => !again.includes(p)), kept = once.filter((p) => !isOut(itemPath(p))); return kept.length ? kept : once; };
 export const gfKey = () => fitSet().join('|');
 
 export function colorFor(i) { return cycleColor(PALETTES.lab, i); }
@@ -357,7 +359,7 @@ export const trendStatus = (p) => (fitFree(C().param) ? undefined : statusOf(p))
 // Points that count in the mean and the line: the ones picked by hand, else every fit that did not fail.
 export function countedPoints(pts, picked, status) {
   if (picked) return pts.filter((q) => picked.includes(q.p));
-  const once = pts.filter((q) => !q.again), good = once.filter((q) => status(q.p) !== 'FAIL');
+  const alone = pts.filter((q) => !q.again), kept = alone.filter((q) => !q.out), once = kept.length ? kept : alone, good = once.filter((q) => status(q.p) !== 'FAIL');
   return good.length ? good : once.length ? once : pts;
 }
 export const trendLabel = () => `${C().param ? valueName(C().param) : ''}${C().trendUnit ? ` [${C().trendUnit}]` : ''}`;
@@ -469,13 +471,13 @@ export function trendNow(set) {
   const du = displayUnit(maxAbs(raw.map((q) => q.v)), native);
   c.trendUnit = prettyUnit(du.unit);
   const again = repeated(raw.map((q) => q.p));
-  const pts = raw.map((q) => ({ ...q, again: again.includes(q.p), v: q.v * du.scale, e: Number.isFinite(q.e) ? q.e * du.scale : q.e, r: scaleRange(q.r, du.scale) }));
+  const pts = raw.map((q) => ({ ...q, again: again.includes(q.p), out: isOut(itemPath(q.p)), v: q.v * du.scale, e: Number.isFinite(q.e) ? q.e * du.scale : q.e, r: scaleRange(q.r, du.scale) }));
   const sel = countedPoints(pts, c.sel, trendStatus), bars = sel.map(statBars), xs = sel.map((q) => q.x), vs = sel.map((q) => q.v);
   const stats = sel.length > 1 ? trendStats(xs, vs, bars, c.trendWeighted !== false) : null, zero = stats && isRabiRate() ? throughZero(xs, vs, bars) : null;
   // The level above the 488-off level starts from zero, so against the laser power it can be read as a saturation curve.
   const curved = c.param === 'tt_level' && c.against === 'meta' && /^laser\w*[Pp]ower/.test(c.metaKey || '') && sel.length > 3, sat = curved && c.trendCurve !== 'line' ? fitSaturation(xs, vs) : null;
   const peak = stats && !zero && !sat && !curved && c.against !== 'time' && c.trendCurve !== 'line' ? fitPeak(xs, vs, c.trendWeighted !== false ? bars : []) : null;
-  return { keys, settings, pts, sel, stats, zero, curved, sat, peak, reg: stats && stats.slope !== null && !sat?.saturates && !peak?.found ? stats : null, otherUnit, twice: c.sel ? 0 : pts.filter((q) => q.again && !sel.includes(q)).length, left: c.sel ? 0 : pts.filter((q) => !q.again && !sel.includes(q)).length };
+  return { keys, settings, pts, sel, stats, zero, curved, sat, peak, reg: stats && stats.slope !== null && !sat?.saturates && !peak?.found ? stats : null, otherUnit, twice: c.sel ? 0 : pts.filter((q) => q.again && !sel.includes(q)).length, out: c.sel ? 0 : pts.filter((q) => q.out && !q.again && !sel.includes(q)).length, left: c.sel ? 0 : pts.filter((q) => !q.again && !q.out && !sel.includes(q)).length };
 }
 // Names for the window: what the run is, and its start or detector where two would read the same.
 export function namesOf(ids) {

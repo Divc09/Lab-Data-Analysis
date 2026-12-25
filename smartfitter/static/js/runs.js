@@ -19,6 +19,7 @@ import { optionsFor } from './finder.js';
 import { plotWindow } from './plotwindow.js';
 import { copyText } from './export.js';
 import { currentFigure } from './analyze.js';
+import { markOf, markSign, markItems, markable, toggleMark, remarkPop } from './marks.js';
 
 let root = null, box = null, focusOn = null, anchorAt = null;
 const scrolls = {}; // folder -> { top, key, off }: how far its list is scrolled, and which row stood at the top
@@ -61,7 +62,7 @@ function runRow({ file, of, step, own }, path = file.path) {
   const i = infoOf(path), f = S.files[path], main = active(), open = S.primary === path && S.view === 'analyze', over = !!main && main.path !== path && S.overlays.includes(path) && !!f && comparable(f.info, main.info);
   const fits = main && main.path !== path && comparable(i, main.info), dot = mark(path, i), color = over ? filePresentation(main, f).color : null, name = (S.ui.fileNames !== 'file' && own) || nameOf(path, i);
   const when = file?.mtime ? fmtTime(lib.rowTime(file)) : f ? (f.info?.started ? fmtTime(f.info.started) : 'open') : '';
-  return h('div', { class: `run ${open ? 'on' : ''} ${over ? 'laid' : ''} ${picked.has(path) ? 'picked' : ''} ${of || step || own ? 'child' : ''} ${f ? 'loaded' : ''}`, 'data-path': path, tabindex: '0', role: 'option', 'aria-selected': String(open), 'aria-label': `${name}, ${when}, ${keyFact(path, i)}`, style: color ? `--series:${color}` : null, draggable: 'true',
+  return h('div', { class: `run ${open ? 'on' : ''} ${over ? 'laid' : ''} ${picked.has(path) ? 'picked' : ''} ${of || step || own ? 'child' : ''} ${f ? 'loaded' : ''} ${markOf(path).mark === 'out' ? 'left-out' : ''}`, 'data-path': path, tabindex: '0', role: 'option', 'aria-selected': String(open), 'aria-label': `${name}, ${when}, ${keyFact(path, i)}`, style: color ? `--series:${color}` : null, draggable: 'true',
     onfocus: () => { focusOn = path; },
     onkeydown: keys,
     onclick: (e) => {
@@ -78,8 +79,8 @@ function runRow({ file, of, step, own }, path = file.path) {
       e.dataTransfer.setData(SF_PATHS, JSON.stringify(paths)); e.dataTransfer.setData('text/plain', paths.join('\n')); e.dataTransfer.effectAllowed = 'copy';
       const c = e.currentTarget.querySelector('canvas'); if (c) e.dataTransfer.setDragImage(c, 20, 14);
     } },
-  h('span', { class: 'run-pic' }, picture(path, step || of || own ? 'step' : 'run'), dot ? h('i', { class: `run-dot ${dot[0]}` }) : null, h('time', {}, when)),
-  h('span', { class: 'run-text' }, h('b', {}, name), h('small', {}, h('time', {}, when), of ? 'checkpoint' : h('span', { class: headlineShown(f) ? 'said' : '' }, keyFact(path, i)))),
+  h('span', { class: 'run-pic' }, picture(path, step || of || own ? 'step' : 'run'), dot ? h('i', { class: `run-dot ${dot[0]}` }) : null, markSign(path), h('time', {}, when)),
+  h('span', { class: 'run-text' }, h('b', {}, name), h('small', {}, h('time', {}, when), of ? 'checkpoint' : h('span', { class: headlineShown(f) ? 'said' : '' }, keyFact(path, i))), markOf(path).remark ? h('small', { class: 'run-remark' }, markOf(path).remark) : null),
   fits ? h('button', { type: 'button', class: 'run-add', 'aria-pressed': String(over), 'aria-label': `${over ? 'Remove' : 'Compare'} ${name}`, title: over ? 'Take off the plot' : 'Compare: lay it over the open run', onclick: (e) => { e.stopPropagation(); lib.setCompared(path, !over); } }, icon(over ? 'close' : 'plus', 13)) : null);
 }
 const headlineShown = (f) => !!f && !!headline(f);
@@ -94,12 +95,17 @@ function choose(path, e) {
   renderRuns();
 }
 export function focusRun(last = false) { const all = box?.querySelectorAll('.run, .run-option') || [], r = last ? all[all.length - 1] : all[0]; r?.focus(); r?.scrollIntoView({ block: 'nearest' }); return !!r; }
+// The keys of the list act on the run they are pressed on, or on all chosen ones when it is one of them.
+const MARK_KEYS = { s: 'star', x: 'out', r: 'remark' };
+const meant = (p) => (picked.has(p) ? [...picked] : [p]);
+function markFrom(el, what) { const p = el.dataset.path, all = meant(p); if (all.every(markable)) what === 'remark' ? remarkPop(el, all) : toggleMark(all, what); }
 function keys(e) {
   if (e.altKey || e.ctrlKey || e.metaKey) return;
   const all = [...box.querySelectorAll('.run, .run-option')], i = all.indexOf(e.currentTarget), to = { ArrowDown: i + 1, ArrowUp: i - 1, Home: 0, End: all.length - 1 }[e.key];
   if (to !== undefined) { if (to < 0) document.getElementById('lib-filter')?.focus(); else { all[Math.min(all.length - 1, to)]?.focus(); all[Math.min(all.length - 1, to)]?.scrollIntoView({ block: 'nearest' }); } }
   else if (e.key === 'Enter') e.currentTarget.click();
   else if (e.key === ' ') peekNow(e.currentTarget, e.currentTarget.dataset.path);
+  else if (e.key.toLowerCase() in MARK_KEYS && e.currentTarget.dataset.path) { hidePeek(); markFrom(e.currentTarget, MARK_KEYS[e.key.toLowerCase()]); }
   else if (e.key === 'Backspace' && S.library.listing?.parent) lib.openFolder(S.library.listing.parent);
   else if (e.key === 'Escape' && (picked.size || card)) { picked.clear(); hidePeek(); renderRuns(); }
   else return;
@@ -119,6 +125,8 @@ export function runMenu(e, p) {
     same.length ? { label: `Compare all ${same.length} ${tagName(i.tag)} runs of this particle`, ic: 'compare', run: () => lib.compareRuns(same) } : undefined,
     { label: 'Add to the Compare page', ic: 'layers', run: () => lib.toCompareSet(p) },
     fits && (!f || subtractable(f, main)) ? { label: 'Subtract from the open run', title: 'As its baseline, point by point', ic: 'process', run: () => lib.asBaseline(p) } : undefined,
+    null,
+    ...markItems(meant(p), { left: e.clientX, right: e.clientX, top: e.clientY, bottom: e.clientY }),
     null,
     { label: 'Show in its folder', ic: 'folder', run: () => call('reveal', { path: p }) },
     { label: 'Copy path', ic: 'copy', run: () => copyText(p, 'Path copied') },
@@ -143,7 +151,7 @@ function peekNow(el, p) {
   card = h('aside', { class: 'peek', role: 'tooltip' }, h('div', { class: 'peek-pic' }, picture(p, 'peek')), h('b', {}, runName(p, i)), dot ? h('p', { class: `peek-say ${dot[0]}` }, dot[1]) : null,
     facts([['Result', f && headline(f)], ['Started', Number.isFinite(i.started ?? file?.started) ? stamp(i.started ?? file.started) : null], ['Saved', file?.mtime && stamp(file.mtime)],
       ['Points', i.grid ? null : i.points], ['Map', i.grid && mapSize(i)], ['Iterations', target > 0 ? (done < target ? `${done} of ${target}` : done) : null], ['Detectors', detectors(i) > 1 ? detectors(i) : null],
-      ['Stage', at && ['x', 'y', 'z'].every((k) => Number.isFinite(at[k])) ? `${spot([at.x, at.y, at.z], 2)} µm` : null], ['Change', i.type === 'TimeTrace' ? change(i) : null], ['Settings', settingsText(i)], ['Notes', i.notes]]),
+      ['Stage', at && ['x', 'y', 'z'].every((k) => Number.isFinite(at[k])) ? `${spot([at.x, at.y, at.z], 2)} µm` : null], ['Change', i.type === 'TimeTrace' ? change(i) : null], ['Settings', settingsText(i)], ['Notes', i.notes], ['Mark', { star: 'Starred', out: 'Left out of averages and trends' }[markOf(p).mark]], ['Remark', markOf(p).remark]]),
     h('small', {}, basename(p)));
   document.body.append(card);
   const r = el.getBoundingClientRect(), c = card.getBoundingClientRect(), left = S.ui.libSide === 'right' ? r.left - c.width - 10 : r.right + 10;
