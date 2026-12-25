@@ -5,6 +5,7 @@ import { h, icon, num, fmt, fmtPm, fmtDate, fmtTime, basename, mapSize } from '.
 import { btn, iconBtn, pick, list, line, switchLine, typed, note, care, row, gap, table, facts, doing, more } from './ui.js';
 import { pageSide, pageDock, sheet, nothing, plotHost, drawPlot } from './pageframe.js';
 import { big } from './resultcard.js';
+import { land } from './fly.js';
 import { picture } from './previews.js';
 import { renderImage, copyImage } from './export.js';
 import { nameOf, peeks } from './runs.js';
@@ -36,7 +37,7 @@ export function renderStack({ main, side, dock }) {
     right: n > 1 ? [pick([['one', 'One'], ['all', 'All', 'Every map next to the others']], ST.look, (v) => { ST.look = v; stop(); emit(); }, { label: 'Shown' }), ST.look === 'one' ? iconBtn('copy', 'Copy the picture', () => renderImage(structuredClone(map.figure), { width_in: 6, height_in: 5, dpi: 300 }).then(copyImage)) : null] : null,
     body: !n ? loose(skipped) : ST.look === 'all' ? contact(sl) : h('section', { class: 'plotcard' }, map),
     bar: n > 1 && ST.look === 'one' ? [iconBtn(playing ? 'pause' : 'play', playing ? 'Stop' : 'Run through the maps', play), strip(sl), h('button', { type: 'button', class: `pc-layer ${ST.same ? 'on' : ''}`, 'aria-pressed': String(!!ST.same), title: 'The same colours stand for the same values in every map', onclick: () => { ST.same = !ST.same; emit(); } }, 'Same colours')] : null }));
-  if (now && ST.look === 'one') drawPlot(map, P.mapFigure(now, { same: ST.same }), { view: `${ST.built}`, left: 54, bottom: 42, top: 8, right: 10 });
+  if (now && ST.look === 'one') drawPlot(map, P.mapFigure(now, { same: ST.same }), { view: `${ST.built}`, left: 54, bottom: 42, top: 8, right: 10, drawn: () => land(map, pathOf(now), { pile: true }) });
   pageSide(side, 'stack', [
     ['maps', 'Maps', 'stack', () => mapsTool(all, missing), { hint: 'Which maps are taken together', badge: ST.sel.length, quiet: true }],
     ['how', 'Settings', 'process', howTool, { hint: 'Detector, what is looked at, and how a spot is recognised' }],

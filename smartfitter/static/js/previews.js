@@ -66,17 +66,24 @@ function draw(c) {
   const fit = f?.fit?.[f.detector]?.dense, mark = `${pic.kind}|${C.d1}${C.fit}|${fit ? f.fit[f.detector].r2 : ''}|${q}`;
   if (c.dataset.drawn === mark) return;
   c.dataset.drawn = mark; c.width = w * q; c.height = h * q;
-  const g = c.getContext('2d'); g.scale(q, q);
   c.classList.toggle('nothing', pic.kind === 'none');
   if (pic.kind === 'none') return;
+  const g = c.getContext('2d'); g.scale(q, q); put(g, pic, w, h, C);
+  if (c.dataset.shown !== '1') { c.dataset.shown = '1'; c.animate?.([{ opacity: 0, transform: 'scale(.9)' }, { opacity: 1, transform: 'none' }], { duration: 260, easing: 'cubic-bezier(.2,.8,.25,1)' }); }
+}
+// The same picture on a canvas of its own, at any size; null while it is not known.
+export function paint(path, w, h) {
+  const pic = known.get(path); if (!pic || pic.kind === 'none') return null;
+  const c = document.createElement('canvas'), q = Math.max(1, devicePixelRatio), g = c.getContext('2d'); c.width = w * q; c.height = h * q; g.scale(q, q); put(g, pic, w, h, colours(), w / 74); return c;
+}
+function put(g, pic, w, h, C, big = 1) {
   if (pic.kind === 'map') { drawMap(g, pic, w, h, { fill: true }); }
   else {
     const X = (v) => 5 + v / 1000 * (w - 10), Y = (v) => h - 5 - v / 1000 * (h - 10), dots = pic.kind === 'points' && pic.x.length < 60;
-    g.strokeStyle = g.fillStyle = C.d1; g.lineWidth = 1.3; g.lineJoin = 'round';
-    if (dots) for (let i = 0; i < pic.x.length; i++) { g.beginPath(); g.arc(X(pic.x[i]), Y(pic.y[i]), 1.35, 0, 7); g.fill(); }
+    g.strokeStyle = g.fillStyle = C.d1; g.lineWidth = big > 1 ? 2 : 1.3; g.lineJoin = 'round';
+    if (dots) for (let i = 0; i < pic.x.length; i++) { g.beginPath(); g.arc(X(pic.x[i]), Y(pic.y[i]), big > 1 ? 3 : 1.35, 0, 7); g.fill(); }
     g.globalAlpha = dots ? 0.45 : 1; g.beginPath(); pic.x.forEach((v, i) => g.lineTo(X(v), Y(pic.y[i]))); g.stroke(); g.globalAlpha = 1;
   }
-  if (c.dataset.shown !== '1') { c.dataset.shown = '1'; c.animate?.([{ opacity: 0, transform: 'scale(.9)' }, { opacity: 1, transform: 'none' }], { duration: 260, easing: 'cubic-bezier(.2,.8,.25,1)' }); }
 }
 // One canvas per file and place; it is moved, not made again, when the list is redrawn.
 export function thumb(path, w, h, place = 'lib') {

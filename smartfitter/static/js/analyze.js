@@ -17,6 +17,7 @@ import { comparisonFiles } from './seriescontrol.js';
 import { xDisplay } from './unitdisplay.js';
 import { iterationProvenance, fitTargetLabel, setIterationSelection } from './iterations.js';
 import { connect, refreshViews } from './views.js';
+import { land } from './fly.js';
 import { snapshot, glide, stopGlide, showGhost } from './morph.js';
 import { besideCuts, dressMap, drawEdges, bindEdges } from './mapedges.js';
 import { measuredHere, tagName, sinceMap } from './mapmarks.js';
@@ -186,9 +187,9 @@ function drawPlot(f, now = false) {
     const before = k === '2d' ? null : snapshot(el);
     Plotly.react(el, fig.data, fig.layout, plotConfig({ edits: { ...plotConfig().edits, titleText: false, axisTitleText: false, legendText: false } }));
     bindPlot(el);
-    if (k === '2d') stopGlide(el); else glide(el, before);
+    if (k === '2d') stopGlide(el); else if (land(el, f.path, { cards: true })) stopGlide(el); else glide(el, before); // within the list one curve runs into the next
     if (words.names?.length || k !== '2d') writeOver(f, el, words, spectrum); placeRange(f, el, !asSaved());
-    if (k === '2d') { fitColorbars(el).then(() => { rememberMapRanges(el); drawEdges(f, el, fig.panels); writeOver(f, el, words); }); drawCuts(f); }
+    if (k === '2d') { fitColorbars(el).then(() => { land(el, f.path); rememberMapRanges(el); drawEdges(f, el, fig.panels); writeOver(f, el, words); }); drawCuts(f); }
   };
   if (now) attempt(); else requestAnimationFrame(attempt);
 }
