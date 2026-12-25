@@ -355,6 +355,7 @@ export function figureMaps(f, overlay) {
 
 // Left margin that keeps the axis title clear of the tick labels: stage positions such as -1173.4 are wide.
 export function yLabelMargin(range, base) {
+  if (!range) return 0; // nothing measured in what is shown
   const [lo, hi] = [Math.min(...range), Math.max(...range)], step = (hi - lo) / 7;
   if (!(step > 0) || !Number.isFinite(step)) return 0;
   const digits = Math.min(6, Math.max(0, -Math.floor(Math.log10(step))));
@@ -435,7 +436,7 @@ const fmtc = (v) => Number(v.toPrecision(7)).toString();
 export const nearest = (arr, v) => { let b = 0, bd = Infinity; arr.forEach((a, i) => { const dd = Math.abs(a - v); if (dd < bd) { bd = dd; b = i; } }); return b; };
 
 export function peakCell(f, det, dip = false) {
-  const m = f.data[det]?.map;
+  const m = f.data[det]?.map; if (!m) return null; // not read yet, after an undo
   const d = displayMap(m, f.map.swap, f.map.source || 'value');
   let best = dip ? Infinity : -Infinity, at = null;
   d.z.forEach((r, iy) => r.forEach((v, ix) => { if (Number.isFinite(v) && (dip ? v < best : v > best)) { best = v; at = [d.x[ix], d.y[iy]]; } }));

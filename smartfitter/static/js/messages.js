@@ -53,7 +53,7 @@ const button = (label, run, cls = '') => h('button', { type: 'button', class: `u
 function errorCard(e) {
   const open = () => card.classList.toggle('open'), card = h('div', { class: 'm-card is-wrong', role: 'alert', 'data-error': e.id }, icon('info', 16),
     h('div', { class: 'm-words' }, h('b', {}, e.title, h('em')), h('span', {}, e.message),
-      h('div', { class: 'u-row' }, e.retry ? button('Try again', async () => { dismissError(e.id); try { await e.retry(); } catch { /* says so itself */ } }, 'is-line') : null, button('Details', open), button('Copy', () => navigator.clipboard.writeText(report(e)).then(() => toast('Details copied', 'ok'), () => {}))),
+      h('div', { class: 'u-row' }, e.retry ? button('Try again', async () => { dismissError(e.id); try { await e.retry(); } catch { /* says so itself */ } }, 'is-line') : null, button('Details', open), button('Copy', () => import('./export.js').then((m) => m.copyText(report(e), 'Details copied')).catch(() => {}))),
       h('pre', {}, report(e))),
     h('button', { type: 'button', class: 'u-icon', title: 'Close', 'aria-label': 'Close this message', onclick: () => dismissError(e.id) }, icon('close', 14)));
   return card;

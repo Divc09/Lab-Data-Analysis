@@ -1,5 +1,6 @@
 // The card around the plot: whose data it is and what is shown of it above, the layers and the pointer below,
 // what is pointed at in the corner. The plot itself is drawn in analyze.js.
+import { setMode } from './fitting.js';
 import { h, fmt, toast } from './util.js';
 import { S, emit, commit, detLabel, errorBars, currentResult } from './state.js';
 import { btn, iconBtn, pick, list, toggle, line, switchLine, more, pop, actions } from './ui.js';
@@ -75,8 +76,8 @@ export function plotHead(f) {
       h('p', { title: bits.map((b) => (b.title ? `${b.text}: ${b.title}` : b.text)).join('\n') }, bits.map((b, n) => [n ? ' · ' : null, b.care ? h('em', {}, b.text) : b.text]))),
     h('div', { class: 'pc-shown' },
       dets.length > 1 ? pick(dets.map((d) => { const l = detLabel(f, d), short = /^Detector (\d)$/.exec(l)?.[1]; return [d, short || l, `Detector: ${l}`]; }), f.detector, setDet, { label: 'Detector' }) : null,
-      modes.length > 1 ? [h('div', { class: 'if-wide' }, pick(modes.map((m) => [m, MODE_LABEL[m]]), f.mode, (m) => A.setMode(f, m), { label: 'What is plotted' })),
-        h('div', { class: 'if-slim' }, list(modes.map((m) => [m, MODE_LABEL[m]]), f.mode, (m) => A.setMode(f, m), { label: 'What is plotted' }))] : null),
+      modes.length > 1 ? [h('div', { class: 'if-wide' }, pick(modes.map((m) => [m, MODE_LABEL[m]]), f.mode, (m) => setMode(f, m), { label: 'What is plotted' })),
+        h('div', { class: 'if-slim' }, list(modes.map((m) => [m, MODE_LABEL[m]]), f.mode, (m) => setMode(f, m), { label: 'What is plotted' }))] : null),
     h('div', { class: 'pc-do' },
       iconBtn('edit', 'Edit plot: series, axes, text, style\nRight-click for its pages. Double-click a name on the plot to change it in place.', () => { S.editor.open = !S.editor.open; if (S.editor.open) setUi({ showTools: true, panelOpen: true }, { redraw: false }); emit(); },
         { on: S.editor.open, oncontextmenu: (e) => { e.preventDefault(); pop(e.currentTarget, 'editpages', () => actions(editorEntries(f).map(([tab, label]) => ({ label, run: () => { S.editor.open = true; S.editor.tab = tab; emit(); } }))), { cls: 'menu', end: true }); } }),

@@ -419,11 +419,16 @@ class AutoFindStore:
         folders, queue = [], [root]
         while queue:
             folder = queue.pop()
-            logs = _logs(folder)
-            scans = _scan_files(folder)
+            try:
+                logs, scans = _logs(folder), _scan_files(folder)
+                inside = [p for p in folder.iterdir() if p.is_dir() and p.name not in EXCLUDED and not p.name.startswith('.')]
+            except PermissionError:
+                if folder == root:
+                    raise
+                continue  # a folder Windows keeps closed, such as "My Videos" in Documents
             if logs or scans:
                 folders.append((folder, logs, scans))
-            queue.extend(p for p in folder.iterdir() if p.is_dir() and p.name not in EXCLUDED and not p.name.startswith('.'))
+            queue.extend(inside)
             if len(queue) + len(folders) > 2000:
                 raise ValueError('Choose a smaller AutoFind data folder (over 2000 folders).')
         runs, errors = [], []

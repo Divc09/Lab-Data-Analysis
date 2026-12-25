@@ -77,10 +77,10 @@ function reorderable(f, key) {
 }
 export function seriesSettings(f, key, after = () => {}) {
   const def = seriesList(f).find((s) => s.key === key) || { name: key, color: '#1F5FBF' }, st = baseStyle(f.style), s = { ...seriesStyle(st, key, { name: def.name, color: def.color }), ...(f.style.series?.[key] || {}) };
-  const set = (patch) => { updSeries(f, key, patch); after(); }, mode = String(s.mode || def.type || 'lines+markers'), points = mode.includes('markers'), drawn = mode.includes('lines') || !points, plain = /^(band|conf|ovband|meanSd)/.test(key);
+  const set = (patch) => { updSeries(f, key, patch); after(); }, mode = String(s.mode || def.type || 'lines+markers'), points = mode.includes('markers'), drawn = mode.includes('lines') || !points, plain = /^(band|conf|ovband|meanSd)/.test(key), own = typeof s.color === 'string' ? s.color : ''; // coloured point by point: none is marked
   return [
     line('Name', words(s.name, (name) => set({ name }), { 'aria-label': 'Name in the legend' })),
-    h('div', { class: 'e-swatches', role: 'group', 'aria-label': 'Colour' }, paletteColors(st.palette).slice(0, 8).map((c) => h('button', { type: 'button', class: s.color?.toLowerCase() === c.toLowerCase() ? 'on' : '', style: `--series:${c}`, 'aria-label': c, onclick: () => set({ color: c }) })), colour(s.color, (color) => set({ color }), { label: 'Any colour', text: false })),
+    h('div', { class: 'e-swatches', role: 'group', 'aria-label': 'Colour' }, paletteColors(st.palette).slice(0, 8).map((c) => h('button', { type: 'button', class: own.toLowerCase() === c.toLowerCase() ? 'on' : '', style: `--series:${c}`, 'aria-label': c, onclick: () => set({ color: c }) })), colour(own, (color) => set({ color }), { label: 'Any colour', text: false })),
     plain ? null : line('Drawn as', pick([['lines+markers', 'Both'], ['markers', 'Points'], ['lines', 'Line']], points && drawn ? 'lines+markers' : points ? 'markers' : 'lines', (v) => set({ mode: v }))),
     !plain && drawn ? line('Line', row(list(DASHES, s.dash, (dash) => set({ dash }), { label: 'Line' }), number(s.width, (v) => set({ width: v ?? 1.5 }), { unit: 'px', width: 66, 'aria-label': 'Line width' }))) : null,
     !plain && points ? line('Marker', row(list(MARKS, s.marker, (marker) => set({ marker }), { label: 'Marker' }), number(s.size, (v) => set({ size: v ?? 6 }), { unit: 'px', width: 66, 'aria-label': 'Marker size' }))) : null,

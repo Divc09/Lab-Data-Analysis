@@ -3,7 +3,7 @@
 import { call } from './api.js';
 import { byAcquisition, S, emit, active, comparable } from './state.js';
 import { filePresentation, makePrimary } from './seriescontrol.js';
-import { h, mount, icon, toast, fmtTime, fmtDate, basename, dirname, typeName, mapSize } from './util.js';
+import { h, mount, icon, fmtTime, fmtDate, basename, dirname, typeName, mapSize } from './util.js';
 import { btn, iconBtn, pick, list, switchLine, line, over, facts, row, gap, pop, closePop, menuAt } from './ui.js';
 import { settingsText } from './libsearch.js';
 import { runName, folderName } from './names.js';
@@ -15,6 +15,7 @@ import * as lib from './library.js';
 import { SF_PATHS, infoOf, picked } from './library.js';
 import { optionsFor } from './finder.js';
 import { plotWindow } from './plotwindow.js';
+import { copyText } from './export.js';
 import { currentFigure } from './analyze.js';
 
 let root = null, box = null, focusOn = null, anchorAt = null;
@@ -115,7 +116,7 @@ export function runMenu(e, p) {
     main && main.path !== p ? { label: 'Subtract from the open run', title: 'As its baseline, point by point', ic: 'process', run: () => lib.asBaseline(p) } : undefined,
     null,
     { label: 'Show in its folder', ic: 'folder', run: () => call('reveal', { path: p }) },
-    { label: 'Copy path', ic: 'copy', run: () => navigator.clipboard.writeText(p).then(() => toast('Path copied', 'ok')) },
+    { label: 'Copy path', ic: 'copy', run: () => copyText(p, 'Path copied') },
     f ? null : undefined,
     f ? { label: 'Close', ic: 'close', run: () => lib.closeFile(p) } : undefined,
     f && Object.keys(S.files).length > 1 ? { label: 'Close all open files…', risk: true, ic: 'trash', run: lib.closeAllFiles } : undefined,
