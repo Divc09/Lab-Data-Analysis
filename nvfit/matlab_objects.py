@@ -31,6 +31,8 @@ _NUMBERS = {1: "<i1", 2: "<u1", 3: "<i2", 4: "<u2", 5: "<i4", 6: "<u4", 7: "<f4"
 _ARRAYS = {6: "<f8", 9: "<u1", 15: "<u8"}  # MATLAB class numbers: double, uint8, uint64
 UNREADABLE = type("Unreadable", (), {"__repr__": lambda self: "UNREADABLE", "__bool__": lambda self: False})()
 _EPOCH = _dt.datetime(1970, 1, 1)
+# The head of one complex double, as every single datetime is saved: flags, 1 x 1, no name, then 8 bytes of the real part.
+_ONE_TIME = struct.pack("<12I", 6, 8, 0x0806, 0, 5, 8, 1, 1, 1, 0, 9, 8)
 _MAGIC = 0xDD000000
 
 
@@ -48,27 +50,27 @@ class ObjectStore:
         self._names = [n.decode() for n in meta[names_at:head[2]].split(b"\0")[:head[1]]]
         words = lambda a, b: np.frombuffer(meta[head[a]:head[b]], "<u4")
         self._classes = words(2, 3).reshape(-1, 4)
-        self._objects = words(4, 5).reshape(-1, 6)
+        self._objects = words(4, 5).reshape(-1, 6).tolist()  # plain numbers: a file holds hundreds of objects
         self._blocks = self._property_blocks(words(3, 4)), self._property_blocks(words(5, 6))
 
     @staticmethod
-    def _property_blocks(words: np.ndarray) -> list[np.ndarray]:
+    def _property_blocks(words: np.ndarray) -> list[list[list[int]]]:
         """One (name, kind, value) table per entry: a count, that many triplets, then padding to 8 bytes."""
         blocks, i = [], 0
         while i < len(words):
             n = int(words[i])
-            blocks.append(words[i + 1:i + 1 + 3 * n].reshape(n, 3))
+            blocks.append(words[i + 1:i + 1 + 3 * n].reshape(n, 3).tolist())
             i += 1 + 3 * n
             i += i % 2
         return blocks
 
     def _properties(self, object_id: int) -> tuple[str, dict[str, Any]]:
-        class_id, _, _, saved, normal, _ = (int(v) for v in self._objects[object_id])
+        class_id, _, _, saved, normal, _ = self._objects[object_id]
         block = self._blocks[0][saved] if saved else self._blocks[1][normal]
         found = {}
         for name, kind, value in block:
             if kind == 1 and self._names[name - 1] in _VALUES:  # kind 1: a cell number, after 2 others
-                found[self._names[name - 1]] = self._cell(int(value) + 2)
+                found[self._names[name - 1]] = self._cell(value + 2)
         return self._names[int(self._classes[class_id][1]) - 1], found
 
     def decode(self, reference: Any) -> Any:
@@ -94,9 +96,10 @@ class ObjectStore:
 
 def _shaped(values: Any, convert: Callable[[Any], Any]) -> Any:
     values = np.asarray(values)
+    if values.size == 1:
+        only = values.item()
+        return convert(only) if cmath.isfinite(only) else None
     found = [convert(v) if cmath.isfinite(v) else None for v in values.ravel().tolist()]
-    if len(found) == 1:
-        return found[0]
     out = np.empty(len(found), dtype=object)
     out[:] = found
     return np.squeeze(out.reshape(values.shape))
@@ -107,7 +110,8 @@ def _text(value: Any) -> str:
 
 
 def _datetimes(props: dict[str, Any]) -> Any:
-    zone = _text(props.get("tz", ""))
+    tz_name = props.get("tz", "")
+    zone = _text(tz_name) if np.size(tz_name) else ""
     if zone == "UTCLeapSeconds":
         return UNREADABLE  # counts leap seconds, which Python's datetime cannot represent
     tz = ZoneInfo(zone) if zone else None
@@ -155,6 +159,8 @@ def _elements(raw: bytes, at: int, end: int) -> list[tuple[int, int, int]]:
 
 def _plain_array(raw: bytes, start: int, end: int) -> np.ndarray | None:
     """A numeric v5 matrix element, or None if it is anything else. scipy reads these too, but at 50 times the cost."""
+    if end - start == 72 and raw[start:start + 48] == _ONE_TIME and raw[start + 56:start + 64] == _ONE_TIME[40:]:
+        return np.array([[complex(*struct.unpack_from("<d8xd", raw, start + 48))]])
     parts = _elements(raw, start, end)
     flags = struct.unpack_from("<I", raw, parts[0][1])[0]
     if flags & 0xFF not in _ARRAYS:

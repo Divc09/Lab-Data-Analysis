@@ -33,6 +33,7 @@ from typing import Any
 
 import numpy as np
 
+from . import reader
 from nvfit.analysis_tools import AnalysisStep, process_series, selected_samples
 from nvfit.app_state import CleanList, fit_result_to_dict, json_safe
 from nvfit.fit_engine import FitResult
@@ -339,6 +340,7 @@ class Workspace:
         self._pool = ThreadPoolExecutor(max_workers=4)
         self._running = threading.Condition()
         self._calculations = 0
+        self._readers = reader.Readers()
         self.jobs: dict[str, dict] = {}
         self.combined: dict[str, dict] = {}
         self._revisions: dict[str, tuple[tuple, dict]] = {}
@@ -442,7 +444,7 @@ class Workspace:
             raise ValueError(failure.message if failure else "No detector data could be loaded.")
         return ds.detectors[det]
 
-    def peek(self, path: str) -> dict:
+    def peek(self, path: str, *, helped: bool = False) -> dict:
         """Lightweight description used by the library list (cached by mtime)."""
         if path.startswith("combined:"):
             ds = self.dataset(path)
@@ -463,7 +465,32 @@ class Workspace:
                 and isinstance(rec.get("info"), dict) and rec.get("v") == PEEK_VERSION):
             self._peek[key] = (stamp, rec["info"])
             return rec["info"]
-        info: dict[str, Any] = {"path": str(p), "name": p.name, "mtime": mtime / 1e9, "size": p.stat().st_size, "stage": None, "started": None}
+        info = self._read_by_helper(p, stamp) if helped else None
+        if info is None:
+            info = self.read_info(p)
+        self._peek[key] = (stamp, info)
+        with self._lock:
+            cache = self._disk_cache()
+            cache.pop(key, None)
+            cache[key] = {"v": PEEK_VERSION, "mtime_ns": mtime, "size": size, "ino": ino, "info": json.loads(json.dumps(clean(info)))}
+            while len(cache) > PEEK_CACHE_MAX:
+                cache.pop(next(iter(cache)))
+            self._disk_dirty = True
+        return info
+
+    def _read_by_helper(self, p: Path, stamp) -> dict | None:
+        answer = self._readers.read(str(p))
+        if not answer or "info" not in answer or _file_stamp(p.stat()) != stamp:
+            return None
+        from . import ext_preview  # it imports this module
+
+        ext_preview.keep(str(p), answer["picture"])
+        return answer["info"]
+
+    def read_info(self, p: Path) -> dict:
+        """The description itself, read from the file."""
+        stat = p.stat()
+        info: dict[str, Any] = {"path": str(p), "name": p.name, "mtime": stat.st_mtime, "size": stat.st_size, "stage": None, "started": None}
         try:
             ds = self.dataset(str(p), "contrast")
             info.update({"started": run_started(ds.metadata), "stopped": ds.metadata.get("run_stopped") or "",
@@ -507,14 +534,6 @@ class Workspace:
             info.update({"type": "Unreadable", "tag": "?", "dim": "", "error": str(exc)[:300]})
             if isinstance(exc, NoMeasurement):  # a summary that names the runs of a sweep opens them instead
                 info["lists"] = runs_named_in(p, exc.content)
-        self._peek[key] = (stamp, info)
-        with self._lock:
-            cache = self._disk_cache()
-            cache.pop(key, None)
-            cache[key] = {"v": PEEK_VERSION, "mtime_ns": mtime, "size": size, "ino": ino, "info": json.loads(json.dumps(clean(info)))}
-            while len(cache) > PEEK_CACHE_MAX:
-                cache.pop(next(iter(cache)))
-            self._disk_dirty = True
         return info
 
     @contextmanager
@@ -529,15 +548,27 @@ class Workspace:
                 self._calculations -= 1
                 self._running.notify_all()
 
-    def _peek_after(self, path: str) -> dict:
-        # Reading files and fitting share one interpreter: together a fit takes 6-13 times longer. At most 1 s per
-        # file, so that a long batch slows the scan down but does not stop it.
+    def give_way(self) -> None:
+        """For work nobody waits for: lets what was clicked go first.
+
+        Reading files and fitting share one interpreter: together a fit takes 6-13 times longer. At most 1 s per
+        file, so that a long batch slows the scan down but does not stop it."""
         with self._running:
             self._running.wait_for(lambda: not self._calculations, timeout=1.0)
-        return self.peek(path)
+
+    def _peek_after(self, path: str) -> dict:
+        self.give_way()
+        return self.peek(path, helped=True)
+
+    def _known(self, path: str) -> bool:
+        key = os.path.normcase(str(Path(path)))
+        with self._lock:
+            return key in self._peek or (self._disk_cache().get(key) or {}).get("v") == PEEK_VERSION
 
     def peek_many(self, paths: list[str], *, make_way: bool = False) -> list[dict]:
         """``make_way`` is for the library scan only: a calculation that peeks itself would wait for itself."""
+        if make_way and sum(not self._known(p) for p in paths) >= reader.WORTH:
+            self._readers.start()
         out = list(self._pool.map(self._peek_after if make_way else self.peek, paths))
         self._flush_peek_cache()
         return out

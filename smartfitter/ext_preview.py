@@ -18,6 +18,7 @@ MAX_KEPT = 6000
 _lock = threading.RLock()
 _kept: dict[str, dict] | None = None
 _path: Path | None = None
+_later: threading.Timer | None = None
 
 
 def _store() -> dict[str, dict]:
@@ -31,6 +32,16 @@ def _store() -> dict[str, dict]:
         except Exception:
             _kept = {}
     return _kept
+
+
+def _save_soon() -> None:
+    """One write for a whole scroll through the list: the store holds thousands of pictures."""
+    global _later
+    with _lock:
+        if _later is None or not _later.is_alive():
+            _later = threading.Timer(2.0, _save)
+            _later.daemon = True
+            _later.start()
 
 
 def _save() -> None:
@@ -96,14 +107,26 @@ def picture(ws, path: str) -> dict:
     return {"kind": "trace" if data["info"]["type"] == "TimeTrace" else "points", **found} if found else {"kind": "none"}
 
 
+def _stamp(path: str) -> tuple[list, str]:
+    st = os.stat(path)
+    return [VERSION, st.st_mtime_ns, st.st_size], os.path.normcase(path)
+
+
+def keep(path: str, made: dict) -> None:
+    """A picture that was made while the file was read for the list."""
+    stamp, key = _stamp(path)
+    with _lock:
+        _store()[key] = {"stamp": stamp, "picture": made}
+    _save_soon()
+
+
 @core.plain_endpoint
 def previews(ws, paths):
     """One small picture per file; {"kind": "none"} where there is nothing to draw."""
     out, new = {}, False
     for path in paths[:60]:
         try:
-            st = os.stat(path)
-            stamp, key = [VERSION, st.st_mtime_ns, st.st_size], os.path.normcase(path)
+            stamp, key = _stamp(path)
         except OSError:
             stamp, key = None, path
         with _lock:
@@ -111,6 +134,7 @@ def previews(ws, paths):
         if hit and hit.get("stamp") == stamp:
             out[path] = hit["picture"]
             continue
+        ws.give_way()
         try:
             out[path] = core.clean(picture(ws, path))
         except Exception:
@@ -120,7 +144,7 @@ def previews(ws, paths):
                 _store()[key] = {"stamp": stamp, "picture": out[path]}
             new = True
     if new:
-        _save()
+        _save_soon()
     return out
 
 

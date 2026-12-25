@@ -20,7 +20,7 @@ from . import core
 from .files import write_file
 
 # Calls that read the library itself or wait for a person: these do not hold up the scan of the library's files.
-LIBRARY_CALLS = {"peek", "list_dir", "stat", "dialog"}
+LIBRARY_CALLS = {"peek", "previews", "list_dir", "stat", "dialog"}
 
 if getattr(sys, "frozen", False):  # PyInstaller build: data files live under sys._MEIPASS
     _BUNDLE = Path(getattr(sys, "_MEIPASS", Path(sys.executable).parent))
