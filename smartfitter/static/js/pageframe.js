@@ -7,9 +7,9 @@ import { setUi, motionOff } from './layout.js';
 import { held, giveBack } from './side.js';
 import { shareRoom } from './dock.js';
 import { dressed } from './screenlook.js';
+import { placePanels, fitColorbars } from './plot2d.js';
 import { snapshot, glide, stopGlide } from './morph.js';
 
-export const EMPTY = Symbol('nothing below'); // a page without pictures below
 const chosen = {}, scrolled = {};
 let shown = '';
 export const toolShown = (page, tools) => (tools.some(([id]) => id === chosen[page]) ? chosen[page] : tools[0]?.[0]);
@@ -56,7 +56,8 @@ export function drawPlot(el, fig, { move = false, view = '', edits = null, zoom 
   el.figure = fig;
   const from = move && el.data ? snapshot(el) : null, d = dressed(fig, room); d.layout.uirevision = view;
   if (rename) for (const a of d.layout.annotations) if (rename.has(a.name)) a.text = rename.get(a.name); // small plots carry the name of their run
-  Plotly.react(el, d.data, d.layout, { responsive: false, displayModeBar: false, scrollZoom: zoom, doubleClick: 'reset', ...(edits ? { edits } : {}) });
+  const maps = !!d.layout.meta?.panelRoom; if (maps) placePanels(d, el.clientWidth, el.clientHeight); // maps side by side need room for their colour scales
+  Plotly.react(el, d.data, d.layout, { responsive: false, displayModeBar: false, scrollZoom: zoom, doubleClick: 'reset', ...(edits ? { edits } : {}) }).then(() => { if (maps) fitColorbars(el); });
   if (move) from ? glide(el, from) : stopGlide(el);
 }
 // Holds back every curve but those of one run; null brings all of them back.

@@ -137,7 +137,7 @@ function peekNow(el, p) {
   card = h('aside', { class: 'peek', role: 'tooltip' }, h('div', { class: 'peek-pic' }, picture(p, 'peek')), h('b', {}, runName(p, i)), dot ? h('p', { class: `peek-say ${dot[0]}` }, dot[1]) : null,
     facts([['Result', f && headline(f)], ['Started', Number.isFinite(i.started ?? file?.started) ? stamp(i.started ?? file.started) : null], ['Saved', file?.mtime && stamp(file.mtime)],
       ['Points', i.grid ? null : i.points], ['Map', i.grid && mapSize(i)], ['Iterations', target > 0 ? (done < target ? `${done} of ${target}` : done) : null], ['Detectors', detectors(i) > 1 ? detectors(i) : null],
-      ['Stage', at && ['x', 'y', 'z'].every((k) => Number.isFinite(at[k])) ? `${at.x.toFixed(2)}, ${at.y.toFixed(2)}, ${at.z.toFixed(2)} µm` : null], ['Change', i.type === 'TimeTrace' ? change(i) : null], ['Settings', settingsText(i)], ['Notes', i.notes]]),
+      ['Stage', at && ['x', 'y', 'z'].every((k) => Number.isFinite(at[k])) ? `${spot([at.x, at.y, at.z], 2)} µm` : null], ['Change', i.type === 'TimeTrace' ? change(i) : null], ['Settings', settingsText(i)], ['Notes', i.notes]]),
     h('small', {}, basename(p)));
   document.body.append(card);
   const r = el.getBoundingClientRect(), c = card.getBoundingClientRect(), left = S.ui.libSide === 'right' ? r.left - c.width - 10 : r.right + 10;
@@ -186,19 +186,20 @@ function filterPop(anchor) {
 }
 
 // ---- rehone runs: one row for a whole folder of steps
-const label = (g) => g.name.replace(/^rehone_?/i, '').replace(/_?\d{4}_\d{4}$/, '');
+const label = (g) => folderName(g.name.replace(/^rehone_?/i, '').replace(/_?\d{4}_\d{4}$/, ''));
 const scanTag = (f) => infoOf(f.path).tag || (/_XY\d*[a-z]*\.mat$/i.test(f.name) ? 'XY' : /_Z\d*[a-z]*\.mat$/i.test(f.name) ? 'Z' : ''); // by the recorded axes; by name until the file has been read
 const lastOf = (g, tag) => [...g.files].reverse().find((f) => scanTag(f) === tag);
+const spot = (v, d = 3) => v.map((x) => x.toFixed(d)).join(', ').replaceAll('-', '−');
 const um = (v) => `${v.map((x) => `${x >= 0 ? '+' : '−'}${Math.abs(x).toFixed(2)}`).join(', ')} µm`, xyz = (v) => Array.isArray(v) && v.length === 3 && v.every(Number.isFinite); // no particle found: no final position
 function groupRow({ group: g, kids }) {
   const l = S.library, open = !!l.rehoneOpen?.[g.path], r = g.result, final = lastOf(g, 'XY') || g.files[g.files.length - 1], bad = r?.why && r.why !== 'converged';
   const flip = () => { l.rehoneOpen = { ...l.rehoneOpen, [g.path]: !open }; renderRuns(); };
-  return h('div', { class: `run group ${open ? 'open' : ''}`, 'data-group': g.path, tabindex: '0', title: `${g.path}\n${g.files.length} scans${xyz(r?.final) ? `, final position ${r.final.map((x) => x.toFixed(3)).join(', ')} µm` : ''}${kids.length < g.files.length ? `\n${kids.length} of them match the filter` : ''}`,
+  return h('div', { class: `run group ${open ? 'open' : ''}`, 'data-group': g.path, tabindex: '0', title: `${g.path}\n${g.files.length} scans${xyz(r?.final) ? `, final position ${spot(r.final)} µm` : ''}${kids.length < g.files.length ? `\n${kids.length} of them match the filter` : ''}`,
     onkeydown: (e) => { if ((e.key === 'ArrowRight' && !open) || (e.key === 'ArrowLeft' && open)) { e.preventDefault(); flip(); } else keys(e); },
     onclick: (e) => { if (!e.target.closest('button')) openRehone(g); },
     oncontextmenu: (e) => { e.preventDefault(); menuAt(e, 'group-menu', [{ label: 'Final map and Z scan', ic: 'zoom', run: () => openRehone(g) }, { label: open ? 'Hide the steps' : 'List every step', ic: 'iters', run: flip }, { label: 'Open this folder', ic: 'folder', run: () => lib.openFolder(g.path) }, { label: 'Show in its folder', ic: 'export', run: () => call('reveal', { path: g.path }) }]); } },
   h('span', { class: 'run-pic stack' }, picture(final.path, 'run'), bad ? h('i', { class: 'run-dot warn' }) : null, h('time', {}, fmtTime(g.end))),
-  h('span', { class: 'run-text' }, h('b', {}, `Rehone${label(g) ? ` · ${label(g)}` : ''}`), h('small', {}, h('time', {}, fmtTime(g.end)), h('span', {}, bad ? r.why : xyz(r?.moved) ? `moved ${um(r.moved)}` : `${g.files.length} scans`))),
+  h('span', { class: 'run-text' }, h('b', {}, `Rehone${label(g) ? ` · ${label(g)}` : ''}`), h('small', {}, h('time', {}, fmtTime(g.end)), h('span', {}, bad ? r.why : xyz(r?.moved) ? `moved ${Math.hypot(...r.moved).toFixed(2)} µm` : `${g.files.length} scans`))),
   h('button', { type: 'button', class: 'run-more', 'aria-expanded': String(open), 'aria-label': open ? 'Hide the steps' : 'List every step', onclick: (e) => { e.stopPropagation(); flip(); } }, h('i', { class: 'u-chev' })));
 }
 // Final XY map and Z scan side by side; both stay open as normal files.
@@ -210,7 +211,7 @@ async function openRehone(g) {
   lib.requestPeeks(got.map((f) => f.path));
   const r = g.result, times = `${fmtDate(g.end)}, ${fmtTime(Math.min(...g.files.map(lib.rowTime)))} to ${fmtTime(g.end)}`;
   const w = plotWindow({ title: `Rehone${label(g) ? ` · ${label(g)}` : ''}`, sub: times, name: 'rehone', width: 1040, height: 620, build: () => ({ side: true, figs: got.map((f) => currentFigure(f)).filter(Boolean),
-    words: [r ? null : 'This folder has no readable RH_*_log.mat.'], below: r ? facts([['Ended', r.why], ['Moved', xyz(r.moved) && um(r.moved)], ['Final position', xyz(r.final) && `${r.final.map((x) => x.toFixed(3)).join(', ')} µm`]]) : null }),
+    words: [r ? null : 'This folder has no readable RH_*_log.mat.'], below: r ? facts([['Ended', r.why], ['Moved', xyz(r.moved) && um(r.moved)], ['Final position', xyz(r.final) && `${spot(r.final)} µm`]]) : null }),
   foot: () => [...got.map((f) => btn(`Open ${runName(f.path, f.info)}`, () => lib.openPath(f.path), { kind: 'line' })), gap(), btn(`List all ${g.files.length} steps`, () => { S.library.rehoneOpen = { ...S.library.rehoneOpen, [g.path]: true }; w.close(); renderRuns(); })] });
 }
 
