@@ -1557,8 +1557,11 @@ def _load_snapshot_run(
                 raw_x_label_use = x_label_use
                 x_axis, x_label_use = _physical_dd_axis_if_needed(exp_type, x_axis, x_label_use, metadata)
                 y_series = y_axis if mode != "difference" else (ref_y - signal_y)
+                # Reflection, interface and stage scans can store one count per cell. They have no
+                # [reference, signal] pairs, so the mask says nothing about their stored averages.
+                has_pairs = bool(np.isfinite(_cell_pairs(values)[0]).any())
                 row_acquired = acquired.any(axis=1) if acquired.ndim == 2 else acquired
-                if row_acquired.shape == signal_y.shape == ref_y.shape == y_series.shape:
+                if has_pairs and row_acquired.shape == signal_y.shape == ref_y.shape == y_series.shape:
                     signal_y = np.where(row_acquired, signal_y, np.nan)
                     ref_y = np.where(row_acquired, ref_y, np.nan)
                     y_series = np.where(row_acquired, y_series, np.nan)
