@@ -4,6 +4,15 @@ SmartFitter is a Python application for loading, visualizing, fitting, and expor
 
 ## Install
 
+Two versions can be downloaded:
+
+| Version | For | Download |
+|---|---|---|
+| **3.0** (newest) | Everyone: new interface, corrected fits and error bars | [SmartFitter 3.0](https://github.com/Divc09/Lab-Data-Analysis/releases/tag/v3.0) |
+| 2.1 | Anyone who prefers the earlier interface; no longer updated | [SmartFitter 2.1](https://github.com/Divc09/Lab-Data-Analysis/releases/tag/v2.1) |
+
+Both can be on the same computer in separate folders; they share one settings folder. Some fitted values and error bars differ between them; the 3.0 release page lists which. The steps below are for the newest version and work the same for 2.1.
+
 ### Windows: download and run (no Python needed)
 
 1. Go to the [latest release](https://github.com/Divc09/Lab-Data-Analysis/releases/latest) and download `SmartFitter-portable-<version>.zip`.
@@ -30,6 +39,8 @@ Use this if the app above does not open, or on an older Intel Mac. It installs e
 1. From the [latest release](https://github.com/Divc09/Lab-Data-Analysis/releases/latest), download `SmartFitter-mac-launcher.zip` and double-click it to unzip.
 2. Double-click **SmartFitter.command**. The first time, allow it the same way: **System Settings → Privacy & Security → Open Anyway**.
 3. A Terminal window shows progress. The first start takes a minute or two and needs internet; later starts are quick. Keep the Terminal window open while you use SmartFitter (you can minimize it).
+
+The launcher always installs the newest release. To run 2.1 with it instead, start it from Terminal with `SMARTFITTER_REF=v2.1 bash SmartFitter.command`.
 
 To uninstall, delete `~/Library/Application Support/SmartFitter` (and the app or the `.command` file).
 
