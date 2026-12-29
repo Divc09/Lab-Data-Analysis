@@ -27,6 +27,10 @@ export function acceptedSpots(f, det) {
   const o = qualityOptions(f);
   return candidateSpots(f, det).filter((s) => assessSpot(s, o).accepted);
 }
+// Saved files hold every candidate that was not removed by hand, shown on the map or not, each marked accepted or flagged.
+export function savedSpots(f, det) {
+  return candidateSpots(f, det).map((s) => ({ ...s, ...spotQualityFields(f, s) }));
+}
 export function shownSpots(f, det) {
   return qualityOptions(f).showFlagged ? candidateSpots(f, det) : acceptedSpots(f, det);
 }
@@ -43,7 +47,7 @@ export function spotSummary(f, dets = [f.detector]) {
   return { searched: searched.length, candidates, accepted, removed, flagged: candidates - accepted - removed, skipped };
 }
 
-// Use identical provenance fields in CSV and JSON exports, including shown flagged candidates.
+// Use identical provenance fields in CSV and JSON exports, for accepted and flagged candidates.
 export function spotQualityFields(f, s) {
   const o = qualityOptions(f), q = assessSpot(s, o);
   return { quality_screen: q.accepted ? 'accepted' : 'flagged candidate',

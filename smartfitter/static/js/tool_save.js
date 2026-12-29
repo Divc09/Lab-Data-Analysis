@@ -1,4 +1,4 @@
-import { spotQualityFields } from './spotquality.js';
+import { savedSpots } from './spotquality.js';
 // Save: what is written to disk, and where. And the report picture.
 import { S, emit, commit, detLabel, currentResult, envelopeFor } from './state.js';
 import { runName } from './names.js';
@@ -11,7 +11,6 @@ import { baseStyle, resultLines, openRange, MODE_LABEL } from './plotstyle.js';
 import { displayValue, parameterUnit } from './unitdisplay.js';
 import { comparisonCSV, comparisonFiles, comparisonRows, filePresentation } from './seriescontrol.js';
 import { fitTargetLabel, iterationCSV } from './iterations.js';
-import { visibleSpots } from './plot2d.js';
 import { modelName } from './modelinfo.js';
 import { renderImage } from './export.js';
 import { copyData, copyFigure, currentFigure, shownOverlay, ensureOverlay } from './analyze.js';
@@ -21,7 +20,7 @@ const folderOf = (f) => f.expDir || `${dirname(f.path)}\\SmartFitter results`;
 // Files as [key, name, what it holds, can it be made now?]
 function files(f) {
   const k = kindOf(f), two = f.info.detectors.length > 1, fit = !!f.fit[f.detector];
-  return [['json', 'Results', 'JSON: settings, fit and where they came from'], ...(k === '2d' ? [['spots_csv', 'Spots', 'CSV: every fitted spot', !!f.info.detectors.some((d) => f.spots[d]?.spots?.length)], ['map_csv', 'Overlay', 'CSV: cells and colours of both maps', !!shownOverlay(f)]] : [['csv', 'Fitted values', 'CSV: value, error and unit', fit]]),
+  return [['json', 'Results', 'JSON: settings, fit and where they came from'], ...(k === '2d' ? [['spots_csv', 'Spots', 'CSV: every candidate, marked accepted or flagged', !!f.info.detectors.some((d) => f.spots[d]?.spots?.length)], ['map_csv', 'Overlay', 'CSV: cells and colours of both maps', !!shownOverlay(f)]] : [['csv', 'Fitted values', 'CSV: value, error and unit', fit]]),
     ...(k === '1d' ? [['origin', 'Points and curve', 'CSV for Origin: x, y, smoothed, fit, residual']] : []), ...(k === 'tt' ? [['time_trace', 'The trace', 'CSV: both detectors with their times']] : []),
     ...(two ? [['detectors_raw', 'Counts as recorded', 'CSV: both detectors, nothing done to them']] : []), ...(k === '1d' ? [['report', 'Report as PNG', 'The figure with every number beside it', fit], ['report_pdf', 'Report as PDF', 'The same as a page', fit]] : []), ['session', 'Session', 'Everything open now, to go on later']];
 }
@@ -62,7 +61,7 @@ async function write(f) {
     if (e.report_pdf) page = { pdf_png: png, pdf_svg: await renderImage(sheet, { ...wide, format: 'svg' }) };
   }
   const dir = folderOf(f), name = (f.expStem || stem(f.path)) + (f.info.detectors.length > 1 ? `__${f.detector}` : ''), overlay = k === '2d' ? shownOverlay(f) : null;
-  const spots = k === '2d' ? f.info.detectors.flatMap((d) => visibleSpots(f, d).map((s) => ({ ...s, detector_label: detLabel(f, d), ...spotQualityFields(f, s) }))) : null, axes = f.data[f.detector]?.map;
+  const spots = k === '2d' ? f.info.detectors.flatMap((d) => savedSpots(f, d).map((s) => ({ ...s, detector_label: detLabel(f, d) }))) : null, axes = f.data[f.detector]?.map;
   const res = await call('export', { req: {
     output_dir: dir, stem: name, images, dpi: st.dpi, source: f.path, detector: f.detector, mode: f.mode, processing: f.proc, fit_spec: f.fitSpec,
     fit: fit ? { ...fit, raw: undefined, dense: undefined } : null, json: e.json, csv: e.csv && !!fit, origin: e.origin, detectors_raw: e.detectors_raw, time_trace: e.time_trace,
