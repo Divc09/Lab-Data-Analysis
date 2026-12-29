@@ -2,13 +2,13 @@
 // only updated, so typing in it is never interrupted.
 import { S, emit, active, undo, redo, canUndo, canRedo, isDirty } from './state.js';
 import { h, icon, debounce } from './util.js';
-import { iconBtn, pop, actions, pick, line } from './ui.js';
+import { iconBtn, pop, actions, pick, line, part } from './ui.js';
 import { SEARCH_HELP } from './libsearch.js';
 import { keepNav, openFilesDialog, openSessionDialog, saveSessionAs, chooseFolder } from './library.js';
 import { focusRun, runsNarrow } from './runs.js';
 import { openFinder } from './finder.js';
 import { openCustomize } from './customize.js';
-import { setMode } from './themes.js';
+import { setMode, setPlots } from './themes.js';
 import { openShortcuts } from './help.js';
 import { errors } from './util.js';
 import { keysOf } from './keys.js';
@@ -37,11 +37,12 @@ function searchField() {
 }
 function mainMenu(anchor) {
   pop(anchor, 'main', (redraw) => [
-    actions([{ label: 'Open files…', key: 'Ctrl O', run: () => openFilesDialog() }, { label: 'Open folder…', run: chooseFolder }, null,
-      { label: 'Save session…', key: 'Ctrl Shift S', run: saveSessionAs }, { label: 'Open session…', key: 'Ctrl Alt O', run: openSessionDialog }, null]),
-    h('div', { class: 'u-group' }, line('Colours', pick([['light', 'Light'], ['dark', 'Dark'], ['auto', 'As Windows']], S.settings.theme || 'dark', (v) => { setMode(v, anchor.getBoundingClientRect ? { currentTarget: anchor } : null); redraw(); })),
+    actions(['Files', { label: 'Open files…', ic: 'open', key: 'Ctrl O', run: () => openFilesDialog() }, { label: 'Open folder…', ic: 'folder', run: chooseFolder },
+      { label: 'Save session…', ic: 'save', key: 'Ctrl Shift S', run: saveSessionAs }, { label: 'Open session…', ic: 'layers', key: 'Ctrl Alt O', run: openSessionDialog }]),
+    part('Look', line('Colours', pick([['light', 'Light'], ['dark', 'Dark'], ['auto', 'As Windows']], S.settings.theme || 'dark', (v) => { setMode(v, anchor.getBoundingClientRect ? { currentTarget: anchor } : null); redraw(); })),
+      line('Plots', pick([['theme', 'As these'], ['light', 'Light'], ['dark', 'Dark']], S.ui.plots, (v) => { setPlots(v, anchor.getBoundingClientRect ? { currentTarget: anchor } : null); redraw(); })),
       S.desktop ? line('Size', h('div', { class: 'u-pick' }, h('button', { type: 'button', 'aria-label': 'Smaller', onclick: async () => { await use.zoom(-1); redraw(); } }, '−'), h('button', { type: 'button', title: 'Back to normal', onclick: async () => { await use.zoom(0); redraw(); } }, `${Math.round((S.settings.zoom || 1) * 100)} %`), h('button', { type: 'button', 'aria-label': 'Larger', onclick: async () => { await use.zoom(1); redraw(); } }, '+'))) : null),
-    actions([null, { label: 'Themes…', run: () => openCustomize('theme') }, { label: 'Customize the window…', run: () => openCustomize('layout') }, { label: 'Start page', run: () => { S.view = 'home'; emit(); } }, { label: 'Shortcuts', key: '?', run: openShortcuts }, { label: 'Take the tour', run: () => import('./tour.js').then((m) => m.startTour()) }]),
+    actions([{ label: 'Themes…', ic: 'look', run: () => openCustomize('theme') }, { label: 'Customize the window…', ic: 'process', run: () => openCustomize('layout') }, 'Help', { label: 'Start page', ic: 'home', run: () => { S.view = 'home'; emit(); } }, { label: 'Shortcuts', ic: 'model', key: '?', run: openShortcuts }, { label: 'Take the tour', ic: 'play', run: () => import('./tour.js').then((m) => m.startTour()) }]),
     h('small', { class: 'about' }, `SmartFitter ${S.version || ''}`),
   ], { cls: 'mainmenu', end: true });
 }

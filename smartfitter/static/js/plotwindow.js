@@ -14,7 +14,7 @@ export const chartLayout = { font: { family: 'Arial', size: 13, color: '#1D2330'
 export function plotWindow({ title, sub, name = title, of, width = 860, height = 560, build, foot, click, onClose }) {
   const hosts = [], hidden = new Set();
   let now = {};
-  const host = (i) => (hosts[i] ||= (() => { const el = fitToCard(h('div', { class: 'w-plot' })); return { el, holder: h('div', { class: 'w-plotbox' }, el, iconBtn('copy', 'Copy this plot, on white', () => renderImage(now.figs[i], { width_in: 8.5, height_in: 5, dpi: 300 }).then(copyImage), { size: 15, cls: 'w-copy' })) }; })());
+  const host = (i) => (hosts[i] ||= (() => { const el = fitToCard(h('div', { class: 'w-plot' })); return { el, holder: h('div', { class: 'w-plotbox plots' }, el, iconBtn('copy', 'Copy this plot, on white', () => renderImage(now.figs[i], { width_in: 8.5, height_in: 5, dpi: 300 }).then(copyImage), { size: 15, cls: 'w-copy' })) }; })());
   const keyed = (fig) => { const seen = new Map(); fig.data.forEach((t) => { if (t.name && t.showlegend !== false) { const k = t.legendgroup || t.name; if (!seen.has(k)) seen.set(k, t); } }); return seen.size > 1 && fig.layout.showlegend !== false ? [...seen] : []; };
   const colourOf = (t) => onCard(t.line?.color || (typeof t.marker?.color === 'string' ? t.marker.color : '') || '#777777');
   const content = () => {

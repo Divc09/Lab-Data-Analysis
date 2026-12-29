@@ -36,7 +36,7 @@ export function trial(f, patch, { quick = 0.7 } = {}) {
 // Points and curve of a fit in a small box.
 export function fitPicture(fit, { w = 104, h = 62, faint = false, points = null } = {}) {
   const c = document.createElement('canvas'), q = Math.max(1.5, devicePixelRatio), g = c.getContext('2d');
-  c.className = 'u-pic u-curve'; c.width = w * q; c.height = h * q; c.setAttribute('aria-hidden', 'true'); g.scale(q, q);
+  c.className = 'u-pic u-curve plots'; c.width = w * q; c.height = h * q; c.setAttribute('aria-hidden', 'true'); g.scale(q, q);
   const line = fit?.dense || (fit && { x: fit.x, y: fit.y_fit });
   if (!line?.x?.length) { if (!points?.x?.length) { c.classList.add('nothing'); return c; } return fitPicture.points(c, g, points, w, h); }
   const px = fit.x || [], py = fit.y_fit?.map((v, i) => v + (fit.residuals?.[i] ?? NaN)) || [], ok = (v) => Number.isFinite(v);

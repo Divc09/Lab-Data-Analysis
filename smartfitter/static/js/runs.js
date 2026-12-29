@@ -4,7 +4,7 @@ import { call } from './api.js';
 import { byAcquisition, S, emit, active, comparable, subtractable } from './state.js';
 import { filePresentation, makePrimary } from './seriescontrol.js';
 import { h, mount, icon, fmtTime, fmtDate, basename, dirname, typeName, typeWords, mapSize } from './util.js';
-import { btn, iconBtn, pick, list, switchLine, line, over, facts, row, gap, pop, closePop, menuAt } from './ui.js';
+import { btn, iconBtn, pick, list, switchLine, line, over, facts, row, gap, part, pop, closePop, menuAt } from './ui.js';
 import { settingsText } from './libsearch.js';
 import { runName, folderName } from './names.js';
 import { rawRunLabel, runLabelMap } from './runlabels.js';
@@ -179,27 +179,25 @@ const upTo = (p) => dirname(p).split('\\').filter(Boolean).slice(-1).join(' / ')
 export function folderPop(anchor) {
   pop(anchor, 'folder', (redraw) => {
     redrawPop = redraw;
-    const l = S.library, here = l.listing, fav = lib.favorites(), recent = (S.settings.recent_folders || []).filter((p) => !fav.includes(p) && p !== l.folder).slice(0, 6), part = (title, rows) => (rows.length ? h('section', {}, h('h4', {}, title), rows) : null), open = Object.keys(S.files).length;
+    const l = S.library, here = l.listing, fav = lib.favorites(), recent = (S.settings.recent_folders || []).filter((p) => !fav.includes(p) && p !== l.folder).slice(0, 6), places = (title, rows) => (rows.length ? part(title, h('div', { class: 'places' }, rows)) : null), open = Object.keys(S.files).length;
     return [here ? h('header', {}, crumbs(here.path), here.parent ? iconBtn('up', 'Folder above (Backspace in the list)', () => go(here.parent)) : null) : null,
       row(btn('Choose folder…', () => { closePop(); lib.chooseFolder(); }, { kind: 'line', ic: 'folder' }), btn('Add files…', () => { closePop(); lib.openFilesDialog(true); }, { kind: 'line', ic: 'plus', title: 'Add files (Ctrl+Shift+O)' })),
-      here ? h('div', { class: 'u-group' }, switchLine('Watch for new files', !!l.watching, (v) => { lib.setWatching(v); redraw(); }, { hint: 'While measuring: runs appear as they are saved' }),
+      here ? part('While measuring', switchLine('Watch for new files', !!l.watching, (v) => { lib.setWatching(v); redraw(); }, { hint: 'While measuring: runs appear as they are saved' }),
         switchLine('Refit when a run grows', S.settings.auto_refit !== false, (v) => { S.settings.auto_refit = v; call('settings_set', { patch: { auto_refit: v } }, { quiet: true }).catch(() => {}); redraw(); })) : null,
-      part('In this folder', (here?.folders || []).map((d) => folderRow(d.path, d.name))), part('Favourites', fav.map((p) => folderRow(p, undefined, upTo(p)))), part('Recent', recent.map((p) => folderRow(p, undefined, upTo(p)))),
+      places('In this folder', (here?.folders || []).map((d) => folderRow(d.path, d.name))), places('Favourites', fav.map((p) => folderRow(p, undefined, upTo(p)))), places('Recent', recent.map((p) => folderRow(p, undefined, upTo(p)))),
       open ? h('footer', {}, btn(open === 1 ? 'Close the open file' : `Close ${open} open files`, () => { closePop(); lib.closeAllFiles(); }, { title: 'Nothing on the disk is deleted' })) : null];
   }, { cls: 'folders', end: S.ui.libSide === 'right' });
 }
 function filterPop(anchor) {
   pop(anchor, 'runfilter', (redraw) => {
     const l = S.library, set = (patch) => { lib.setNav(patch); redraw(); }, look = (patch) => { setUi(patch); redraw(); }, types = lib.typesHere(), many = lib.listRows().hiddenCheckpoints;
-    return [over('Show', pick(lib.KINDS, l.chip || 'all', (v) => set({ chip: v }), { cls: 'wide' })),
+    return [part('Which runs', over('Show', pick(lib.KINDS, l.chip || 'all', (v) => set({ chip: v }), { cls: 'wide' })),
       types.length > 1 || (l.type && l.type !== 'all') ? line('Experiment', list([['all', 'Any'], ...[...new Set([...types, ...(l.type && l.type !== 'all' ? [l.type] : [])])].map((t) => [t, typeName(t)])], l.type || 'all', (v) => set({ type: v }), { id: 'lib-type', label: 'Experiment type' })) : null,
-      line('Order', pick([['date', 'Newest'], ['name', 'Name'], ['type', 'Type']], l.sort || 'date', (v) => set({ sort: v }))),
-      h('hr'),
-      switchLine('Checkpoints of finished runs', !!l.checkpoints, (v) => set({ checkpoints: v }), { hint: many && !l.checkpoints ? `${many} left out` : null }),
+      line('Order', pick([['date', 'Newest'], ['name', 'Name'], ['type', 'Type']], l.sort || 'date', (v) => set({ sort: v })))),
+      part('Put together', switchLine('Checkpoints of finished runs', !!l.checkpoints, (v) => set({ checkpoints: v }), { hint: many && !l.checkpoints ? `${many} left out` : null }),
       switchLine('Sweeps as one entry', l.mergeSeries !== false, (v) => set({ mergeSeries: v }), { hint: 'Runs that differ in one number' }),
-      l.listing?.groups?.length ? switchLine('Rehone runs', l.mergeRehone !== false, (v) => set({ mergeRehone: v }), { hint: `${l.listing.groups.length} in this folder` }) : null,
-      h('hr'),
-      line('Shown as', pick([['rows', 'List'], ['grid', 'Cards'], ['text', 'Names']], S.ui.libView, (v) => look({ libView: v }))), line('Names', pick([['short', 'Readable'], ['file', 'As saved']], S.ui.fileNames, (v) => look({ fileNames: v }))),
+      l.listing?.groups?.length ? switchLine('Rehone runs', l.mergeRehone !== false, (v) => set({ mergeRehone: v }), { hint: `${l.listing.groups.length} in this folder` }) : null),
+      part('How they look', line('Shown as', pick([['rows', 'List'], ['grid', 'Cards'], ['text', 'Names']], S.ui.libView, (v) => look({ libView: v }))), line('Names', pick([['short', 'Readable'], ['file', 'As saved']], S.ui.fileNames, (v) => look({ fileNames: v })))),
       lib.filtered() ? h('footer', {}, btn('Show everything', () => { lib.clearFilter(); const s = document.getElementById('lib-filter'); if (s) s.value = ''; redraw(); }, { kind: 'line' })) : null];
   }, { cls: 'filters', end: S.ui.libSide !== 'right' });
 }
@@ -306,7 +304,7 @@ export function renderRuns(el = root) {
   }
   const seen = lib.listRows(), words = l.filter?.trim(), found = words ? optionsFor(words, 4) : [], anyFilter = lib.filtered(), several = anyFilter && lib.foundRuns(seen), folders = subfolders(here), first = here && !here.files.length;
   box = h('div', { class: 'runs-list', role: 'listbox', 'aria-label': 'Runs', 'data-folder': keep() },
-    found.length ? [h('h4', {}, 'Options'), found.map((o) => h('button', { type: 'button', class: 'run-option', onclick: () => { o.run(); }, onkeydown: keys }, h('span', {}, o.label), o.sub ? h('small', {}, o.sub) : null, o.kbd ? h('kbd', {}, nowKeys(o.kbd)) : null)), seen.rows.length ? h('h4', {}, 'Runs') : null] : null,
+    found.length ? [h('h4', {}, 'Options'), found.map((o) => h('button', { type: 'button', class: 'run-option', onclick: () => { if (!seen.rows.length && !seen.elsewhere.length) { l.filter = ''; const f = document.getElementById('lib-filter'); if (f) { f.value = ''; f.blur(); } emit('runs'); } o.run(); }, onkeydown: keys }, h('span', {}, o.label), o.sub ? h('small', {}, o.sub) : null, o.kbd ? h('kbd', {}, nowKeys(o.kbd)) : null)), seen.rows.length ? h('h4', {}, 'Runs') : null] : null,
     first ? folders : null, seen.rows.map((x) => (x.day ? h('h4', {}, x.day) : place(x))), emptyWords(seen),
     seen.elsewhere.length ? [here ? h('h4', {}, 'From other folders') : null, seen.elsewhere.map((p) => { if (!l.peeks[p]) lib.requestPeeks([p]); return runRow({ file: { path: p } }); })] : null,
     !first && !words ? folders : null);

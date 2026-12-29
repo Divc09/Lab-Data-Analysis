@@ -7,7 +7,7 @@ const open = new Set();
 onColours(() => { for (const c of open) c.el.isConnected ? c.draw() : open.delete(c); });
 // data: Plotly traces with color: a name like '--d1'; x, y: axis names; band: [low, high] of y; lines: [{ y, color }]
 export function chart(height, data, { x = '', y = '', legend = false, yrange = null, xlog = false, ylog = false, band = null, lines = [] } = {}) {
-  const el = h('div', { class: 't-chart', style: `height:${height}px` });
+  const el = h('div', { class: 't-chart plots', style: `height:${height}px` });
   const draw = () => {
     const quiet = ink('--mute'), axis = { showline: false, zeroline: false, gridcolor: ink('--grid'), tickfont: { size: 11, color: quiet }, title: { font: { size: 11.5, color: quiet }, standoff: 6 }, automargin: true, nticks: 5, exponentformat: 'power' };
     const traces = data.map(({ color, soft, ...t }) => { const c = ink(color || '--d1'); return { hoverinfo: 'x+y', ...t, line: { ...(t.line || {}), color: t.line?.width === 0 ? 'rgba(0,0,0,0)' : c }, marker: { ...(t.marker || {}), color: c }, ...(t.error_y ? { error_y: { ...t.error_y, color: ink(color || '--d1', .45) } } : {}), ...(t.fill ? { fillcolor: ink(color || '--d1', .2) } : {}) }; });

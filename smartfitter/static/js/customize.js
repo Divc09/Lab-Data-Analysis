@@ -4,7 +4,7 @@ import { call } from './api.js';
 import { h, icon, toast, mount } from './util.js';
 import { btn, iconBtn, pick, list, cards, line, switchLine, typed, note, row, gap, part, head, colour, pop, actions } from './ui.js';
 import { UI_DEFAULTS, ARRANGEMENTS, arrange, isArranged, layoutOf, setUi, readUi } from './layout.js';
-import { THEMES, FAMILIES, own, themeOf, themeNow, tokens, artOf, applyTheme, change, mode, setMode, setTheme, makeOwn, editOwn, removeOwn } from './themes.js';
+import { THEMES, FAMILIES, own, themeOf, themeNow, tokens, artOf, applyTheme, change, mode, plotMode, setMode, setPlots, setTheme, makeOwn, editOwn, removeOwn } from './themes.js';
 import { dialog, ask } from './dialogs.js';
 import { ACTIONS, keysOf, usualKeys, pressed, refused, heldBy, nameOfAction } from './keys.js';
 import { MAPS, strip } from './tool_map.js';
@@ -30,7 +30,7 @@ export function openCustomize(to) {
     content: () => [pick(PARTS, page, (v) => { page = v; waiting = ''; w.redraw(); w.body.scrollTop = 0; }, { cls: 'wide', label: 'Part' }), ...{ theme: colours, layout, runs, plots, shape, keys: shortcuts }[page]()] });
 }
 // What each part sets, for putting only that back.
-const OF = { theme: ['theme'], shape: ['radius', 'gap', 'density', 'motion', 'font', 'fontName', 'art', 'cards', 'depth', 'clock'], layout: ['panel', 'panelOpen', 'libSide', 'toolSide', 'icons', 'names', 'also', 'showLib', 'showTools', 'showDock', 'dockSide', 'dockH', 'strip', 'order', 'away', 'below', 'pages', 'start'],
+const OF = { theme: ['theme', 'plots'], shape: ['radius', 'gap', 'density', 'motion', 'font', 'fontName', 'art', 'cards', 'depth', 'clock'], layout: ['panel', 'panelOpen', 'libSide', 'toolSide', 'icons', 'names', 'also', 'showLib', 'showTools', 'showDock', 'dockSide', 'dockH', 'strip', 'order', 'away', 'below', 'pages', 'start'],
   runs: ['libView', 'fileNames', 'rowPics', 'peek', 'rowTime'], plots: ['plotLook', 'points', 'lines', 'joined', 'gridlines', 'refit', 'showStatus'], keys: ['keys'] };
 const reset = (names) => again(() => change(() => setUi(Object.fromEntries(names.filter((k) => !['saved', 'themes', 'tour'].includes(k)).map((k) => [k, structuredClone(UI_DEFAULTS[k])])), { redraw: false }), lastClick));
 async function keepFile() { const path = await call('dialog', { kind: 'save', title: 'Save my settings', filename: 'smartfitter-settings.json', filters: ['Settings (*.json)'] }); if (path) { await call('settings_export', { path }); toast('Settings saved.', 'ok'); } }
@@ -42,12 +42,13 @@ async function loadFile() {
 // ---- colours
 const again = (fn) => fn()?.then(() => w.redraw());
 // A small window in the colours of the theme.
-export const skin = (t) => { const el = h('span', { class: 'skin', 'data-theme': mode(), 'data-art': artOf(t), 'aria-hidden': 'true', html: '<i class="z-list"><b></b><b></b><b></b></i><svg viewBox="0 0 60 40" preserveAspectRatio="none"><path d="M4 33C14 14 22 11 56 9" class="f"/><path d="M4 35C16 25 26 22 56 20" class="b"/><g><circle cx="9" cy="25" r="1.7"/><circle cx="17" cy="17" r="1.7"/><circle cx="28" cy="12" r="1.7"/><circle cx="41" cy="10.500" r="1.7"/><circle cx="53" cy="8.500" r="1.7"/></g></svg><i class="z-tool"></i>' }); for (const [n, v] of Object.entries(tokens(t))) el.style.setProperty(n, String(v)); return el; };
+export const skin = (t) => { const el = h('span', { class: 'skin', 'data-theme': mode(), 'data-art': artOf(t), 'aria-hidden': 'true', html: '<i class="z-list"><b></b><b></b><b></b></i><svg viewBox="0 0 60 40" preserveAspectRatio="none"><path d="M4 33C14 14 22 11 56 9" class="f"/><path d="M4 35C16 25 26 22 56 20" class="b"/><g><circle cx="9" cy="25" r="1.7"/><circle cx="17" cy="17" r="1.7"/><circle cx="28" cy="12" r="1.7"/><circle cx="41" cy="10.500" r="1.7"/><circle cx="53" cy="8.500" r="1.7"/></g></svg><i class="z-tool"></i>' }); const put = (at, m) => { for (const [n, v] of Object.entries(tokens(t, m))) at.style.setProperty(n, String(v)); }; put(el, mode()); if (plotMode() !== mode()) { const pic = el.querySelector('svg'); pic.classList.add('plots'); put(pic, plotMode()); } return el; };
 const themeCard = (t, mine) => h('div', { class: 'z-card' }, h('button', { type: 'button', class: t.id === themeNow().id ? 'on' : '', title: t.says, 'aria-pressed': String(t.id === themeNow().id), onclick: (e) => again(() => setTheme(t.id, e)) }, skin(t), h('span', {}, t.name)),
   mine ? iconBtn('close', `Delete ${t.name}`, (e) => again(() => removeOwn(t.id, e)), { size: 11 }) : null);
 function colours() {
   const t = themeNow(), mine = own().some((q) => q.id === t.id);
-  return [line('Light or dark', pick([['light', 'Light'], ['dark', 'Dark'], ['auto', 'As Windows']], S.settings.theme || 'dark', (v) => again(() => setMode(v, lastClick)), { label: 'Light or dark' })),
+  return [part(null, line('Light or dark', pick([['light', 'Light'], ['dark', 'Dark'], ['auto', 'As Windows']], S.settings.theme || 'dark', (v) => again(() => setMode(v, lastClick)), { label: 'Light or dark' })),
+    line('Plots and pictures', pick([['theme', 'As the window'], ['light', 'Light'], ['dark', 'Dark']], S.ui.plots, (v) => again(() => setPlots(v, lastClick)), { label: 'Plots and pictures' }), { hint: 'light plots in a dark window, or the other way round' })),
     own().length ? part('Your own', h('div', { class: 'z-cards is-themes' }, own().map((q) => themeCard(themeOf(q.id), true)))) : null, mine ? editor(t) : null,
     FAMILIES.map(([name, ids]) => part(name, h('div', { class: 'z-cards is-themes' }, ids.map((id) => themeCard(themeOf(id)))))),
     row(btn(`Make your own from ${t.name}`, (e) => again(() => makeOwn(e)), { kind: 'line', ic: 'plus' }), gap(), btn('Surprise me', (e) => again(() => { const left = THEMES.filter((q) => q.id !== t.id && q.id !== 'contrast'); return setTheme(left[Math.floor(Math.random() * left.length)].id, e); }), { title: 'Another theme, whichever comes up' })),

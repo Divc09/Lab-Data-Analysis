@@ -2,7 +2,7 @@
 // the column of icons with the one that is open. A page only says what stands in them.
 import { S, emit } from './state.js';
 import { h, icon, mount, fitToCard } from './util.js';
-import { pick, note } from './ui.js';
+import { pick, note, tidy } from './ui.js';
 import { setUi, motionOff, panelOpen, room } from './layout.js';
 import { fillBelow } from './also.js';
 import { held, giveBack } from './side.js';
@@ -23,15 +23,15 @@ export function pageSide(box, page, tools, { above = null } = {}) {
   const u = S.ui, id = toolShown(page, tools), key = `${page}:${u.panel === 'stack' ? 'all' : id}`, same = shown === key, was = held(box), old = box.querySelector('.t-scroll');
   if (old && shown) { scrolled[shown] = old.scrollTop; for (const el of box.querySelectorAll('.is-also .t-scroll')) scrolled[`also:${el.dataset.of}`] = el.scrollTop; }
   box.className = `inspector side is-${u.panel}`;
-  const [, name, , build, o = {}] = tools.find(([t]) => t === id) || [], body = (make) => h('div', { class: 't-body' }, make?.());
-  const title = (words, extra) => h('header', { class: 'stands' }, h('h2', {}, words), h('span', { class: 'u-gap' }), extra);
+  const [, name, , build, o = {}] = tools.find(([t]) => t === id) || [], body = (make) => tidy(h('div', { class: 't-body' }, make?.()));
+  const title = (words, extra, ic) => h('header', { class: 'stands' }, ic ? h('span', { class: 't-ic' }, icon(ic, 16)) : null, h('h2', {}, words), h('span', { class: 'u-gap' }), extra);
   if (u.panel === 'tools') {
     const open = panelOpen(), col = h('div', { class: 't-column', role: 'tablist', 'aria-orientation': 'vertical', 'aria-label': 'Tools' }, tools.map(([t, label, ic, , q = {}]) => h('button', { type: 'button', role: 'tab', class: t === id && open ? 'on' : '', 'aria-selected': String(t === id && open), 'aria-label': label, 'data-tool-of': t, title: u.names ? q.hint : `${label}\n${q.hint || ''}`,
       onclick: () => { if (t === id && open) { setUi({ panelOpen: false }); return; } chosen[page] = t; setUi({ panelOpen: true }); } }, icon(ic, 19), h('span', {}, label), q.badge ? h('em', { class: q.quiet ? 'quiet' : '' }, q.badge) : null)));
     mount(box, col, open ? h('div', { class: 't-side' }, above, h('section', { class: 't-card', 'aria-label': name }, title(name, o.right), h('div', { class: 't-scroll' }, body(build)))) : null);
   } else if (u.panel === 'tabs') {
     mount(box, h('section', { class: 't-card tall' }, above, h('div', { class: 't-groups' }, pick(tools.map(([t, label]) => [t, label]), id, (t) => { chosen[page] = t; emit(); }, { cls: 'wide', label: 'Tools' })), h('div', { class: 't-scroll' }, h('section', { class: 't-plain' }, title(name, o.right), body(build)))));
-  } else mount(box, h('section', { class: 't-card tall' }, above, h('div', { class: 't-scroll' }, tools.map(([, label, , make, q = {}]) => h('section', { class: 't-plain' }, title(label, q.right), body(make))))));
+  } else mount(box, h('section', { class: 't-card tall' }, above, h('div', { class: 't-scroll' }, tools.map(([, label, ic, make, q = {}]) => h('section', { class: 't-plain' }, title(label, q.right, ic), body(make))))));
   if (u.panel === 'tools' && u.also && !room.tight && panelOpen()) { // the tools after it, for as long as there is room
     const i = tools.findIndex(([t]) => t === id), there = fillBelow(box.querySelector('.t-side'), [...tools.slice(i + 1), ...tools.slice(0, i)].map(([t]) => t), (t) => { const [, label, , make, q = {}] = tools.find(([x]) => x === t); return h('section', { class: 't-card is-also', 'aria-label': label }, title(label, q.right), h('div', { class: 't-scroll', 'data-of': `${page}:${t}` }, body(make))); });
     for (const el of box.querySelectorAll('.is-also .t-scroll')) el.scrollTop = scrolled[`also:${el.dataset.of}`] || 0;
@@ -51,7 +51,7 @@ export function pageDock(box, page, parts) {
 }
 
 // The card in the middle: name and a line about it, what is chosen on the right, the picture, and a row below.
-export const sheet = ({ title, about, right = null, body, bar = null, drop = null, cls = '' }) => h('section', { class: `sheet p-sheet ${cls}`, 'data-drop': drop },
+export const sheet = ({ title, about, right = null, body, bar = null, drop = null, cls = '' }) => h('section', { class: `sheet p-sheet plots ${cls}`, 'data-drop': drop },
   h('header', { class: 'pc-head' }, h('div', { class: 'pc-name' }, h('h1', {}, title), about ? h('p', {}, about) : null), right ? h('div', { class: 'p-right' }, right) : null), body, bar ? h('div', { class: 'pc-bar p-bar' }, bar) : null);
 // Nothing here yet: what this page is for in a sentence, and the way in.
 export const nothing = (title, words, ...rest) => h('div', { class: 'p-none' }, h('h1', {}, title), words ? note(words) : null, rest);

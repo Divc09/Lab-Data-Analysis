@@ -90,7 +90,7 @@ export function thumb(path, w, h, place = 'lib') {
   const key = `${place}|${w}x${h}|${path}`;
   let c = canvases.get(key);
   if (!c) {
-    c = document.createElement('canvas'); c.className = 'preview'; Object.assign(c.dataset, { path, w, h, drawn: '' }); c.style.width = `${w}px`; c.style.height = `${h}px`; c.setAttribute('aria-hidden', 'true');
+    c = document.createElement('canvas'); c.className = 'preview plots'; Object.assign(c.dataset, { path, w, h, drawn: '' }); c.style.width = `${w}px`; c.style.height = `${h}px`; c.setAttribute('aria-hidden', 'true');
     canvases.set(key, c);
     if (canvases.size > 900) canvases.delete(canvases.keys().next().value);
   }
@@ -104,7 +104,7 @@ export function picture(path, place) {
   const key = `${place}|auto|${path}`;
   let c = canvases.get(key);
   if (!c) {
-    c = document.createElement('canvas'); c.className = 'u-pic'; Object.assign(c.dataset, { path, w: 72, h: 46, drawn: '' }); c.setAttribute('aria-hidden', 'true'); sized?.observe(c);
+    c = document.createElement('canvas'); c.className = 'u-pic plots'; Object.assign(c.dataset, { path, w: 72, h: 46, drawn: '' }); c.setAttribute('aria-hidden', 'true'); sized?.observe(c);
     canvases.set(key, c);
     if (canvases.size > 900) canvases.delete(canvases.keys().next().value);
   }

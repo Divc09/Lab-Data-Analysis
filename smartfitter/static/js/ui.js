@@ -92,8 +92,8 @@ export function pop(anchor, key, build, { cls = '', side = 'below', end = false,
   if (focus) el.focus({ preventScroll: true });
   return el;
 }
-// A list of actions: { label, run, key?, on?, risk?, ic? }, null for a line between groups.
-export const actions = (items, close = closePop) => h('div', { class: 'u-acts' }, items.map((it) => (it === null ? h('hr') : it ? h('button', { type: 'button', class: it.risk ? 'risk' : '', disabled: !!it.disabled, title: it.title, 'aria-pressed': it.on === undefined ? null : String(!!it.on), onclick: () => { if (!it.stay) close(); it.run(); } },
+// A list of actions: { label, run, key?, on?, risk?, ic? }, null for a line between groups, words for the title of one.
+export const actions = (items, close = closePop) => h('div', { class: 'u-acts' }, items.map((it) => (it === null ? h('hr') : typeof it === 'string' ? h('h4', {}, it) : it ? h('button', { type: 'button', class: it.risk ? 'risk' : '', disabled: !!it.disabled, title: it.title, 'aria-pressed': it.on === undefined ? null : String(!!it.on), onclick: () => { if (!it.stay) close(); it.run(); } },
   it.ic ? icon(it.ic, 15) : null, h('span', {}, it.label), it.note ? h('small', {}, it.note) : null, it.on !== undefined ? h('i', { class: `u-tick ${it.on ? 'on' : ''}` }) : null, it.key ? h('kbd', {}, nowKeys(it.key)) : null) : null)));
 
 // The same as a menu where the pointer is. undefined entries are left out; name says what the menu is about.
@@ -102,6 +102,20 @@ export function menuAt(e, key, items, name = '') { closePop(); const x = e.clien
 // ---- inside a tool
 // One subject of a tool under its own small title.
 export const part = (title, ...children) => { const own = children.flat(Infinity).filter((c) => c !== null && c !== undefined && c !== false && c !== ''); return own.length ? h('section', { class: 'u-part' }, title ? (title instanceof Node ? title : head(title)) : null, own) : null; };
+// Rows that follow each other without a title of their own become one block, so that every tool reads as a few separate
+// things. The main action, folded extras and a sentence before the first block stay outside. Changes and returns the box.
+export function tidy(box) {
+  let now = null;
+  for (const el of [...box.children]) {
+    const is = (c) => el.classList.contains(c), main = is('u-row') && !!el.querySelector('.is-main');
+    if (main) el.classList.add('is-act');
+    if (is('u-part') || is('u-more') || main || el.tagName === 'HR') { now = null; continue; }
+    if (!now && (is('u-note') || is('u-row') || is('u-waits'))) continue;
+    if (!now || is('u-head')) { now = h('section', { class: 'u-part' }); el.before(now); }
+    now.append(el);
+  }
+  return box;
+}
 export const care = (...words) => h('p', { class: 'u-note is-care' }, words);
 export const wrong = (...words) => h('p', { class: 'u-note is-wrong' }, words);
 export const waits = (words = '') => h('span', { class: 'u-waits' }, h('i'), words);

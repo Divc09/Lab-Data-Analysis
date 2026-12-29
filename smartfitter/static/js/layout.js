@@ -30,13 +30,14 @@ export const UI_DEFAULTS = {
   saved: [],             // own arrangements
   art: 'theme', cards: 'theme', depth: 'theme', // pattern of the frame, see-through cards and shadows: as the theme has them, or always the same
   theme: 'mist', themes: [], // the colours (themes.js) and your own ones
+  plots: 'theme',        // plots and pictures: 'theme' like the window, or always 'light' or 'dark'
 };
 const LAYOUT_KEYS = ['panel', 'panelOpen', 'libSide', 'toolSide', 'icons', 'names', 'showLib', 'showTools', 'showDock', 'showStatus', 'showTop', 'libView', 'dockSide', 'dockH', 'strip'];
 
 // Settings written by another version, or by hand, never break the window: unknown values fall back.
 const CHOICES = { font: ['plex', 'windows', 'serif', 'mono', 'own'], start: ['home', 'last'], rowPics: ['small', 'normal', 'large'], clock: ['24', '12'], tour: ['', 'later', 'done'], panel: ['tools', 'stack', 'tabs'], libSide: ['left', 'right'], toolSide: ['left', 'right'], icons: ['outer', 'inner'], libView: ['rows', 'text', 'grid'], fileNames: ['short', 'file'], dockSide: ['bottom', 'top'],
   strip: ['below', 'above'], plotLook: ['clean', 'saved'], refit: ['auto', 'hand'], density: ['compact', 'normal', 'roomy'], motion: ['full', 'calm', 'off'],
-  art: ['theme', 'none', 'grid', 'dots', 'lines', 'weave', 'grain'], cards: ['theme', 'solid', 'glass'], depth: ['theme', 'flat', 'soft', 'deep'] };
+  plots: ['theme', 'light', 'dark'], art: ['theme', 'none', 'grid', 'dots', 'lines', 'weave', 'grain'], cards: ['theme', 'solid', 'glass'], depth: ['theme', 'flat', 'soft', 'deep'] };
 export function readUi(stored) {
   const out = structuredClone(UI_DEFAULTS);
   for (const [k, v] of Object.entries(stored && typeof stored === 'object' ? stored : {})) {

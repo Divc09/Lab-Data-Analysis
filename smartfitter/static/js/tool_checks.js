@@ -60,7 +60,7 @@ function better(f, fit) {
     btn('Fit it', () => { commit('model'); Object.assign(f.fitSpec, a.patch); runFit(f); }, { kind: 'line', disabled: !!f.fitting }));
 }
 export function checksTool(f) {
-  const fit = f.fit[f.detector]; if (!fit) return [note('The residuals, the noise and the errors of the fit are judged here.'), row(doing('Fit', f.fitting && 'Fitting…', () => runFitScoped(f), { kind: 'main', title: 'Ctrl+F' }))];
+  const fit = f.fit[f.detector]; if (!fit) return [note('The residuals, the noise and the errors of the fit are judged here.'), row(doing('Fit', f.fitting && 'Fitting…', () => runFitScoped(f), { title: 'Ctrl+F' }))];
   const found = findings(f), order = { care: 0, idle: 1, good: 2 };
   return [h('div', { class: 't-finds' }, better(f, fit), [...found].sort((a, b) => order[a[0]] - order[b[0]]).map(([state, name, says, ...right]) => finding(state, name, says, ...right))),
     boot(f, fit), kindOf(f) === '1d' ? rangeMatters(f, fit) : null];

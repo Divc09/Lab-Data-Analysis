@@ -61,7 +61,7 @@ Launch it:
 - Double-click **SmartFitter** on the desktop or in the Start menu. Create those shortcuts once with `.venv\Scripts\python.exe -m smartfitter.install` (add `--associate` to put SmartFitter in the "Open with" list for `.mat` files; `--remove` undoes both).
 - Or run `python -m smartfitter [files...]`. A second launch hands its files to the window that is already open.
 
-The window has the runs of a folder on one side, the plot in the middle with small pictures below it, and a column of tools on the other side. Every part can be moved, resized or hidden, and **Customize** (⋯ menu) sets themes, layout, shortcuts and plot defaults.
+The window has the runs of a folder on one side, the plot in the middle with small pictures below it, and a column of tools on the other side. Every part can be moved, resized or hidden, and **Customize** (⋯ menu) sets themes, layout, shortcuts and plot defaults. Any theme can keep light plots in a dark window, or dark plots in a light one (⋯ menu → Plots).
 
 Pages:
 

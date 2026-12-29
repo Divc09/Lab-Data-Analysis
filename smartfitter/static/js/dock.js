@@ -62,7 +62,7 @@ export function renderPops() {
   for (const [key, p] of show) {
     const old = had.get(key), scroll = old?.querySelector('.pop-body')?.scrollTop || 0, focus = old?.contains(document.activeElement) ? [...old.querySelectorAll('input,select,textarea,button')].indexOf(document.activeElement) : -1;
     const x = Math.max(-40, Math.min(innerWidth - 90, p.x)), y = Math.max(4, Math.min(innerHeight - 50, p.y)), view = key[0] === 'v';
-    const el = old || h('section', { class: `popup ${view ? 'view' : ''}`, 'data-pop': key, 'data-box': key });
+    const el = old || h('section', { class: `popup ${view ? 'view plots' : ''}`, 'data-pop': key, 'data-box': key });
     el.style.cssText = `left:${x}px;top:${y}px;width:${p.w}px;${p.h ? `height:${p.h}px` : ''}`;
     mount(el, h('header', { 'data-lift': key }, h('b', {}, nameOf(key, kind)), iconBtn('minus', 'Shrink to a button', () => shrink(el, key), { size: 14 }), iconBtn('close', 'Put back in its panel', () => putBack(key, kind), { size: 13 })),
     h('div', { class: view ? 'tile-body' : 'pop-body' }, view ? viewHost(key.slice(2)) : toolBody(f, key.slice(2))),

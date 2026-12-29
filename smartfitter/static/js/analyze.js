@@ -119,7 +119,7 @@ export function renderAnalyze(main, insp) {
     ensureOverlay(f).finally(()=>{f.overlayLoading=false;emit();});
   }
   const bar = plotBar(f), above = S.ui.strip === 'above';
-  mount(main, h('section', { class: 'sheet' }, plotHead(f), above ? bar : null, runKeys(f), plotSection(f), above ? null : bar));
+  mount(main, h('section', { class: 'sheet plots' }, plotHead(f), above ? bar : null, runKeys(f), plotSection(f), above ? null : bar));
   drawPlot(f);
   renderSide(f, insp);
 }

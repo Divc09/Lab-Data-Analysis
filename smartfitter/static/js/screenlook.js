@@ -1,7 +1,7 @@
 // How a figure looks inside the window: no frame, quiet axes, names in the corners, colours of the theme. What is saved,
 // copied or put on the Figure page never passes through here, so it keeps the style chosen for the figure.
 import { S } from './state.js';
-import { onColours } from './spring.js';
+import { onColours, plotProbe } from './spring.js';
 import { runName } from './names.js';
 import { baseStyle } from './plotstyle.js';
 import { logTicks } from './numeric.js';
@@ -9,7 +9,7 @@ import { fontNow } from './layout.js';
 
 
 // ---- colours: the plot library knows neither variables nor oklch, so every colour is resolved to rgb first
-let known = {}, probe = null, pen = null;
+let known = {}, pen = null;
 if (typeof MutationObserver !== 'undefined') onColours(() => { known = {}; });
 function rgb(css) {
   pen ??= Object.assign(document.createElement('canvas'), { width: 1, height: 1 }).getContext('2d', { willReadFrequently: true });
@@ -18,12 +18,11 @@ function rgb(css) {
 }
 function token(name) {
   if (known[name]) return known[name];
-  if (!probe) { probe = document.createElement('i'); probe.hidden = true; document.body.append(probe); }
-  probe.style.color = `var(${name})`;
+  const probe = plotProbe(); probe.style.color = `var(${name})`;
   return (known[name] = rgb(getComputedStyle(probe).color));
 }
 export const ink = (name, a = 1) => `rgba(${token(name).join(',')},${a})`;
-const dark = () => document.documentElement.dataset.theme !== 'light';
+const dark = () => { const d = document.documentElement.dataset; return (d.plots || d.theme) !== 'light'; };
 // Colours chosen for white paper stay recognisable on a dark card: same hue, light enough to read.
 export function onCard(c) {
   if (!c || typeof c !== 'string' || !dark()) return c;

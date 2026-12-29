@@ -51,6 +51,8 @@ export const own = () => S.ui.themes || [];
 export const themeOf = (id) => ({ ...USUAL, ...([...THEMES, ...own()].find((t) => t.id === id) || THEMES[0]) });
 export const themeNow = () => themeOf(S.ui.theme);
 export const mode = () => (S.settings.theme === 'auto' ? (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark') : S.settings.theme === 'light' ? 'light' : 'dark');
+// Plots can be light in a dark window, and the other way round. Everything that shows data has the class `plots`.
+export const plotMode = () => (S.ui?.plots === 'light' || S.ui?.plots === 'dark' ? S.ui.plots : mode());
 const NAMES = ['--d1', '--d2', '--d3', '--dfit'];
 // The theme as tokens for the stylesheet; also put on a small drawing to show it in its own colours.
 export function tokens(t, m = mode()) {
@@ -58,12 +60,18 @@ export function tokens(t, m = mode()) {
   return { '--h': t.h, '--h2': t.h2, '--h3': t.h3, '--k': t.k, '--g': t.g, '--g3': t.g3, '--fk': t.fk, '--ck': t.ck, '--ah': t.ah, '--ak': t.ak, '--al': t.al, '--glass': S.ui?.cards === 'solid' ? 0 : S.ui?.cards === 'glass' ? Math.max(.7, t.glass) : t.glass, '--fl': m === 'dark' ? t.fl : 0, '--ll': m === 'light' ? t.ll : 0, ...Object.fromEntries(NAMES.map((n, i) => [n, t[m][i]])), ...set };
 }
 export const artOf = (t) => (!S.ui?.art || S.ui.art === 'theme' ? t.art : S.ui.art);
-let given = [];
+let given = [], sheet = null;
+function applyPlots(el) {
+  const m = plotMode(), own = m !== mode();
+  if (own) el.dataset.plots = m; else delete el.dataset.plots;
+  if (!sheet) { if (!own) return; sheet = document.createElement('style'); document.head.append(sheet); }
+  sheet.textContent = own ? `:root[data-plots] .plots { ${Object.entries({ ...tokens(themeNow(), m), '--glass': 0 }).map(([n, v]) => `${n}: ${v};`).join(' ')} }` : '';
+}
 export function applyTheme() {
   const el = document.documentElement, now = tokens(themeNow());
   given.forEach((n) => { if (!(n in now)) el.style.removeProperty(n); }); given = Object.keys(now);
   for (const [n, v] of Object.entries(now)) el.style.setProperty(n, String(v));
-  Object.assign(el.dataset, { theme: mode(), art: artOf(themeNow()), depth: S.ui.depth === 'theme' ? themeNow().depth : S.ui.depth }); recolour();
+  Object.assign(el.dataset, { theme: mode(), art: artOf(themeNow()), depth: S.ui.depth === 'theme' ? themeNow().depth : S.ui.depth }); applyPlots(el); recolour();
 }
 
 // The new colours spread over the window from where they were chosen.
@@ -78,6 +86,7 @@ export function change(what, e) {
   return v.updateCallbackDone;
 }
 export const setMode = (m, e) => change(() => { S.settings.theme = m; call('settings_set', { patch: { theme: m } }, { quiet: true }).catch(() => {}); }, e);
+export const setPlots = (m, e) => change(() => setUi({ plots: m }, { redraw: false }), e);
 export const setTheme = (id, e) => change(() => setUi({ theme: id }, { redraw: false }), e);
 
 // ---- your own

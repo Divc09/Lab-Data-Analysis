@@ -180,7 +180,7 @@ function presets(f) {
 // ------------------------------------------------------------------ Details: every number
 export function resultTool(f) {
   const fit = f.fit[f.detector];
-  if (!fit) return [note('Every value, its range and the earlier fits will be here.'), row(doing('Fit', f.fitting && 'Fitting…', () => runFitScoped(f), { kind: 'main', title: 'Ctrl+F' }))];
+  if (!fit) return [note('Every value, its range and the earlier fits will be here.'), row(doing('Fit', f.fitting && 'Fitting…', () => runFitScoped(f), { title: 'Ctrl+F' }))];
   const show = filePresentation(f, f), lines = resultLines(fit, f.info).filter((l) => l.key !== 'r2'), c = fit.residual_check, hits = fit.bound_hits;
   const target = fitTargetLabel(fit);
   return [

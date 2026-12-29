@@ -3,7 +3,7 @@ import { S, active, emit, subscribe } from './state.js';
 import { h, icon, mount, toast, fmt } from './util.js';
 import { dialog } from './dialogs.js';
 import { runName } from './names.js';
-import { iconBtn, pick, note, menuAt, head } from './ui.js';
+import { iconBtn, pick, note, menuAt, head, tidy } from './ui.js';
 import { kindOf, refitSoon, xField } from './fitting.js';
 import { setUi, motionOff, panelOpen, room } from './layout.js';
 import { roll } from './morph.js';
@@ -36,7 +36,7 @@ export function shownTool(f) {
   return S.ui.panel === 'tools' && popped(f.tab) ? toolList(k, S.ui).find(([t]) => !popped(t))?.[0] || f.tab : f.tab; // the one in a popup leaves its place to the next
 }
 export function chooseTool(f, id) { f.tab = id; last[kindOf(f)] = id; }
-export const toolBody = (f, id) => (BUILD[id] && toolOf(kindOf(f), id) ? h('div', { class: 't-body', 'data-tool': id }, BUILD[id](f)) : null);
+export const toolBody = (f, id) => (BUILD[id] && toolOf(kindOf(f), id) ? tidy(h('div', { class: 't-body', 'data-tool': id }, BUILD[id](f))) : null);
 // Opens a tool from anywhere; `at` are the first words of what to show in it.
 export function openTool(id, at = '') {
   const f = active(); if (!f || !toolOf(kindOf(f), id)) return;
@@ -139,9 +139,11 @@ function withIcons(f, id, result) {
 
 // ---- everything in one card, by group: folded under titles, or open one below the other
 const words = (n, one, more = `${one}s`) => `${n} ${n === 1 ? one : more}`;
+const needsFit = (f, id) => (id === 'result' || id === 'checks') && !f.fit?.[f.detector]; // nothing to show before the first fit
 // What a folded tool is set to, in a few words.
 function stateOf(f, id) {
   const p = f.proc || {}, s = f.fitSpec || {}, fit = f.fit?.[f.detector], it = f.data[f.detector]?.iterations;
+  if (needsFit(f, id)) return 'after a fit';
   if (id === 'model') return fit && !fit.nothing_found ? modelName(fit.model, fit.params) : '';
   if (id === 'start') return s.range_min == null && s.range_max == null ? 'whole range' : ((ax) => `${s.range_min == null ? 'start' : fmt(ax.show(s.range_min), 4)} to ${s.range_max == null ? 'end' : fmt(ax.show(s.range_max), 4)} ${ax.unit}`)(xField(f));
   if (id === 'checks') { const n = findings(f).filter(([q]) => q === 'care').length; return !fit ? '' : n ? `${n} to look at` : 'nothing stands out'; }
@@ -158,9 +160,9 @@ function inOne(f, id, result, style) {
   if (S.editor.open) return h('section', { class: 't-card tall editor' }, editorPanel(f));
   const groups = pick(groupsOf(k).filter((g) => list.some(([, , , q]) => q === g)).map((g) => [g, GROUPS[g]]), group, (g) => { chooseTool(f, list.find(([, , , q]) => q === g)[0]); emit('insp'); }, { cls: 'wide', label: 'Tools' });
   const one = ([t, name]) => { if (popped(t)) return null;
-    if (style === 'tabs') return h('section', { class: 't-plain' }, h('header', { 'data-lift': `s:${t}` }, h('h2', {}, name), h('span', { class: 'u-gap' }), outButton(t, name)), toolBody(f, t));
-    const own = u.open[t], open = own === true, box = h('section', { class: `t-sect ${open ? 'open' : ''} ${own === undefined ? 'auto' : ''}`, 'data-sect': t }, h('header', { 'data-lift': `s:${t}`, role: 'button', tabindex: '0', 'aria-expanded': String(open), title: HINTS[t],
-      onclick: (e) => { if (e.target.closest('button') || e.currentTarget.dataset.dragged) return; fold(box, t); }, onkeydown: (e) => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); fold(box, t); } } }, h('i', { class: 'u-chev' }), h('h2', {}, name), h('small', {}, stateOf(f, t)), outButton(t, name)), h('div', { class: 'u-fold' }, h('div', {}, toolBody(f, t))));
+    if (style === 'tabs') return h('section', { class: 't-plain' }, h('header', { 'data-lift': `s:${t}` }, h('span', { class: 't-ic' }, icon(toolOf(k, t)[2], 16)), h('h2', {}, name), h('span', { class: 'u-gap' }), outButton(t, name)), toolBody(f, t));
+    const own = u.open[t], open = own === true, box = h('section', { class: `t-sect ${open ? 'open' : ''} ${own === undefined && !needsFit(f, t) ? 'auto' : ''}`, 'data-sect': t }, h('header', { 'data-lift': `s:${t}`, role: 'button', tabindex: '0', 'aria-expanded': String(open), title: HINTS[t],
+      onclick: (e) => { if (e.target.closest('button') || e.currentTarget.dataset.dragged) return; fold(box, t); }, onkeydown: (e) => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); fold(box, t); } } }, h('span', { class: 't-ic' }, icon(toolOf(k, t)[2], 16)), h('h2', {}, name), h('small', {}, stateOf(f, t)), outButton(t, name), h('i', { class: 'u-chev' })), h('div', { class: 'u-fold' }, h('div', {}, toolBody(f, t))));
     return box; };
   return h('section', { class: 't-card tall' }, result, h('div', { class: 't-groups' }, groups), h('div', { class: 't-scroll' }, h('div', { class: 't-sects' }, inGroup.map(one)), inGroup.every(([t]) => popped(t)) ? note('These tools stand in popups.') : null));
 }

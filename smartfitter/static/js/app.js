@@ -20,7 +20,7 @@ import { startTooltips } from './tooltip.js';
 import { readUi, setUi, applyUi, room, panelOpen, effectivePanes, syncMapRoom, mapPath, mapFocusActive, toggleMapFocus, leaveMapFocus, toggleCompactPictures } from './layout.js';
 import { renderDock, renderPops, popLayer, refreshViews, follow } from './dock.js';
 import { openCustomize } from './customize.js';
-import { THEMES, applyTheme, connect as connectThemes, mode, setMode, setTheme } from './themes.js';
+import { THEMES, applyTheme, connect as connectThemes, mode, setMode, setPlots, setTheme } from './themes.js';
 import { SF_PATHS, openFolder, openPath, openBeside, openFilesDialog, chooseFolder, saveSessionAs, openSessionDialog, closeAllFiles, setWatching } from './library.js';
 import { renderRuns, stepRun, runsNarrow } from './runs.js';
 import { buildTop, updateTop, runsShown } from './topbar.js';
@@ -62,7 +62,7 @@ function buildShell() {
   els.lib = h('aside', { class: 'runs' });
   els.main = h('main', { class: 'main' });
   els.insp = h('aside', { class: 'inspector' });
-  els.dock = h('section', { class: 'dock', 'aria-label': 'Pictures' });
+  els.dock = h('section', { class: 'dock plots', 'aria-label': 'Pictures' });
   els.libEdge = edge('of-runs', 'Drag: narrow for pictures only, wide for cards', (e) => pullSide(e, 'library'), () => { S.libCollapsed = null; setWidth('library', 0, true); emit(); });
   els.inspHandle = edge('of-tools', 'Drag to resize', (e) => pullSide(e, 'inspector'), () => setWidth('inspector', 0, true));
   els.dockHandle = edge('of-dock', 'Drag to resize, all the way to hide', pullDock, () => { const share = { ...S.ui.share }; delete share[`h:${S.view}`]; setUi(FRAMED[S.view] ? { share } : { dockH: 218 }); });
@@ -153,7 +153,7 @@ function commands() {
       f && ['Reset plot view', 'Ctrl Home', () => resetView(f)], f && ['Edit plot', '', () => { S.view = 'analyze'; S.editor.open = true; emit(); }], f && ['Add current plot to Figure', '', () => import('./figure.js').then((m) => m.addCurrentPlot())],
       ['Go to Analyze', '', goTo('analyze')], ['Go to Compare', '', goTo('compare')], ['Go to Figure', '', goTo('figure')], ['Go to Day', '', goTo('day')], ['Go to Stacks', '', goTo('stack')], ['Go to AutoFind', '', goTo('autofind')], ['Go to Batch', '', goTo('batch')], ['Go to the start page', '', goTo('home')],
       ['Close all open files', '', closeAllFiles], ...(f && markable(f.path) ? [[isStarred(f.path) ? 'Take the star off this run' : 'Star this run', 'S', () => toggleMark([f.path], 'star'), 'favourite good mark'], [isOut(f.path) ? 'Count this run again' : 'Leave this run out', 'X', () => toggleMark([f.path], 'out'), 'bad exclude ignore average trend mark'], ['Write a remark on this run', 'R', () => { S.view = 'analyze'; emit(); setTimeout(() => remarkPop(document.querySelector('.pc-name') || document.body, [f.path]), 60); }, 'note comment mark']] : []), f && ['Show file in folder', '', () => call('reveal', { path: f.path })], ['Next run', 'Alt Down', () => stepRun(1)], ['Previous run', 'Alt Up', () => stepRun(-1)],
-      ...THEMES.map((q) => [`Colours: ${q.name}`, '', () => setTheme(q.id), `theme ${q.says}`]), ['Dark or light', '', () => setMode(mode() === 'light' ? 'dark' : 'light'), 'switch colours night'], ['Larger interface', 'Ctrl +', () => zoomBy(1)], ['Smaller interface', 'Ctrl −', () => zoomBy(-1)], ['Normal interface size', 'Ctrl 0', () => zoomBy(0)],
+      ...THEMES.map((q) => [`Colours: ${q.name}`, '', () => setTheme(q.id), `theme ${q.says}`]), ['Dark or light', '', () => setMode(mode() === 'light' ? 'dark' : 'light'), 'switch colours night'], ...[['theme', 'Plots in the shade of the window'], ['light', 'Light plots'], ['dark', 'Dark plots']].map(([m, name]) => [name, '', () => setPlots(m), 'white background colours theme pictures']), ['Larger interface', 'Ctrl +', () => zoomBy(1)], ['Smaller interface', 'Ctrl −', () => zoomBy(-1)], ['Normal interface size', 'Ctrl 0', () => zoomBy(0)],
       ['Show or hide the runs', 'Ctrl B', () => togglePane('showLib')], ['Show or hide the pictures', 'Ctrl J', () => togglePane('showDock')], ['Show or hide the tools', 'Ctrl I', () => togglePane('showTools')], ['Only the plot', 'Ctrl .', toggleAll, 'focus hide everything'], ['Customize the window…', '', openCustomize, 'layout arrange theme colours'],
       ['Undo', 'Ctrl Z', undo], ['Redo', 'Ctrl Y', redo], ['Shortcuts', '?', openShortcuts, 'keyboard mouse help keys'],
       ['Take the tour', '', () => startTour(), 'help learn tutorial introduction welcome guide'], ...CHAPTERS.map(([id, name]) => [`Tour: ${name.toLowerCase()}`, '', () => startTour(id), 'help learn tutorial guide'])].filter(Boolean).map(([label, kbd, run, words = '']) => ({ label, kbd, run, words })),
