@@ -27,6 +27,17 @@ jobs:
         run: |
           python -m venv .venv
           ./tools/build_portable.ps1
+      - name: Start the zip like a downloaded copy (every file marked as from the internet) and wait for its window
+        shell: pwsh
+        run: |
+          Expand-Archive (Get-Item dist/SmartFitter-portable-*.zip) try
+          Get-ChildItem try -Recurse -File | ForEach-Object { Set-Content -LiteralPath $_.FullName -Stream Zone.Identifier -Value "[ZoneTransfer]`r`nZoneId=3" }
+          $p = Start-Process try/SmartFitter/SmartFitter.exe -PassThru -NoNewWindow
+          foreach ($i in 1..90) { Start-Sleep 1; $p.Refresh(); if ($p.MainWindowTitle -or $p.HasExited) { break } }
+          Write-Host "window '$($p.MainWindowTitle)' after $i s"
+          $log = "$env:APPDATA/SmartFitter/startup.log"; if (Test-Path $log) { Get-Content $log }
+          if ($p.MainWindowTitle -ne 'SmartFitter') { throw 'The app window did not open.' }
+          Stop-Process -Id $p.Id -Force
       - uses: actions/upload-artifact@v4
         with:
           name: windows

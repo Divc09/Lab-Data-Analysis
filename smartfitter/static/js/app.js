@@ -53,8 +53,9 @@ async function boot() {
   const last = S.ui.start === 'last' && !S.primary && S.settings.recent_files?.find((p) => /\.mat$/i.test(p)); if (last) await openPath(last).catch(() => {});
   render();
   if (!S.ui.tour && !navigator.webdriver && !(info.pending_open || []).length) openWelcome();
-  setInterval(async () => { if (touring()) return; try { for (const p of await call('take_pending', {}, { quiet: true }) || []) await openPath(p); } catch { /* server busy */ } }, 1500);
+  setInterval(async () => { call('page_here', { hidden: document.hidden }, { quiet: true }).catch(() => {}); if (touring()) return; try { for (const p of await call('take_pending', {}, { quiet: true }) || []) await openPath(p); } catch { /* server busy */ } }, 1500);
   setInterval(watchTick, 3000);
+  addEventListener('pagehide', () => navigator.sendBeacon('/api/page_left', new Blob(['{}'], { type: 'application/json' })));
 }
 function buildShell() {
   const edge = (cls, title, down, reset) => h('div', { class: `edge ${cls}`, 'aria-label': `${title}. Double-click for the usual size`, onpointerdown: down, ondblclick: reset });

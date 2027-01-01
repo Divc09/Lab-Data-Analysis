@@ -8,10 +8,10 @@ Two versions can be downloaded:
 
 | Version | For | Download |
 |---|---|---|
-| **3.0** (newest) | Everyone: new interface, corrected fits and error bars | [SmartFitter 3.0](https://github.com/Divc09/Lab-Data-Analysis/releases/tag/v3.0) |
+| **3.0.1** (newest) | Everyone: new interface, corrected fits and error bars | [SmartFitter 3.0.1](https://github.com/Divc09/Lab-Data-Analysis/releases/tag/v3.0.1) |
 | 2.1 | Anyone who prefers the earlier interface; no longer updated | [SmartFitter 2.1](https://github.com/Divc09/Lab-Data-Analysis/releases/tag/v2.1) |
 
-Both can be on the same computer in separate folders; they share one settings folder. Some fitted values and error bars differ between them; the 3.0 release page lists which. The steps below are for the newest version and work the same for 2.1.
+Both can be on the same computer in separate folders; they share one settings folder. Some fitted values and error bars differ between them; the 3.0.1 release page lists which. The steps below are for the newest version and work the same for 2.1.
 
 ### Windows: download and run (no Python needed)
 
@@ -22,6 +22,7 @@ Both can be on the same computer in separate folders; they share one settings fo
 Notes:
 
 - The first time, Windows SmartScreen may say "Windows protected your PC" because the app is not code-signed. Click **More info → Run anyway**.
+- **"Can't reach this page" in 3.0 or 2.1:** use 3.0.1 or newer. To keep an older version, delete its folder, right-click the downloaded zip → **Properties** → tick **Unblock** → **OK**, then extract it again.
 - Optional: pin `SmartFitter.exe` to the taskbar or Start menu, or right-click a `.mat` file → **Open with** → choose `SmartFitter.exe`.
 - To update, download the new zip and replace the old folder. Your settings are kept in `%APPDATA%\SmartFitter`. The app shows a notice when a newer release exists.
 - Needs Windows 10 or 11. It uses the Microsoft WebView2 runtime, which is already installed on Windows 11 and most up-to-date Windows 10 PCs.

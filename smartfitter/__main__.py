@@ -1,8 +1,9 @@
 """Start SmartFitter:  python -m smartfitter [files...] [--browser] [--port N]
 
 Opens a native desktop window (pywebview / WebView2). If that is unavailable it
-falls back to a chromeless Microsoft Edge app window. A second launch hands its
-files to the running window instead of starting another copy.
+falls back to a chromeless Microsoft Edge app window, or else the default browser
+(the reason is written to startup.log in the settings folder). A second launch
+hands its files to the running window instead of starting another copy.
 """
 
 from __future__ import annotations
@@ -14,6 +15,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
+import traceback
 import urllib.request
 import webbrowser
 from pathlib import Path
@@ -38,6 +41,58 @@ def _starts_light() -> bool:
         return True
 
 
+def _unblock_own_dlls() -> None:
+    """Windows marks every file of a downloaded zip as "from the internet", and .NET refuses to load marked DLLs, so the
+    window could not open. The person has already allowed the app itself; this clears the mark of the DLLs it ships."""
+    if sys.platform != "win32" or not getattr(sys, "frozen", False):
+        return
+    for dll in Path(getattr(sys, "_MEIPASS", Path(sys.executable).parent)).rglob("*.dll"):
+        try:
+            os.remove(f"{dll}:Zone.Identifier")
+        except OSError:
+            pass  # not marked, or a read-only folder: SmartFitter.exe.config allows marked files as well
+
+
+def _need_webview2() -> None:
+    """Without WebView2, pywebview would use the Internet Explorer engine, which cannot show this interface."""
+    if sys.platform == "win32":
+        from webview.platforms import winforms
+
+        if not winforms.is_chromium:
+            raise RuntimeError("The Microsoft Edge WebView2 runtime is not installed.")
+
+
+def _log_failure() -> None:
+    try:
+        (core.SETTINGS_DIR / "startup.log").write_text(
+            f"SmartFitter {core.APP_VERSION}: the app window could not open, so a browser window is used.\n\n{traceback.format_exc()}",
+            encoding="utf-8")
+    except OSError:
+        pass
+
+
+def _open_in_browser(url: str) -> None:
+    edge = _edge()
+    if edge:
+        profile = Path(tempfile.gettempdir()) / "SmartFitterEdgeProfile"
+        subprocess.Popen([edge, f"--app={url}", f"--user-data-dir={profile}", "--window-size=1500,940", "--no-first-run"])
+    else:
+        webbrowser.open(url)
+
+
+def _serve_while_open(api: Api, step: float = 1.0) -> None:
+    """Keep the server running until the browser window is closed.
+
+    The browser process cannot be waited for: Edge often hands the page to another process and ends at once. The page calls
+    the server every 1.5 s while it can be seen, and usually says goodbye when it closes. A hidden page may be silent for long.
+    Steps are counted instead of the clock, so that a computer that slept does not look like a closed window.
+    """
+    seen, quiet = api.page_calls, 0
+    while quiet < (5 if api.left else 7200 if api.hidden else 30):
+        time.sleep(step)
+        seen, quiet = (api.page_calls, 0) if api.page_calls != seen else (seen, quiet + 1)
+
+
 def _existing_instance() -> int | None:
     try:
         record = json.loads(LOCK.read_text())
@@ -55,7 +110,7 @@ def _existing_instance() -> int | None:
         return None
 
 
-def _post(port: int, name: str, payload: dict) -> None:
+def _post(port: int, name: str, payload: dict):
     record = json.loads(LOCK.read_text())
     if int(record["port"]) != port:
         raise ValueError("SmartFitter instance changed; retry the launch.")
@@ -65,7 +120,7 @@ def _post(port: int, name: str, payload: dict) -> None:
         headers={"Content-Type": "application/json"},
         method="POST",
     )
-    urllib.request.urlopen(req, timeout=3).read()
+    return json.loads(urllib.request.urlopen(req, timeout=3).read()).get("result")
 
 
 def _edge() -> str | None:
@@ -92,6 +147,8 @@ def main() -> None:
         port = _existing_instance()
         if port:
             _post(port, "queue_open", {"paths": files})
+            if json.loads(LOCK.read_text()).get("browser") and _post(port, "page_is_gone", {}):
+                _open_in_browser(f"http://127.0.0.1:{port}/")
             return
 
     api = Api()
@@ -113,8 +170,10 @@ def main() -> None:
 
     LOCK.write_text(json.dumps({"port": port, "pid": os.getpid()}))
     try:
+        _unblock_own_dlls()
         import webview
 
+        _need_webview2()
         icon = Path(__file__).with_name("static") / "icon.ico"
         api.window = webview.create_window(
             "SmartFitter",
@@ -152,15 +211,12 @@ def main() -> None:
         # Windows: WebView2 (edgechromium). macOS/Linux: pywebview's native backend (WebKit / GTK / Qt).
         gui = "edgechromium" if sys.platform == "win32" else None
         webview.start(bind_drop, (api.window,), gui=gui, icon=str(icon) if icon.exists() else None)
-    except Exception as exc:  # pywebview missing or WebView2 unavailable: use Edge in app mode
-        edge = _edge()
-        if not edge:
-            webbrowser.open(url)
-            server.serve_forever()
-            return
-        profile = Path(tempfile.gettempdir()) / "SmartFitterEdgeProfile"
-        sys.stderr.write(f"Desktop window unavailable ({exc}); using Edge app window.\n")
-        subprocess.run([edge, f"--app={url}", f"--user-data-dir={profile}", "--window-size=1500,940", "--no-first-run"])
+    except Exception:  # pywebview missing or WebView2 unavailable: use Edge in app mode
+        _log_failure()
+        api.window = None
+        LOCK.write_text(json.dumps({"port": port, "pid": os.getpid(), "browser": True}))
+        _open_in_browser(url)
+        _serve_while_open(api)
     finally:
         try:
             if json.loads(LOCK.read_text()).get("pid") == os.getpid():

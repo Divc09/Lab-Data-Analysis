@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import traceback
 from contextlib import nullcontext
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -21,6 +22,8 @@ from .files import write_file
 
 # Calls that read the library itself or wait for a person: these do not hold up the scan of the library's files.
 LIBRARY_CALLS = {"peek", "previews", "list_dir", "stat", "dialog"}
+# Calls made by a second launch of the app, not by the page.
+NOT_THE_PAGE = {"ping", "queue_open", "page_is_gone"}
 
 if getattr(sys, "frozen", False):  # PyInstaller build: data files live under sys._MEIPASS
     _BUNDLE = Path(getattr(sys, "_MEIPASS", Path(sys.executable).parent))
@@ -44,11 +47,36 @@ class Api:
         self.ws = core.Workspace()
         self.window = None  # pywebview window when running as a desktop app
         self.pending_open: list[str] = []
+        self.page_calls = 0  # calls made by the page; tells a browser window that is open from one that was closed
+        self.left = False
+        self.hidden = False  # browsers slow down or stop the timers of a page that is hidden
+        self.page_seen = time.monotonic()
         self.session_lock = threading.Lock()
 
     @core.plain_endpoint
     def ping(self) -> dict:
         return {"version": core.APP_VERSION}
+
+    def _page_called(self, name: str) -> None:
+        if name not in NOT_THE_PAGE:
+            self.page_calls += 1
+            self.page_seen = time.monotonic()
+            # Calls that were on their way when the page closed may still arrive; only a new page, which asks for app_info first,
+            # takes back the goodbye.
+            self.left = name == "page_left" or (self.left and name != "app_info")
+
+    @core.plain_endpoint
+    def page_left(self) -> bool:
+        return True
+
+    @core.plain_endpoint
+    def page_here(self, hidden: bool = False) -> bool:
+        self.hidden = bool(hidden)
+        return True
+
+    @core.plain_endpoint
+    def page_is_gone(self) -> bool:
+        return self.left or time.monotonic() - self.page_seen > 5
 
     @core.plain_endpoint
     def validate_analysis(self, analysis: dict) -> dict:
@@ -478,6 +506,7 @@ def make_handler(api: Api) -> type[BaseHTTPRequestHandler]:
             if not self._local_host():
                 return self._send(403, b"Forbidden Host", "text/plain")
             path = self.path.split("?", 1)[0]
+            api._page_called(path)
             if path in ("/", ""):
                 path = "/index.html"
             if path == "/vendor/plotly.min.js":
@@ -545,6 +574,7 @@ def make_handler(api: Api) -> type[BaseHTTPRequestHandler]:
                 return self._send(404, b"not found", "text/plain")
             name = self.path[5:].split("?", 1)[0]
             fn = methods.get(name)
+            api._page_called(name)
             try:
                 payload = self.rfile.read(length)
                 if len(payload) != length:

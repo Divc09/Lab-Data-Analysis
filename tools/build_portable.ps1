@@ -14,6 +14,7 @@ $version = (& $py -c "from smartfitter import core; print(core.APP_VERSION)").Tr
 $sw = [Diagnostics.Stopwatch]::StartNew()
 & $py -m PyInstaller --noconfirm --clean --workpath build\pyinstaller --distpath dist tools\smartfitter.spec
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+Copy-Item tools\SmartFitter.exe.config dist\SmartFitter\  # Windows reads it next to the exe
 
 $zip = "dist\SmartFitter-portable-$version.zip"
 if (Test-Path $zip) { Remove-Item $zip }
